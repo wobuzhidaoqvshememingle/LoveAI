@@ -342,6 +342,7 @@ class ChatAssistService:
         }
         return delay_map.get(stage, delay_map["friend"])
 
+
     def generate_replies(
         self,
         user_message: str,
@@ -364,6 +365,17 @@ class ChatAssistService:
               safety_leak（decode 后是否仍残留敏感词）
               game_state（本轮生成时的游戏状态快照）
         """
+        # P2-2: 645 行拆四段 —— 前置取数 / 候选生成 / 质检 / 交付
+        ctx = self._gather_inputs(user_message, context, contact_profile)
+        replies, gen_errors, recommended_ids = self._generate_candidates(ctx)
+        replies, gates_out = self._run_quality_gates(
+            ctx, replies, recommended_ids, ctx.get("last_system_prompt", ""))
+        result = self._assemble_result(ctx, replies, gen_errors, recommended_ids, gates_out)
+        return result
+
+    def _gather_inputs(self, user_message: str, context: str = "",
+                           contact_profile: Optional[Dict] = None):
+        """P2-2 段1：前置取数（游戏状态/安全编码/四机制编排器/推荐器/各算法模块接入）。"""
         # ① 显式取游戏状态（结构化摘要 + 原始对话上下文）
         game_state = self._fetch_game_state()
         # P2-4: 从 contact_profile 取真实 person_id，不再硬编码 "default"
@@ -608,6 +620,30 @@ class ChatAssistService:
             logger.warning("策略推荐器不可用，用默认策略：%s", e)
             recommended_ids = ["safe", "push", "probe"]
 
+        ctx = {
+            "user_message": user_message, "context": context, "contact_profile": contact_profile,
+            "game_state": game_state, "delay_suggestion": delay_suggestion, "game_ref": game_ref,
+            "safe_message": safe_message, "safe_context": safe_context, "safe_profile": safe_profile,
+            "wiring_debug": wiring_debug, "dogmaster_block": dogmaster_block,
+            "recommended_ids": recommended_ids, "current_state": current_state, "_pid": _pid,
+            "emotion_result": emotion_result, "glide_result": glide_result,
+            "deception_result": deception_result, "compass_result": compass_result,
+            "replies": replies,
+        }
+        return ctx
+
+    def _generate_candidates(self, ctx: Dict):
+        """P2-2 段2：候选生成（对抗校验 + 战术选择补齐 + LLM 逐条生成）。"""
+        game_ref = ctx["game_ref"]
+        safe_message = ctx["safe_message"]
+        safe_context = ctx["safe_context"]
+        safe_profile = ctx["safe_profile"]
+        dogmaster_block = ctx["dogmaster_block"]
+        contact_profile = ctx["contact_profile"]
+        recommended_ids = ctx["recommended_ids"]
+        user_message = ctx["user_message"]
+        game_state = ctx["game_state"]
+        replies = ctx["replies"]
         # === #38-4 对抗校验：对 top3 策略做轻量 rollout，剔除 detached/低成功率 ===
         # 放在推荐器 try/except 之外：推荐器抛错降级到默认策略后，对抗校验照样跑，
         # 且本块自带 try/except，任何失败只 warning，不挂主链路。
@@ -803,6 +839,17 @@ class ChatAssistService:
                 "_sys": system_prompt,
             })
 
+        ctx["adversarial_log"] = adversarial_log
+        ctx["last_system_prompt"] = locals().get("system_prompt", "")
+        return replies, gen_errors, recommended_ids
+
+    def _run_quality_gates(self, ctx: Dict, replies: List[Dict],
+                             recommended_ids: List[str], last_system_prompt: str):
+        """P2-2 段3：质检（CriticLoop 带批评重做 + QA 四闸口）。"""
+        safe_message = ctx["safe_message"]
+        user_message = ctx["user_message"]
+        wiring_debug = ctx["wiring_debug"]
+        system_prompt = last_system_prompt
         # === #4 CriticLoop：对每条回复跑轻量质检，不达标带批评重做一次 ===
         critic_log: List[Dict] = []
         try:
@@ -950,6 +997,20 @@ class ChatAssistService:
             logger.warning("qa_gates 接入失败（降级跳过）：%s", e)
         wiring_debug["qa_gates"] = gates_out
 
+        return replies, gates_out
+
+    def _assemble_result(self, ctx: Dict, replies: List[Dict],
+                          gen_errors: List[Dict], recommended_ids: List[str],
+                          gates_out: Dict):
+        """P2-2 段4：交付（五环检查 + 路由回填 + 接线快照收尾 + 结果组装）。"""
+        game_state = ctx["game_state"]
+        delay_suggestion = ctx["delay_suggestion"]
+        wiring_debug = ctx["wiring_debug"]
+        emotion_result = ctx.get("emotion_result")
+        glide_result = ctx.get("glide_result")
+        deception_result = ctx.get("deception_result")
+        adversarial_log = ctx.get("adversarial_log")
+        compass_result = ctx.get("compass_result")
         # === #3 五环检查：组装 result 前跑一次，缺环写进 result["_gates"] ===
         rings_missing: List = []
         delivery_flag = ""
@@ -1019,6 +1080,7 @@ class ChatAssistService:
             },
         })
         return result
+
 
     def _recover_generation_failure(self, exc: Exception, style: Dict,
                                      safe_message: str):
