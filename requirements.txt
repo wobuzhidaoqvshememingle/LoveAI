@@ -7,6 +7,13 @@
 # 回溯，最终 resolution-too-deep 或选中不兼容 py3.11+ 的老 sdist（formatargspec
 # 已移除）导致整个安装中止。下面的 == 版本均取自现网可运行 .venv（Python 3.14），
 # 在华为云镜像均有预编译 wheel，全新 venv 实测可装通。后续可逐步放宽。
+#
+# P2-7（DeepSeek 审查 20261101）Python 版本锁声明：
+#   现网 .venv 为 Python 3.14.7（pyvenv.cfg home 指向 Doubao 沙箱 runtime base，
+#   该 base 目录若被清理则 venv 失效——为已知脆弱点）。审查建议锁 3.11/3.12 LTS，
+#   但本清单所有 == 版本均基于 3.13/3.14 实测；锁 3.11/3.12 前必须先在本机安装
+#   对应解释器并对 PySide6/onnxruntime/chromadb 等关键 wheel 做一次全新 venv 实测
+#   （预期可行，但未实测前不得声称支持）。重建 venv 属运维级动作，需用户拍板后再执行。
 
 # === 主链路必须（不装直接 ImportError）===
 PySide6==6.11.2
