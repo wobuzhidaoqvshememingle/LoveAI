@@ -142,7 +142,8 @@ class ChatAssistService:
     # 默认选哪3条（根据具体情况动态调整）
     DEFAULT_STRATEGIES = ["safe", "push", "probe"]
 
-    def __init__(self, llm_gateway=None, safety_filter=None, human_review_enabled: bool = True):
+    def __init__(self, llm_gateway=None, safety_filter=None, human_review_enabled: bool = True,
+                 task_engine=None):
         self.llm_gateway = llm_gateway
         self._safety = safety_filter
         # 人工复核开关（借鉴域小通：开启时敏感回复自动标记需人工过目）
@@ -152,6 +153,8 @@ class ChatAssistService:
         # === AI 白名单 + 自动生成候选开关（借鉴 fkall） ===
         self._ai_whitelist: set = set()  # 启用AI的联系人ID集合
         self._auto_suggest_enabled: bool = True  # 自动生成候选开关（True=新消息来了自动生成3条候选；False=用户点按钮才生成）
+        # === P2-3: TaskEngine 真实接入（由 Application 注入实例，见 app/service_facade.py） ===
+        self._task_engine = task_engine
 
     # ------------------------------------------------------------------ #
     # P1-6: 动态选择 complexity 入口档位（l3 -> l2 -> l1）
@@ -470,23 +473,30 @@ class ChatAssistService:
             if north_star is None:
                 north_star = 0.5
 
-            # === 接入任务系统真实数据 ===
+            # === 接入任务系统真实数据（P2-3：由 Application 注入 engine 实例） ===
             current_task = ""
+            te = getattr(self, "_task_engine", None)
+            if te is not None:
+                try:
+                    # 真实接入①：让任务引擎感知本轮消息（auto_keywords / steps 关键词推进、完成判定）
+                    te.check_completion(person_id=_pid, message=user_message)
+                    # 真实接入②：当前任务 = 该人物最新一条未完成任务标题（供悬浮窗展示）
+                    _rows = te.db.fetch_all(
+                        "SELECT title FROM tasks WHERE person_id=:p "
+                        "AND status IN ('pending','in_progress') ORDER BY created_at DESC LIMIT 1",
+                        {"p": _pid},
+                    )
+                    current_task = _rows[0]["title"] if _rows else ""
+                    logger.debug("任务系统已接入：person=%s current_task=%s",
+                                 _pid, current_task or "(无进行中任务)")
+                except Exception as e:
+                    logger.warning("任务系统接入失败（降级跳过，不影响代聊主链路）：%s", e)
+            else:
+                logger.debug("未注入 TaskEngine（独立运行），跳过任务系统接入（current_task 留空）")
             try:
-                from services.task_engine import TaskEngine
-                # TaskEngine.__init__ 必填 db + affection（由 app 启动时的服务注册中心
-                # 在 app.application.Application 里构造并存入 services["task_engine"]）。
-                # ChatAssistService 独立运行时拿不到这两个依赖，无参 TaskEngine() 会抛
-                # TypeError——旧版把异常吞在 logger.debug 里，任务系统静默不接入、无日志
-                # 可排查。这里不再瞎传 None，改为明确 warning 后跳过。
-                # 若未来 chat_assist 能拿到 app 注入的 engine 实例，在此替换即可。
-                logger.warning(
-                    "TaskEngine 需要 app 上下文（db+affection，由 Application 启动时构造），"
-                    "chat_assist 独立运行时拿不到依赖，本次跳过任务系统接入"
-                    "（current_task 留空，不影响代聊主链路）。"
-                )
-            except Exception as e:
-                logger.warning("任务系统接入失败（降级跳过，不影响代聊主链路）：%s", e)
+                wiring_debug["task"] = current_task or ""
+            except Exception:
+                pass
 
             # === 接入人格类型识别 ===
             personality_type = "secure"

@@ -3592,7 +3592,14 @@ class ServiceFacade:
             if not llm:
                 return result
             from services.chat_assist import ChatAssistService
-            svc = ChatAssistService(llm_gateway=llm, safety_filter=self._safety)
+            svc = ChatAssistService(
+                llm_gateway=llm,
+                safety_filter=self._safety,
+                # P2-3: 注入 Application 构造的 TaskEngine 实例（self.services["task_engine"]，
+                # 由 app/application.py 745-750 用真实 db+affection 构造），让 current_task
+                # 真正带上进行中任务而非恒空。
+                task_engine=self.services.get("task_engine"),
+            )
 
             # P1-5: 不再写死 context="" / contact_profile=None，按 person_id 真接
             #   - 最近聊天记录 + 情绪趋势
