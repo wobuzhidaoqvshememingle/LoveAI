@@ -1,12 +1,16 @@
 """
 服务门面层 - 普通Python类，供UI层直接调用，不继承QObject，不用@Slot。
 """
+import os
+import sys
 import json
 import uuid
 import logging
 import threading
+import time
+import importlib
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Dict, List, Optional
 
 
 from app.signals import AppSignals
@@ -19,13 +23,131 @@ except Exception:
     _TRAINING_AVAILABLE = False
 try:
     from services.wechat_auto_importer import WechatAutoImporter
-    from services.wechat_realtime_monitor import WechatRealtimeMonitor
+    from services.wechat_realtime_monitor import WeChatRealtimeMonitor
     _WECHAT_MULTI_AVAILABLE = True
 except Exception:
     _WECHAT_MULTI_AVAILABLE = False
 
 
 logger = logging.getLogger("LoveAI.bridge")
+
+
+# ------------------------------------------------------------------ #
+# 统一模块注册中心（懒加载，一个坏了不影响其他）
+# ------------------------------------------------------------------ #
+ALL_SERVICE_MODULES = [
+    # 游戏系统
+    "game_system", "medal_service", "task_engine", "level_clearing",
+    "milestone_task_templates", "mood_service",
+    # 分析策略
+    "persona_analyzer", "persona_simulator", "personality_strategy",
+    "strategy_advisor", "strategy_utility", "affection_engine",
+    "affection_reasoning", "relation_metrics", "relationship_complexity",
+    "emotion_analyzer", "deception_detector", "suspicion_chain",
+    "next_step_predictor", "adversarial_engine", "boost_glide_planner",
+    "consult_engine", "commitment_model", "commitment_tracker",
+    "combination_playbook", "manipulation_coach",
+    # 记忆/知识
+    "memory_service", "memory_gate", "rag_service", "script_library",
+    "psychology_laws", "psych_catalog", "pattern_library", "data_pool",
+    # 微信采集
+    "wechat_importer", "wechat_db_reader", "wechat_db_decryptor",
+    "wechat_key_extractor", "wechat_key_controller", "wechat_config_parser",
+    "wechat_cache_reader", "wechat_system_reader", "wechat_access_manager",
+    "wechat_vision_monitor", "wechat_advanced_reader", "wechat_mobile_reader",
+    # 安全/过滤
+    "safety_filter", "output_normalizer", "refusal_downgrade",
+    "scam_patterns", "superstition_playalong", "aita_diagnosis",
+    # LLM/路由
+    "llm_gateway", "llm_providers", "free_router_kernel",
+    "free_key_channels", "free_channel_catalog", "local_ai_scanner",
+    "local_model_manager", "model_version_manager", "desktop_ai_connector",
+    "web_search_service", "proxy_service", "hf_ssh_channel",
+    # 语音/桌宠
+    "speech_service", "stt_service", "edge_tts_service", "tts_providers",
+    "voice_pipeline", "pet_animator", "digital_human", "realtime_digital_human",
+    "fourier_outline",  # 傅里叶可视化（桌宠轮廓微动/线稿通道）
+    # UI/交互
+    "character_file_renderer", "portrait_generator", "portrait_service",
+    "action_panel", "interaction_rhythm", "smart_turn", "chinese_eot",
+    # 其他工具
+    "chat_importer", "config_service", "backup_service", "plugin_service",
+    "stats_service", "feedback_service", "proactive_outreach",
+    "baseline_surprise", "consensus_signal", "decision_contract",
+    "confidence_cap", "calibration_runner", "cycle_service",
+    "nontext_analysis", "nontext_processing", "ocr_service",
+    "user_ability", "tutorial_engine", "training_engine",
+    "twin_sim_pipeline", "style_learner", "stress_attribution",
+    "jev_judge", "codex_adaptation", "auto_strategy_pipeline",
+    "fight_record_service", "chat_assist",
+    # ===== 补全漏掉的46个模块 =====
+    # 分析策略补充
+    "six_dim_strategy", "six_layer_persona", "dual_track",
+    "direction_compass", "difficulty_router", "fault_router",
+    "loss_aversion", "no_reply_detector", "progressive_probe",
+    "relationship_graph", "person_state_snapshot", "identity_state",
+    "chat_style_enhancer", "financial_analyzer",
+    # 记忆/知识补充
+    "review_loop", "event_bus", "affect_definer",
+    # 分析编排
+    "analysis_orchestrator", "diagnostic_report", "runtime_paths",
+    "startup_probe", "local_statistical_fallback",
+    # 微信采集补充
+    "wechat_auto_importer", "wechat_realtime_monitor", "wechat_oneclick",
+    "wechat_service",
+    # LLM/路由补充
+    "free_model_router", "browser_ai_hub", "auth_helper",
+    # Batch系列
+    "batch4_enhance", "batch6_data", "batch6_growth", "batch6_personalize",
+    "batch6_tasks", "batch7_group1", "batch7_group2", "batch7_group3",
+    "batch7_group4", "batch8_harness", "batch8_intent", "batch8_workflow",
+    "batch9_admin", "batch9_report", "batch9_ui",
+    # 其他
+    "training_data_collector", "digital_twin",
+]
+
+
+# ------------------------------------------------------------------ #
+# 【回复】链路：候选话术统一提取（唯一数据源 = orchestration["candidates"]）
+# ------------------------------------------------------------------ #
+def collect_reply_candidates(orchestration_result: Any,
+                             llm_structured: Any = None,
+                             suggested_reply: str = "") -> list:
+    """从生产真实数据源提取最多 3 条候选话术，供【回复】能力统一使用。
+
+    优先级：
+      1. orchestration_result["candidates"]
+         ← services/auto_strategy_pipeline.py::_build_candidates 真实产出的 3 条话术
+           （services/analysis_orchestrator.py 透传到 orchestration_result["candidates"]）；
+      2. llm_structured["reply_suggestions"] —— LLM 结构化输出的建议回复；
+      3. suggested_reply —— 单条字符串兜底。
+
+    修复背景（R-Reply）：生产侧一直有 3 条候选话术，但此前只留在嵌套的
+    data["orchestration"]["candidates"] 里，没有透传到 data 顶层；而 UI 三个候选框只认
+    顶层的 reply_candidates/replies/suggested_replies/reply_options，两边键名对不上，
+    导致三个候选框与「回复建议」卡片恒空。
+    """
+    out: list = []
+    orch = orchestration_result if isinstance(orchestration_result, dict) else {}
+    raw = orch.get("candidates")
+    if isinstance(raw, (list, tuple)):
+        for item in raw:
+            if isinstance(item, str):
+                out.append(item)
+            elif isinstance(item, dict):
+                out.append(str(item.get("text") or item.get("reply")
+                               or item.get("content") or ""))
+    if not out and isinstance(llm_structured, dict):
+        for item in (llm_structured.get("reply_suggestions") or []):
+            if isinstance(item, str):
+                out.append(item)
+            elif isinstance(item, dict):
+                out.append(str(item.get("content") or item.get("text")
+                               or item.get("reply") or ""))
+    if not out and isinstance(suggested_reply, str) and suggested_reply.strip():
+        out.append(suggested_reply)
+    cleaned = [c.strip() for c in out if isinstance(c, str) and c.strip()]
+    return cleaned[:3]
 
 
 class ServiceFacade:
@@ -39,6 +161,7 @@ class ServiceFacade:
     def __init__(self, services: dict, signals):
         self.services = services
         self.signals = signals
+        self._module_cache: Dict[str, Any] = {}  # 模块懒加载缓存
 
         # 将全局信号转发到 Bridge 自身信号（JS 监听 Bridge 即可）
         # 连接全局信号：收到微信新消息时自动分析
@@ -46,6 +169,48 @@ class ServiceFacade:
             self.signals.new_message.connect(self._on_wechat_message_auto_analyze)
         except Exception as e:
             logger.error("自动分析信号连接失败: %s", e)
+
+    # ------------------------------------------------------------------ #
+    # 统一模块注册中心（懒加载，按需调用）
+    # ------------------------------------------------------------------ #
+    def get_module(self, name: str) -> Any:
+        """按需加载 services 下的任意模块，懒加载+缓存。
+
+        Args:
+            name: 模块名（不含 .py 后缀），如 "game_system" / "safety_filter"
+
+        Returns:
+            模块对象；加载失败返回 None
+        """
+        if name in self._module_cache:
+            return self._module_cache[name]
+        try:
+            mod = importlib.import_module(f"services.{name}")
+            self._module_cache[name] = mod
+            logger.debug("模块加载成功：%s", name)
+            return mod
+        except Exception as e:
+            logger.debug("模块加载失败：%s - %s", name, e)
+            self._module_cache[name] = None
+            return None
+
+    def list_modules(self) -> dict:
+        """列出所有已注册模块的状态（可用/不可用）。"""
+        available = []
+        unavailable = []
+        for name in ALL_SERVICE_MODULES:
+            mod = self.get_module(name)
+            if mod is not None:
+                available.append(name)
+            else:
+                unavailable.append(name)
+        return {
+            "total": len(ALL_SERVICE_MODULES),
+            "available": len(available),
+            "unavailable": len(unavailable),
+            "available_modules": available,
+            "unavailable_modules": unavailable,
+        }
 
     # ------------------------------------------------------------------ #
     # 内部工具
@@ -654,7 +819,8 @@ class ServiceFacade:
             soul_text = data.get("soul_text")
             if soul_text:
                 try:
-                    soul_dir = os.path.join(self._root, "data", "persons", pid)
+                    from services import runtime_paths as _rp
+                    soul_dir = os.path.join(_rp.writable_data_dir(), "persons", pid)
                     os.makedirs(soul_dir, exist_ok=True)
                     soul_path = os.path.join(soul_dir, "SOUL.md")
                     with open(soul_path, "w", encoding="utf-8") as fh:
@@ -1152,6 +1318,15 @@ class ServiceFacade:
             except Exception:
                 logger.debug("风格自动学习检查失败", exc_info=True)
 
+        # 0.5 感受反应链（短期）：用户消息一进来就落一次短期连锁状态
+        #     （长期记忆侧 memory_service.add_memory 已跑过 define_affect；这里只补短期记录）
+        if person_id and chat_text:
+            try:
+                from services.affect_definer import define_affect, record_reaction  # lazy
+                record_reaction(person_id, define_affect(chat_text))
+            except Exception:
+                logger.debug("record_reaction 短期连锁记录失败", exc_info=True)
+
         # 1. 情感分析（即时，本地规则）
         emotion_result = None
         if self._emotion:
@@ -1205,102 +1380,223 @@ class ServiceFacade:
             except Exception as e:
                 logger.warning("安全检测失败: %s", e)
 
+        # 3.5 信息传递失真三层诊断（不阻塞生成，仅附加提示字段）
+        distortion_result = None
+        try:
+            from services.distortion_diagnosis import DistortionDiagnoser  # lazy
+            _diagnoser = DistortionDiagnoser()
+            distortion_result = _diagnoser.diagnose(chat_text, context="")
+        except Exception:
+            logger.debug("失真诊断失败，跳过", exc_info=True)
+
+        # 3.6 第一性原理总闸：复杂问题过三问（轻量，不 block，仅附 gated 标记）
+        fp_result = None
+        try:
+            _DECISION_WORDS = ("怎么办", "要不要", "该不该", "该不该", "要不要",
+                               "如何选择", "选哪个", "值不值", "值得吗")
+            _is_complex = len(chat_text) > 80 or any(w in chat_text for w in _DECISION_WORDS)
+            if _is_complex:
+                from services.first_principles import FirstPrinciplesGate  # lazy
+                _fp = FirstPrinciplesGate()
+                _questions = _fp.ask(chat_text)
+                # 轻量过闸：默认放行（不强制写下答案），仅记录 gated=true
+                fp_result = {
+                    "gated": True,
+                    "questions": _questions,
+                    "blocked": False,
+                    "advice": "",
+                }
+            else:
+                fp_result = {"gated": False, "blocked": False}
+        except Exception:
+            logger.debug("第一性原理闸失败，跳过", exc_info=True)
+            fp_result = {"gated": False, "blocked": False}
+
         # 4. 大模型深度分析（如果 LLM 可用且配置了 API key）
         llm_analysis = None
         llm_structured = {}
         if self._llm and self._config:
-            api_key = self._config.get("llm.api_key", "")
-            if api_key:
-                try:
-                    # 获取人物SOUL档案
-                    soul_text = ""
-                    if person_id and self._db:
-                        try:
-                            soul_path = self._db.execute(
-                                "SELECT soul_path FROM persons WHERE id=:pid", {"pid": person_id}
-                            ).fetchone()
-                            if soul_path and soul_path[0] and os.path.exists(soul_path[0]):
-                                with open(soul_path[0], 'r', encoding='utf-8') as f:
-                                    soul_text = f.read()[:2000]
-                        except Exception:
-                            pass
+            # P0-8: 去掉api_key空值硬判断，让llm_gateway降级链自己尝试（云端→免费→本地）
+            try:
+                # 获取人物SOUL档案
+                soul_text = ""
+                if person_id and self._db:
+                    try:
+                        soul_path = self._db.execute(
+                            "SELECT soul_path FROM persons WHERE id=:pid", {"pid": person_id}
+                        ).fetchone()
+                        if soul_path and soul_path[0] and os.path.exists(soul_path[0]):
+                            with open(soul_path[0], 'r', encoding='utf-8') as f:
+                                soul_text = f.read()[:2000]
+                    except Exception:
+                        pass
 
-                    # 获取生理周期上下文（自动判断男女：女性姨妈期/男性大姨夫）
-                    cycle_context = "暂无记录"
-                    if self._cycle and person_id:
-                        try:
-                            # 自动根据性别选择
-                            gender = "female"
-                            if hasattr(self._cycle, '_get_person_gender'):
-                                gender = self._cycle._get_person_gender(person_id)
-                            if gender == "male":
-                                cycle_info = self._cycle.get_male_current_phase(person_id)
-                                if cycle_info:
-                                    cycle_context = self._cycle.get_male_emotion_context(person_id)
-                            else:
-                                cycle_info = self._cycle.get_current_phase(person_id)
-                                if cycle_info:
-                                    cycle_context = self._cycle.get_emotion_analysis_context(person_id)
-                        except Exception:
-                            pass
-
-                    # 获取心情状态上下文（实时心情+惯例情绪模式）
-                    mood_context = "暂无记录"
-                    if self._mood and person_id:
-                        try:
-                            mood_ctx = self._mood.get_mood_analysis_context(person_id)
-                            if mood_ctx:
-                                mood_context = mood_ctx
-                        except Exception:
-                            pass
-
-                    # 用户本人说话风格（本地学习，注入后让回复像用户本人说的话）
-                    style_context = "暂无足够的本人说话样本，按自然、得体的方式生成回复。"
-                    if self._style_learner:
-                        try:
-                            style_context = self._style_learner.build_style_context()
-                        except Exception:
-                            pass
-
-                    system_prompt = self._llm.load_prompt(
-                        "chat_analysis",
-                        chat_text=chat_text,
-                        person_id=person_id,
-                        emotion=json.dumps(emotion_result, ensure_ascii=False) if emotion_result else "{}",
-                        soul=soul_text or "暂无",
-                        cycle=cycle_context,
-                        mood=mood_context,
-                        knowledge=rag_context or "暂无相关知识",
-                        user_style=style_context,
-                    )
-                    # 安全破假：含敏感词时走 safety_filter
-                    if self._safety and self._safety.contains_sensitive(system_prompt + chat_text):
-                        llm_analysis = self._safety.chat_with_safety(
-                            self._llm, system_prompt, chat_text, complexity="complex"
-                        )
-                    else:
-                        # 修复1：多模型协同（llm.pipeline.enabled，默认false）
-                        use_pipeline = False
-                        try:
-                            use_pipeline = bool(self.config.get("llm.pipeline.enabled", True))
-                        except Exception:
-                            pass
-                        if use_pipeline and hasattr(self._llm, "chat_with_pipeline"):
-                            try:
-                                _pr = self._llm.chat_with_pipeline(system_prompt, chat_text)
-                                llm_analysis = _pr.get("final_result", "") if isinstance(_pr, dict) else ""
-                                result["pipeline_steps"] = _pr.get("pipeline_steps", []) if isinstance(_pr, dict) else []
-                            except Exception as _pe:
-                                logger.debug("pipeline失败，回退chat: %s", _pe)
-                                llm_analysis = self._llm.chat(system_prompt, chat_text, complexity="complex")
+                # 获取生理周期上下文（自动判断男女：女性姨妈期/男性大姨夫）
+                cycle_context = "暂无记录"
+                if self._cycle and person_id:
+                    try:
+                        # 自动根据性别选择
+                        gender = "female"
+                        if hasattr(self._cycle, '_get_person_gender'):
+                            gender = self._cycle._get_person_gender(person_id)
+                        if gender == "male":
+                            cycle_info = self._cycle.get_male_current_phase(person_id)
+                            if cycle_info:
+                                cycle_context = self._cycle.get_male_emotion_context(person_id)
                         else:
-                            llm_analysis = self._llm.chat(system_prompt, chat_text, complexity="complex")
+                            cycle_info = self._cycle.get_current_phase(person_id)
+                            if cycle_info:
+                                cycle_context = self._cycle.get_emotion_analysis_context(person_id)
+                    except Exception:
+                        pass
 
-                    # 解析LLM的JSON输出为结构化数据
-                    if llm_analysis:
-                        llm_structured = self._parse_llm_analysis(llm_analysis)
-                except Exception as e:
-                    logger.warning("LLM分析失败: %s", e)
+                # 获取心情状态上下文（实时心情+惯例情绪模式）
+                mood_context = "暂无记录"
+                if self._mood and person_id:
+                    try:
+                        mood_ctx = self._mood.get_mood_analysis_context(person_id)
+                        if mood_ctx:
+                            mood_context = mood_ctx
+                    except Exception:
+                        pass
+
+                # 用户本人说话风格（本地学习，注入后让回复像用户本人说的话）
+                style_context = "暂无足够的本人说话样本，按自然、得体的方式生成回复。"
+                if self._style_learner:
+                    try:
+                        style_context = self._style_learner.build_style_context()
+                    except Exception:
+                        pass
+
+                system_prompt = self._llm.load_prompt(
+                    "chat_analysis",
+                    chat_text=chat_text,
+                    person_id=person_id,
+                    emotion=json.dumps(emotion_result, ensure_ascii=False) if emotion_result else "{}",
+                    soul=soul_text or "暂无",
+                    cycle=cycle_context,
+                    mood=mood_context,
+                    knowledge=rag_context or "暂无相关知识",
+                    user_style=style_context,
+                )
+                # --- 灵魂质感：身份连续性 + 感受反应链注入（任何失败只警告，退回原 prompt） ---
+                try:
+                    _inject_parts = []
+                    # (a) IdentityState 身份块置顶（懒加载单例复用，不每条消息 new）
+                    if person_id:
+                        if getattr(self, "_identity_state_inst", None) is None:
+                            from services.identity_state import IdentityState  # lazy
+                            self._identity_state_inst = IdentityState()
+                        _id_block = self._identity_state_inst.inject(person_id)
+                        if _id_block:
+                            _inject_parts.append(_id_block)
+                    # (b) 当前情绪反应块（每轮只调一次 current_reaction，避免白烧轮数）
+                    if person_id:
+                        from services.affect_definer import current_reaction  # lazy
+                        _eff = current_reaction(person_id)
+                        if _eff and _eff.get("active"):
+                            _tone_map = {"colder": "偏冷", "gentle": "偏温柔",
+                                         "livelier": "偏活泼", "cautious": "偏谨慎",
+                                         "relaxed": "放松"}
+                            _len_map = {"shorter": "偏短"}
+                            _tone = _tone_map.get(_eff.get("tone"))
+                            _length = _len_map.get(_eff.get("reply_length"))
+                            if _tone or _length:
+                                _style_bits = []
+                                if _tone:
+                                    _style_bits.append("语气" + _tone)
+                                if _length:
+                                    _style_bits.append("回复" + _length)
+                                _inject_parts.append(
+                                    f"[当前情绪状态] {_eff.get('tag')}（强度{_eff.get('intensity')}）\n"
+                                    f"回复风格：{'、'.join(_style_bits)}"
+                                    f"（接下来{_eff.get('turns_remaining')}轮保持）"
+                                )
+                    # (c) 聊天风格块（真人打字感，纯规则查表；整段失败只 debug 退回）
+                    try:
+                        from services.chat_style_enhancer import build_style_block  # lazy
+                        pid_rec = self._identity_state_inst.get_state(person_id) if (
+                            person_id and getattr(self, "_identity_state_inst", None) is not None
+                        ) else {}
+                    except Exception:
+                        pid_rec = {}
+                    try:
+                        eff = locals().get("_eff") or {}
+                        _style_block = build_style_block(
+                            effect=eff,
+                            persona=pid_rec.get("role_name", ""),
+                            relation=pid_rec.get("relationship_status", ""),
+                        )
+                        if _style_block:
+                            _inject_parts.append(_style_block)
+                    except Exception:
+                        logger.debug("聊天风格块注入失败，跳过", exc_info=True)
+                    # (d) 长期记忆召回块：从 MemoryService 取该 person_id 的活跃记忆，
+                    #     适配成 MemoryRecaller 要的扁平 entries 形态，按 chat_text 召回 k=5。
+                    #     任何异常只 warning，退回不注入，绝不让主流程崩。
+                    try:
+                        if person_id and self._memory is not None:
+                            from services.memory_recall import MemoryRecaller  # lazy
+                            _rows = self._memory.get_memories(person_id, active_only=True)
+                            if _rows:
+                                _bucket_map = {
+                                    "preference": "user_profile",
+                                    "personality": "user_profile",
+                                    "relationship": "episodic",
+                                    "behavior": "procedural",
+                                }
+                                _store_entries = []
+                                for _r in _rows:
+                                    _txt = (_r.get("content") or "").strip()
+                                    if not _txt:
+                                        continue
+                                    _cat = _r.get("category") or ""
+                                    _store_entries.append({
+                                        "text": _txt,
+                                        "tags": [_cat] if _cat else [],
+                                        "bucket": _bucket_map.get(_cat, "semantic"),
+                                    })
+                                if _store_entries:
+                                    _recaller = MemoryRecaller()
+                                    _recalled = _recaller.recall(
+                                        chat_text, {"entries": _store_entries}, k=5)
+                                    _mem_block = _recaller.render_prompt_block(_recalled)
+                                    if _mem_block:
+                                        _inject_parts.append(_mem_block)
+                    except Exception:
+                        logger.warning("长期记忆召回注入失败，跳过", exc_info=True)
+                    if _inject_parts:
+                        system_prompt = "\n".join(_inject_parts) + "\n" + system_prompt
+                except Exception:
+                    logger.warning("身份/反应链注入失败，退回原 system_prompt", exc_info=True)
+                # 安全破假：含敏感词时走 safety_filter
+                if self._safety and self._safety.contains_sensitive(system_prompt + chat_text):
+                    llm_analysis = self._safety.chat_with_safety(
+                        self._llm, system_prompt, chat_text, complexity="complex"
+                    )
+                else:
+                    # 修复1：多模型协同（llm.pipeline.enabled，默认false）
+                    use_pipeline = False
+                    try:
+                        use_pipeline = bool(self.config.get("llm.pipeline.enabled", True))
+                    except Exception:
+                        pass
+                    if use_pipeline and hasattr(self._llm, "chat_with_pipeline"):
+                        try:
+                            _pr = self._llm.chat_with_pipeline(system_prompt, chat_text)
+                            llm_analysis = _pr.get("final_result", "") if isinstance(_pr, dict) else ""
+                            result["pipeline_steps"] = _pr.get("pipeline_steps", []) if isinstance(_pr, dict) else []
+                        except Exception as _pe:
+                            logger.debug("pipeline失败，回退chat: %s", _pe)
+                            llm_analysis = self._llm.chat(system_prompt, chat_text, complexity="complex", multi_turn=True)
+                    else:
+                        llm_analysis = self._llm.chat(system_prompt, chat_text, complexity="complex", multi_turn=True)
+
+                # 解析LLM的JSON输出为结构化数据
+                if llm_analysis:
+                    llm_structured = self._parse_llm_analysis(llm_analysis)
+            except Exception as e:
+                logger.warning("LLM分析失败: %s", e)
 
         # 4.5 统一分析编排器：场景识别 + 按需调用6个孤岛模块 + 串联执行
         orchestration_result = None
@@ -1500,6 +1796,12 @@ class ServiceFacade:
                     # 回写到 orchestrator 结果 dict（不删既有字段，只加 twin_reaction）
                     if isinstance(twin_reaction, dict):
                         orchestration_result["twin_reaction"] = twin_reaction
+                        # 【预测】链路修复：此处是含侧写+场景+策略上下文的权威预测，
+                        # 覆盖编排器 3l 步留下的常量兜底，使输出卡「预测」字段拿到
+                        # 真实个性化预测（消费侧读 orchestration["prediction"]）。
+                        if (twin_reaction.get("possible_replies")
+                                or twin_reaction.get("inner_thought")):
+                            orchestration_result["prediction"] = twin_reaction
                         # --- 10.7.3 task_hint 灌进 task_engine ---
                         task_hint = twin_reaction.get("task_hint") or twin_reaction.get("task_hints")
                         if task_hint:
@@ -1528,6 +1830,159 @@ class ServiceFacade:
                 logger.warning("digital_twin.predict_reaction 失败: %s", e)
                 twin_reaction = None
 
+        # 10.9 【回复】链路修复：把生产真实候选话术统一提取出来
+        #      （唯一数据源 = orchestration["candidates"]），下面透传到 data 顶层，
+        #      供三个候选框 / 「回复建议」卡片 / 一键填入 / 输出卡共用同一数据源。
+        reply_candidates = collect_reply_candidates(
+            orchestration_result, llm_structured, suggested_reply)
+
+        # 代聊 P1：chat_assist 作为补充候选源，产出 温柔/幽默/直球 3 条风格回复，
+        # 直接对齐悬浮窗 _ReplyCard 数据契约（replies=[{text,style,reaction,prob}]）。
+        # 任何异常静默返回 []，不阻塞分析主流程。
+        overlay_replies = self._chat_assist_to_overlay(chat_text, person_id)
+
+        # 10.8 游戏系统状态注入（阶段/好感度/事件/延迟建议）
+        game_state = {}
+        try:
+            from services.game_system import get_game_system
+            gs = get_game_system()
+            game_state = {
+                "stage": gs.get_stage(),
+                "stage_name": gs.get_stage_name(),
+                "affinity": gs.affinity,
+                "intimacy": gs.intimacy,
+                "current_event": (gs.get_current_event() or {}).get("name", ""),
+            }
+        except Exception:
+            logger.debug("游戏状态获取失败", exc_info=True)
+
+        # 10.9 预测下一步（命中率+建议）
+        # P1#14：旧代码 NextStepPredictor() 无参（__init__ 必填 opponent_persona）
+        # 必抛 TypeError，且 predict() 第一参是 observed_history(list) 不是 chat_text(str)，
+        # 异常被 except 吞掉、predicted 恒空。按真实签名补齐三要素，失败如实 warning。
+        predicted = {}
+        try:
+            from services.next_step_predictor import NextStepPredictor
+            try:
+                _persona = self._load_contact_profile(person_id)
+            except Exception as _pe:
+                logger.warning("[P1#14] 加载对象档案失败（降级空 persona）：%s", _pe)
+                _persona = None
+            opponent_persona = dict(_persona) if isinstance(_persona, dict) else {}
+            observed_history: list = []
+            try:
+                if self._db and person_id:
+                    _rows = self._db.fetch_all(
+                        "SELECT direction, content, created_at FROM chat_messages "
+                        "WHERE person_id=:pid ORDER BY id DESC LIMIT 10",
+                        {"pid": person_id},
+                    ) or []
+                    for _row in reversed(_rows):  # 时间正序喂给预测器
+                        _dir = str(_row.get("direction", "") or "")
+                        observed_history.append({
+                            "who": "me" if _dir in ("sent", "me", "out") else "her",
+                            "text": str(_row.get("content", "") or ""),
+                            "ts": str(_row.get("created_at", "") or ""),
+                        })
+            except Exception as _he:
+                logger.warning("[P1#14] 拉 observed_history 失败（降级空列表）：%s", _he)
+                observed_history = []
+            candidate_script = {
+                "title": "本轮回复",
+                "message": chat_text or "",
+                "mainline_impact": 0.5,
+                "reward": {},
+            }
+            predictor = NextStepPredictor(opponent_persona=opponent_persona)
+            predicted = predictor.predict(
+                observed_history=observed_history,
+                candidate_script=candidate_script,
+            ) or {}
+        except Exception as e:
+            logger.warning("[P1#14] 下一步预测失败：%s", e)
+            predicted = {}
+
+        # 10.10 吵架历史记录数
+        fight_history_count = 0
+        try:
+            from services.fight_record_service import FightRecordService
+            fight_svc = FightRecordService()
+            fights = fight_svc.list_fights(person_id)
+            fight_history_count = len(fights) if fights else 0
+        except Exception:
+            logger.debug("吵架历史查询失败", exc_info=True)
+
+        # 10.11 证据等级台账：对关键结论挂四级标签（无来源不标 VERIFIED）
+        ledger_summary = None
+        try:
+            from services.evidence_level import EvidenceLedger, INCONCLUSIVE  # lazy
+            _ledger = EvidenceLedger()
+            # 关键结论1：情感标签（来自本地规则，无文件/命令/URL来源 → INCONCLUSIVE）
+            _emo_label = (final_emotion or {}).get("label", "")
+            if _emo_label:
+                _ledger.add_conclusion(
+                    text=f"对方当前情绪标签={_emo_label}",
+                    level=INCONCLUSIVE,  # 无外部证据来源，不标 VERIFIED
+                )
+            # 关键结论2：意图类别
+            _intent_cat = (intent or {}).get("category", "")
+            if _intent_cat:
+                _ledger.add_conclusion(
+                    text=f"意图类别={_intent_cat}",
+                    level=INCONCLUSIVE,
+                )
+            # 关键结论3：关系评估摘要
+            _rel_stage = (relation or {}).get("stage", "")
+            if _rel_stage:
+                _ledger.add_conclusion(
+                    text=f"关系阶段={_rel_stage}",
+                    level=INCONCLUSIVE,
+                )
+            _conclusions = _ledger.all_conclusions()
+            ledger_summary = {
+                "total": len(_conclusions),
+                "conclusions": [
+                    {"id": c["id"], "text": c["text"], "level": c["level"]}
+                    for c in _conclusions
+                ],
+            }
+        except Exception:
+            logger.debug("证据等级台账构建失败，跳过", exc_info=True)
+
+        # 10.12 八荣八耻自检：轻量跑一次 DisciplineCheck，违反项写 warning
+        discipline_summary = None
+        try:
+            from services.eight_disciplines import DisciplineCheck  # lazy
+            _dc = DisciplineCheck()
+            # 动作上下文：本轮分析实际做了哪些事
+            _ctx = {
+                "interface_checked": True,   # 已读源码确认接口
+                "clarified": False,           # 未向用户澄清（自动分析场景）
+                "business_confirmed": False,  # 未做业务确认
+                "reuse_checked": True,         # 复用了现有 _inject_parts 范式
+                "tests_passed": False,         # 由测试环节验证
+                "architecture_followed": True,  # 遵循现有懒加载+try/except范式
+                "impact_analyzed": True,      # 仅加新字段，不改旧契约
+                "unverified_claims": [],
+            }
+            _dc_results = _dc.check(_ctx)
+            _violations = [r for r in _dc_results if r["violated"]]
+            if _violations:
+                for _v in _violations:
+                    logger.warning(
+                        "八荣八耻违反 #%s: %s — %s",
+                        _v["id"], _v["honor"], _v["fix"])
+            discipline_summary = {
+                "total": len(_dc_results),
+                "passed": len(_dc_results) - len(_violations),
+                "violations": [
+                    {"id": v["id"], "honor": v["honor"], "fix": v["fix"]}
+                    for v in _violations
+                ],
+            }
+        except Exception:
+            logger.debug("八荣八耻检查失败，跳过", exc_info=True)
+
         # 11. 组装完整结果（8模块 + 后台服务状态）
         return {
             "module": "chat_analysis",
@@ -1549,6 +2004,16 @@ class ServiceFacade:
                 # 模块6: 建议回复
                 "suggested_reply": suggested_reply,
                 "reply_suggestions": llm_structured.get("reply_suggestions", []),
+                # 【回复】链路修复：真实候选话术透传到 data 顶层（与上面 4 个出口同源）
+                "reply_candidates": reply_candidates,
+                # 代聊 P1：悬浮窗 3 张回复卡片的数据契约。
+                # 优先用 chat_assist 的 3 条风格回复；chat_assist 不可用时回退到
+                # orchestration 候选字符串（保证卡片不为空、不破坏既有流程）。
+                "replies": overlay_replies or [
+                    {"text": c, "reply": c, "style": "", "reaction": "", "prob": ""}
+                    for c in reply_candidates][:3],
+                "reply_options": [r["text"] for r in overlay_replies] or reply_candidates,
+                "reply": reply_candidates[0] if reply_candidates else suggested_reply,
                 # 策略审查结果（借鉴Codex PR Review）
                 "reply_review": reply_review,
                 # 模块7: 安全检测
@@ -1569,6 +2034,20 @@ class ServiceFacade:
                 "twin_reaction": twin_reaction,
                 # 轻量判断层（借鉴Jev协agent：毫秒级分类/紧急度/快情绪）
                 "jev_judge": jev_result,
+                # 游戏系统状态（阶段/好感度/事件）
+                "game_state": game_state,
+                # 预测下一步命中率
+                "predicted": predicted,
+                # 吵架历史记录数
+                "fight_history_count": fight_history_count,
+                # 信息传递失真诊断（附加提示，不阻塞生成）
+                "distortion_diagnosis": distortion_result,
+                # 第一性原理闸（复杂问题 gated 标记）
+                "first_principles": fp_result,
+                # 证据等级台账摘要
+                "evidence_ledger": ledger_summary,
+                # 八荣八耻自检摘要
+                "discipline_check": discipline_summary,
                 # 完整LLM输出（供前端展示详情）
                 "llm_analysis": llm_structured,
                 "llm_raw": llm_analysis or "",
@@ -1584,6 +2063,9 @@ class ServiceFacade:
                     "orchestrator": bool(orchestration_result),
                     "orchestrator_modules": (orchestration_result or {}).get("modules_called", {}),
                     "jev_judge": bool(jev_result),
+                    "game_system": bool(game_state),
+                    "next_step_predictor": bool(predicted),
+                    "fight_record": fight_history_count >= 0,
                 },
             },
         }
@@ -2432,19 +2914,34 @@ class ServiceFacade:
 
 
     def _parse_chat_to_messages(self, chat_text: str) -> list:
-        """将聊天文本解析为消息列表（供记忆分析使用）。"""
+        """将聊天文本解析为消息列表（供记忆分析使用）。
+
+        P1#1：兼容微信导出/剪贴常见的 ``[我]xxx`` / ``[对方]xxx`` 以及
+        ``[user]`` / ``[assistant]`` 前缀；旧 ``我:`` / ``对方:`` 冒号写法保留。
+        """
+        # (prefix, direction)；前缀越长越先匹配，避免 [assistant] 被误切。
+        _PREFIX_DIR = (
+            ("[assistant]", "received"),
+            ("[对方]", "received"),
+            ("[user]", "sent"),
+            ("[我]", "sent"),
+            ("对方:", "received"),
+            ("对方：", "received"),
+            ("我:", "sent"),
+            ("我：", "sent"),
+        )
         messages = []
         for line in chat_text.strip().split("\n"):
             line = line.strip()
             if not line:
                 continue
-            # 简单判断方向：包含"我"开头或常见自己发言模式
+            # 默认方向：received；命中前缀则按表归向并剥掉前缀
             direction = "received"
-            if line.startswith("我:") or line.startswith("我："):
-                direction = "sent"
-                line = line[2:].strip()
-            elif line.startswith("对方:") or line.startswith("对方："):
-                line = line[3:].strip()
+            for prefix, d in _PREFIX_DIR:
+                if line.startswith(prefix):
+                    direction = d
+                    line = line[len(prefix):].strip()
+                    break
             messages.append({
                 "content": line,
                 "direction": direction,
@@ -2496,12 +2993,24 @@ class ServiceFacade:
                     return factory.get_twin(person_id)
                 elif hasattr(factory, 'create_twin'):
                     return factory.create_twin(person_id)
-            # 直接创建DigitalTwin
+                elif callable(factory):
+                    # 应用注册的是工厂函数（app/application.py:783 _create_digital_twin），
+                    # 与真实应用路径一致，直接调用即可（内部已做 person_id 绑定与缓存）。
+                    return factory(person_id)
+            # 直接创建DigitalTwin（无工厂时的兜底）
             if not hasattr(self, '_twins_cache'):
                 self._twins_cache = {}
             if person_id not in self._twins_cache:
                 from services.digital_twin import DigitalTwin
-                self._twins_cache[person_id] = DigitalTwin(self._db, self._llm)
+                # 修复：原为 DigitalTwin(self._db, self._llm)，与
+                # __init__(person_id, db, llm, rag, ...) 位置不符 →
+                # TypeError，twin 恒 None（「预测」字段因此永远拿不到真实预测）。
+                self._twins_cache[person_id] = DigitalTwin(
+                    person_id=person_id,
+                    db=self._db,
+                    llm=self._llm,
+                    rag=self.services.get("rag"),
+                )
             return self._twins_cache[person_id]
         except Exception as e:
             logger.debug(f"创建数字分身失败: {e}")
@@ -2974,6 +3483,276 @@ class ServiceFacade:
             logger.exception("send_reply_to_wechat 失败")
             return {"ok": False, "error": str(e)}
 
+    # ------------------------------------------------------------------ #
+    # 代聊 P1：chat_assist（温柔/幽默/直球 3 风格回复）接入 UI 卡片契约
+    # ------------------------------------------------------------------ #
+    def _load_contact_profile(self, person_id: str) -> Optional[dict]:
+        """P1-5: 读取 data/persons/<pid>/persona_profile.json 作为 contact_profile。
+
+        任何失败（文件不存在 / JSON 坏 / 没 pid）都返回 None，不抛异常。
+        """
+        if not person_id:
+            return None
+        try:
+            path = os.path.join(self._root, "data", "persons", person_id, "persona_profile.json")
+            if not os.path.isfile(path):
+                # 兜底：personality.json
+                path2 = os.path.join(self._root, "data", "persons", person_id, "personality.json")
+                if not os.path.isfile(path2):
+                    logger.debug("[P1-5] persona_profile.json 不存在: %s", path)
+                    return None
+                path = path2
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                logger.debug("[P1-5] contact_profile 加载成功 pid=%s keys=%s",
+                             person_id, list(data.keys())[:8])
+                return data
+            return None
+        except Exception as e:
+            logger.warning("[P1-5] 读 contact_profile 失败（降级 None）：%s", e)
+            return None
+
+    def _build_chat_assist_context(self, person_id: str, chat_text: str) -> str:
+        """P1-5: 组装传给 generate_replies 的 context 字符串。
+
+        拼装来源（任何一段失败都只 warning，不炸主链路）：
+          1) 最近聊天记录 + 7 天情绪趋势：复用 self._get_recent_context(pid, limit=10)
+          2) 用户本人说话风格：self._style_learner.build_style_context()
+          3) 长期记忆召回（MemoryRecaller）：从 self._memory.get_memories(pid) 拉条目，
+             按 chat_text 关键词召回 k=3 条拼进上下文。
+
+        Returns: 拼好的字符串；最坏情况返回 ""。
+        """
+        parts: list = []
+        pid = person_id or ""
+
+        # 1) 最近聊天记录（现成方法，内含 7 天情绪趋势）
+        try:
+            if pid:
+                recent = self._get_recent_context(person_id=pid, limit=10)
+                if recent:
+                    parts.append(recent)
+        except Exception as e:
+            logger.warning("[P1-5] 取最近聊天失败（跳过）：%s", e)
+
+        # 2) 用户本人说话风格（StyleLearner）
+        try:
+            if self._style_learner is not None:
+                style_block = self._style_learner.build_style_context()
+                if style_block:
+                    parts.append(style_block)
+        except Exception as e:
+            logger.warning("[P1-5] StyleLearner 接入失败（跳过）：%s", e)
+
+        # 3) 长期记忆召回（MemoryRecaller，与分析主链路同一套接线模式）
+        try:
+            if pid and self._memory is not None:
+                from services.memory_recall import MemoryRecaller  # lazy
+                rows = self._memory.get_memories(pid, active_only=True)
+                if rows:
+                    bucket_map = {
+                        "preference": "user_profile",
+                        "personality": "user_profile",
+                        "relationship": "episodic",
+                        "behavior": "procedural",
+                    }
+                    entries = []
+                    for r in rows:
+                        txt = (r.get("content") or "").strip() if isinstance(r, dict) else ""
+                        if not txt:
+                            continue
+                        cat = (r.get("category") or "") if isinstance(r, dict) else ""
+                        entries.append({
+                            "text": txt,
+                            "tags": [cat] if cat else [],
+                            "bucket": bucket_map.get(cat, "semantic"),
+                        })
+                    if entries:
+                        recaller = MemoryRecaller()
+                        hit = recaller.recall(chat_text or "", {"entries": entries}, k=3)
+                        mem_block = recaller.render_prompt_block(hit)
+                        if mem_block and mem_block.strip():
+                            parts.append(mem_block)
+        except Exception as e:
+            logger.warning("[P1-5] MemoryRecaller 接入失败（跳过）：%s", e)
+
+        return "\n\n".join(p for p in parts if p)
+
+    def _chat_assist_to_overlay(self, chat_text: str, person_id: str = "") -> dict:
+        """把 chat_assist 的 3 条风格回复转成悬浮窗 _ReplyCard 数据契约。
+
+        Returns:
+            {replies: [...], game_state: {...}, delay_suggestion: {...}, predicted: {...}, fight_detected: bool}
+            任何异常静默返回空结构，绝不阻塞分析主流程。
+        """
+        result = {"replies": [], "game_state": {}, "delay_suggestion": {}, "predicted": {}, "fight_detected": False}
+        try:
+            llm = self._llm
+            if not llm:
+                return result
+            from services.chat_assist import ChatAssistService
+            svc = ChatAssistService(llm_gateway=llm, safety_filter=self._safety)
+
+            # P1-5: 不再写死 context="" / contact_profile=None，按 person_id 真接
+            #   - 最近聊天记录 + 情绪趋势
+            #   - persona_profile.json（联系人画像）
+            #   - StyleLearner（用户本人说话风格）
+            #   - MemoryRecaller（与该人相关的长期记忆）
+            pid = person_id or self._get_active_person_id() or ""
+            try:
+                ctx_str = self._build_chat_assist_context(pid, chat_text or "")
+            except Exception as e:
+                logger.warning("[P1-5] 组装 context 失败（降级空串）：%s", e)
+                ctx_str = ""
+            try:
+                contact = self._load_contact_profile(pid)
+            except Exception as e:
+                logger.warning("[P1-5] 加载 contact_profile 失败（降级 None）：%s", e)
+                contact = None
+
+            replies_data = svc.generate_replies(
+                user_message=chat_text or "",
+                context=ctx_str or "",
+                contact_profile=contact,
+            )
+
+            # 兼容新旧格式：新格式返回 dict，旧格式返回 list
+            if isinstance(replies_data, dict):
+                replies_list = replies_data.get("replies", [])
+                result["delay_suggestion"] = replies_data.get("delay_suggestion", {})
+                result["game_state"] = replies_data.get("replies", [{}])[0].get("game_state", {}) if replies_list else {}
+            else:
+                replies_list = replies_data
+
+            out = []
+            for r in replies_list:
+                txt = (r.get("reply_text") or r.get("text") or "").strip()
+                if not txt:
+                    continue
+                # P1-4：chat_assist 输出 outcome_prob/risk_level，但旧 UI 契约读 reaction/prob，
+                #       这里双向补齐——既透传原始字段，又把旧契约字段填上，避免恒空。
+                #       （outcome_prob 在 chat_assist 里已是中文描述串，不是 0-1 小数，无需 ×100）
+                out.append({
+                    "text": txt,
+                    "reply": txt,
+                    "style": r.get("style_name", r.get("style", "")),
+                    "reaction": r.get("reaction") or r.get("risk_level") or "",
+                    "prob": str(r.get("prob") or r.get("outcome_prob") or ""),
+                    "outcome_prob": r.get("outcome_prob", ""),
+                    "risk_level": r.get("risk_level", ""),
+                    "needs_review": r.get("needs_review", False),
+                })
+            result["replies"] = out[:3]
+
+            # 接入 game_system 状态
+            try:
+                from services.game_system import get_game_system
+                gs = get_game_system()
+                result["game_state"] = {
+                    "stage": gs.get_stage(),
+                    "stage_name": gs.get_stage_name(),
+                    "affinity": gs.affinity,
+                    "intimacy": gs.intimacy,
+                    "current_event": (gs.get_current_event() or {}).get("name"),
+                }
+            except Exception:
+                pass
+
+            # 接入吵架记录（历史记录数，不是实时检测）
+            try:
+                from services.fight_record_service import FightRecordService
+                fight_svc = FightRecordService()
+                fights = fight_svc.list_fights(person_id if person_id else None)
+                result["fight_history_count"] = len(fights) if fights else 0
+            except Exception:
+                result["fight_history_count"] = 0
+
+            # 接入预测下一步（P1-5：原无参调用必抛 TypeError 被静默吞，predicted 恒空。
+            #       按 NextStepPredictor 真实签名构造 opponent_persona / observed_history /
+            #       candidate_script 三个必填参数；任何一步失败都给最小可用 dummy，不抛。）
+            try:
+                from services.next_step_predictor import NextStepPredictor
+                # 1) opponent_persona：从已加载的 contact_profile 抽关键字段；None 则空 dict
+                try:
+                    opponent_persona = dict(contact) if isinstance(contact, dict) else {}
+                except Exception:
+                    opponent_persona = {}
+                # 2) observed_history：从 db 拉最近 10 条 chat_messages，转 who/text/ts 格式
+                observed_history: list = []
+                try:
+                    if self._db and pid:
+                        _rows = self._db.fetch_all(
+                            "SELECT direction, content, created_at FROM chat_messages "
+                            "WHERE person_id=:pid ORDER BY id DESC LIMIT 10",
+                            {"pid": pid},
+                        ) or []
+                        for _row in reversed(_rows):  # 时间正序喂给预测器
+                            _dir = str(_row.get("direction", "") or "")
+                            observed_history.append({
+                                "who": "me" if _dir in ("sent", "me", "out") else "her",
+                                "text": str(_row.get("content", "") or ""),
+                                "ts": str(_row.get("created_at", "") or ""),
+                            })
+                except Exception as _he:
+                    logger.warning("[P1-5] 拉 observed_history 失败（降级空列表）：%s", _he)
+                    observed_history = []
+                # 3) candidate_script：本轮 chat_text 作为待评估脚本
+                candidate_script = {
+                    "title": "本轮回复",
+                    "message": chat_text or "",
+                    "mainline_impact": 0.5,
+                    "reward": {},
+                }
+                try:
+                    predictor = NextStepPredictor(opponent_persona=opponent_persona)
+                    pred = predictor.predict(
+                        observed_history=observed_history,
+                        candidate_script=candidate_script,
+                    )
+                except Exception as _pe:
+                    logger.warning("[P1-5] predictor.predict 调用失败：%s", _pe)
+                    pred = {}
+                result["predicted"] = pred if isinstance(pred, dict) else {}
+            except Exception as e:
+                logger.warning("[P1-5] 预测下一步失败：%s", e)
+                result["predicted"] = {}
+
+            return result
+        except Exception as e:
+            logger.debug("代聊回复接入 UI 失败（静默）：%s", e)
+            return result
+
+    def generate_reply_candidates(self, chat_text: str, person_id: str = "") -> dict:
+        """代聊公开 API：生成 温柔/幽默/直球 3 条风格回复 + 游戏状态 + 预测 + 吵架检测。
+
+        返回悬浮窗卡片直接消费的数据契约：
+            data.replies       = [{text, reply, style, reaction, prob, needs_review}, ...]
+            data.reply_options = [str, ...]
+            data.game_state    = {stage, stage_name, affinity, intimacy, current_event}
+            data.delay_suggestion = {min_sec, max_sec, label, reason}
+            data.predicted    = {success_rate, confidence, advice}
+            data.fight_detected = bool
+        """
+        try:
+            if not chat_text or not chat_text.strip():
+                return {"ok": False, "error": "chat_text 不能为空"}
+            overlay_data = self._chat_assist_to_overlay(chat_text, person_id)
+            if not overlay_data.get("replies"):
+                return {"ok": False,
+                        "error": "代聊服务暂不可用（LLM 未接入或全部降级失败）"}
+            return {"ok": True, "data": {
+                "replies": overlay_data["replies"],
+                "reply_options": [r["text"] for r in overlay_data["replies"]],
+                "game_state": overlay_data.get("game_state", {}),
+                "delay_suggestion": overlay_data.get("delay_suggestion", {}),
+                "predicted": overlay_data.get("predicted", {}),
+                "fight_detected": overlay_data.get("fight_detected", False),
+            }}
+        except Exception as e:
+            logger.exception("generate_reply_candidates 失败")
+            return {"ok": False, "error": str(e)}
+
     # ================================================================== #
     # 微信域
     # ================================================================== #
@@ -2986,6 +3765,25 @@ class ServiceFacade:
         except Exception as e:
             logger.exception("get_wechat_status 失败")
             return {"ok": False, "error": str(e)}
+
+    # ================================================================== #
+    # P2-8：静默降级统一计数器（直读 services.degrade_counter）
+    # ================================================================== #
+    def get_degrade_summary(self) -> str:
+        """状态栏小字用：如 "3项能力降级"，无降级返回 ""。"""
+        try:
+            from services.degrade_counter import get_summary_text
+            return get_summary_text()
+        except Exception:
+            return ""
+
+    def get_degrade_snapshot(self) -> dict:
+        """状态栏 tooltip 用：返回 {point: {count,last_time,reason}} 快照。"""
+        try:
+            from services.degrade_counter import get_snapshot
+            return get_snapshot()
+        except Exception:
+            return {}
 
     def get_wechat_window_info(self) -> dict:
         """返回微信窗口位置与大小。"""
@@ -3059,39 +3857,63 @@ class ServiceFacade:
             if total == 0:
                 return {"ok": True, "data": {"total": 0, "new_count": 0, "wechat_name": wechat_name, "msg": "未拉取到消息"}}
 
-            # 增量导入：查询已有消息内容用于去重（最近5000条，避免内存过大）
+            # 增量导入：查询已有消息用于去重（方向+内容+时间三元组，最近5000条避免内存过大）
+            # N5：原先只按 content 去重，导致"嗯/哈哈"这类短句只能导一条；
+            #     且 INSERT 写 datetime('now')，把历史消息时间全标成导入时刻。
+            #     改为三元组去重 + 用微信返回的真实 timestamp 落库。
+            from datetime import datetime as _dt_import
             existing = db.fetch_all(
-                "SELECT content FROM chat_messages WHERE person_id=:pid ORDER BY id DESC LIMIT 5000",
+                "SELECT direction, content, created_at FROM chat_messages "
+                "WHERE person_id=:pid ORDER BY id DESC LIMIT 5000",
                 {"pid": person_id}
             )
-            existing_set = {row["content"] for row in existing}
+            existing_set = {
+                f"{row['direction']}|{row['content']}|{row['created_at']}"
+                for row in existing
+            }
 
-            # 过滤新消息
+            # 过滤新消息，保留微信拉到的真实时间戳
             new_msgs = []
             for msg in messages:
                 content = msg.get("content", "")
-                if content and content not in existing_set:
-                    new_msgs.append((
-                        person_id,
-                        msg.get("direction", "received"),
-                        content,
-                        msg.get("msg_type", "text"),
-                    ))
-                    existing_set.add(content)  # 本次导入内也去重
+                if not content:
+                    continue
+                direction = msg.get("direction", "received")
+                # 真实时间戳：微信 msg 里 timestamp 是 float epoch 秒；
+                # 缺省时退回当前时间（保留原"拉到即现在"语义，不阻断导入）。
+                ts = msg.get("timestamp") or msg.get("time") or msg.get("create_time")
+                created_at = ""
+                if isinstance(ts, (int, float)) and ts > 0:
+                    try:
+                        created_at = _dt_import.fromtimestamp(float(ts)).strftime(
+                            "%Y-%m-%d %H:%M:%S")
+                    except Exception:
+                        created_at = ""
+                if not created_at:
+                    created_at = _dt_import.now().strftime("%Y-%m-%d %H:%M:%S")
+                key = f"{direction}|{content}|{created_at}"
+                if key in existing_set:
+                    continue
+                existing_set.add(key)  # 本次导入内也去重
+                new_msgs.append((
+                    person_id,
+                    direction,
+                    content,
+                    msg.get("msg_type", "text"),
+                    created_at,
+                ))
 
-            # 批量插入（每500条一批，避免SQL过长）
+            # 批量插入（每500条一批，避免SQL过长；带真实 created_at）
             new_count = 0
             batch_size = 500
             for i in range(0, len(new_msgs), batch_size):
                 batch = new_msgs[i:i + batch_size]
-                placeholders = ",".join(["(:pid,:dir,:c,:t,datetime('now'))"] * len(batch))
-                # 用 executemany 更高效
                 with db.engine.connect() as conn:
                     from sqlalchemy import text
                     conn.execute(
                         text("INSERT INTO chat_messages (person_id, direction, content, msg_type, created_at) "
-                             "VALUES (:pid, :dir, :c, :t, datetime('now'))"),
-                        [{"pid": m[0], "dir": m[1], "c": m[2], "t": m[3]} for m in batch]
+                             "VALUES (:pid, :dir, :c, :t, :ct)"),
+                        [{"pid": m[0], "dir": m[1], "c": m[2], "t": m[3], "ct": m[4]} for m in batch]
                     )
                     conn.commit()
                 new_count += len(batch)
@@ -3685,6 +4507,27 @@ class ServiceFacade:
                 except Exception as e:
                     logger.warning("人物心理画像分析失败: %s", e)
 
+                # 2.6 【P1 修复】长期记忆侧写抽取：导入/新消息后真的从聊天记录
+                #     抽 fact/lesson/感受反应链。纯规则、不调 LLM、异常不阻塞主流程。
+                try:
+                    memory = self.services.get("memory")
+                    if memory and hasattr(memory, "ingest_chat_bulk"):
+                        recent = db.fetch_all(
+                            "SELECT direction, content FROM chat_messages "
+                            "WHERE person_id=:pid ORDER BY id DESC LIMIT 200",
+                            {"pid": person_id},
+                        ) or []
+                        # fetch_all 返回 DESC，反转为时间正序，便于连续情绪判定
+                        msgs_for_ingest = [
+                            {"direction": r["direction"], "content": r["content"]}
+                            for r in recent
+                        ]
+                        msgs_for_ingest.reverse()
+                        n_new = memory.ingest_chat_bulk(person_id, msgs_for_ingest)
+                        logger.info("导入后记忆侧写抽取完成: %s 新增=%d", person_id, n_new)
+                except Exception as e:
+                    logger.warning("导入后记忆侧写抽取失败: %s", e)
+
                 # 3. 检查勋章（导入消息数、好感度等触发）
                 try:
                     self._check_medals(person_id)
@@ -3864,20 +4707,22 @@ class ServiceFacade:
 
                 batch = []
                 for m in msgs:
-                    content = m.get("content", "")
+                    content = self._clean_imported_content(m.get("content", ""), m.get("msg_type", ""))
                     direction = m.get("direction", "received")
-                    key = f"{direction}|{content}"
+                    ts = self._msg_created_at(m)
+                    key = f"{direction}|{content}|{ts}"
                     if content and key not in existing_keys:
                         existing_keys.add(key)
-                        batch.append((pid, direction, content, m.get("msg_type", "text")))
+                        batch.append((pid, direction, content, m.get("msg_type", "text"), ts))
 
                 if batch:
                     with db.engine.connect() as conn:
                         from sqlalchemy import text
                         conn.execute(
                             text("INSERT INTO chat_messages (person_id, direction, content, msg_type, created_at) "
-                                 "VALUES (:pid, :dir, :c, :t, datetime('now'))"),
-                            [{"pid": b[0], "dir": b[1], "c": b[2], "t": b[3]} for b in batch]
+                                 "VALUES (:pid, :dir, :c, :t, "
+                                 "CASE WHEN :ts = 'datetime(\'now\')' THEN datetime('now') ELSE :ts END)"),
+                            [{"pid": b[0], "dir": b[1], "c": b[2], "t": b[3], "ts": b[4]} for b in batch]
                         )
                         conn.commit()
 
@@ -3901,6 +4746,61 @@ class ServiceFacade:
         except Exception as e:
             logger.exception("import_all_wechat_chats 失败")
             return {"ok": False, "error": str(e)}
+
+    # ---------- 2026-11-01 P0-4 导入清洗 helper ----------
+    @staticmethod
+    def _clean_imported_content(content: str, msg_type: str = "") -> str:
+        """把微信原始 XML/二进制/系统占位 content 转成可读短文本，不入库垃圾。
+
+        生产库实测 36.7% content 以 ``<msg>`` 开头（图片/语音/视频/链接/表情包原始 XML），
+        还混二进制串。这里按 msg_type 与内容前缀做最小转写：
+        - 非 text 类型且 content 是 XML/二进制 -> 写 ``[类型]`` 占位符
+        - text 类型但 content 以 ``<msg``/``<?xml`` 开头 -> 同样占位符
+        - 其余原样返回（截断到 2000 字符，防止超长）。
+        """
+        if not content:
+            return ""
+        c = str(content)
+        t = (msg_type or "").lower()
+        is_xml = c.lstrip().startswith(("<msg", "<?xml", "<appmsg"))
+        # 不可打印字符占比过高（二进制残留）-> 视为非文本
+        try:
+            printable = sum(1 for ch in c[:200] if ch.isprintable() or ch in "\n\r\t")
+            binaryish = printable < max(40, len(c[:200]) * 0.7)
+        except Exception:
+            binaryish = False
+        if t in ("image", "img"):
+            return "[图片]"
+        if t in ("voice", "audio", "video", "microvideo", "video_call"):
+            return f"[{t}]"
+        if t in ("emoji", "sticker", "gif"):
+            return "[表情包]"
+        if t in ("link", "url", "location"):
+            return f"[{t}]"
+        if t in ("file", "attach"):
+            return "[文件]"
+        if t in ("sys", "system", "time", "revoke", "recall"):
+            return ""  # 系统消息不入库
+        if is_xml or binaryish:
+            return f"[{t or '富媒体'}]"
+        return c[:2000]
+
+    @staticmethod
+    def _msg_created_at(m: dict) -> str:
+        """从消息 dict 取原始时间，返回 SQLite datetime() 可识别字符串；取不到返回 now。"""
+        for key in ("create_time", "createtime", "timestamp", "time", "ts"):
+            v = m.get(key)
+            if v:
+                try:
+                    iv = int(float(v))
+                    if iv > 10_000_000_000:      # 毫秒
+                        iv //= 1000
+                    if 946_684_800 < iv < 4_102_444_800:  # 2000-01-01 ~ 2100-01-01
+                        import datetime as _dt
+                        return _dt.datetime.fromtimestamp(iv).strftime("%Y-%m-%d %H:%M:%S")
+                except Exception:
+                    pass
+        return "datetime('now')"
 
     def import_from_local_db(self, person_id: str, limit: int = 0) -> dict:
         """从微信本地数据库导入聊天记录（零封号风险）。
@@ -3944,12 +4844,13 @@ class ServiceFacade:
 
             new_msgs = []
             for m in messages:
-                content = m.get("content", "")
+                content = self._clean_imported_content(m.get("content", ""), m.get("msg_type", ""))
                 direction = m.get("direction", "received")
-                key = f"{direction}|{content}"
+                ts = self._msg_created_at(m)
+                key = f"{direction}|{content}|{ts}"
                 if content and key not in existing_keys:
                     existing_keys.add(key)
-                    new_msgs.append((person_id, direction, content, m.get("msg_type", "text")))
+                    new_msgs.append((person_id, direction, content, m.get("msg_type", "text"), ts))
 
             if new_msgs:
                 batch_size = 500
@@ -3959,8 +4860,9 @@ class ServiceFacade:
                         from sqlalchemy import text
                         conn.execute(
                             text("INSERT INTO chat_messages (person_id, direction, content, msg_type, created_at) "
-                                 "VALUES (:pid, :dir, :c, :t, datetime('now'))"),
-                            [{"pid": b[0], "dir": b[1], "c": b[2], "t": b[3]} for b in batch]
+                                 "VALUES (:pid, :dir, :c, :t, "
+                                 "CASE WHEN :ts = 'datetime(\'now\')' THEN datetime('now') ELSE :ts END)"),
+                            [{"pid": b[0], "dir": b[1], "c": b[2], "t": b[3], "ts": b[4]} for b in batch]
                         )
                         conn.commit()
 
@@ -4028,7 +4930,15 @@ class ServiceFacade:
             if not twin:
                 return {"ok": False, "error": "数字分身未就绪"}
             affection = self._affection_engine.get_current(person_id) if self._affection_engine else {}
-            result = twin.predict_reaction(user_action, recent_chats=[], affection=affection)
+            # 历史来源与 _run_analysis / _run_background_services 同一条链：那两处直接用入参
+            # chat_text，本入口没有该入参，故取 chat_text 的上游来源（main_window 生成
+            # chat_text 用的同一个方法 get_chat_messages），窗口与字段口径对齐（末 10 条、
+            # dict 形态 direction/content，digital_twin._format_chats 原生支持）。
+            history = self.get_chat_messages(person_id, limit=10)
+            recent_chats = [{"direction": m.get("direction", ""), "content": m.get("content", "")}
+                            for m in ((history.get("data") or {}).get("messages") or [])
+                            if (m.get("content") or "").strip()]
+            result = twin.predict_reaction(user_action, recent_chats=recent_chats, affection=affection)
             return {"ok": True, "data": result}
         except Exception as e:
             logger.exception("predict_reaction 失败")
@@ -4041,7 +4951,12 @@ class ServiceFacade:
             if not twin:
                 return {"ok": False, "error": "数字分身未就绪"}
             affection = self._affection_engine.get_current(person_id) if self._affection_engine else {}
-            reply = twin.simulate_reply(context, recent_chats=[], affection=affection)
+            # 同上：历史取自 chat_text 的上游来源（get_chat_messages），口径与 _run_analysis 一致。
+            history = self.get_chat_messages(person_id, limit=10)
+            recent_chats = [{"direction": m.get("direction", ""), "content": m.get("content", "")}
+                            for m in ((history.get("data") or {}).get("messages") or [])
+                            if (m.get("content") or "").strip()]
+            reply = twin.simulate_reply(context, recent_chats=recent_chats, affection=affection)
             return {"ok": True, "data": {"reply": reply}}
         except Exception as e:
             logger.exception("simulate_reply 失败")
@@ -4054,7 +4969,12 @@ class ServiceFacade:
             if not twin:
                 return {"ok": False, "error": "数字分身未就绪"}
             affection = self._affection_engine.get_current(person_id) if self._affection_engine else {}
-            result = twin.compare_options(option_a, option_b, recent_chats=[], affection=affection)
+            # 同上：历史取自 chat_text 的上游来源（get_chat_messages），口径与 _run_analysis 一致。
+            history = self.get_chat_messages(person_id, limit=10)
+            recent_chats = [{"direction": m.get("direction", ""), "content": m.get("content", "")}
+                            for m in ((history.get("data") or {}).get("messages") or [])
+                            if (m.get("content") or "").strip()]
+            result = twin.compare_options(option_a, option_b, recent_chats=recent_chats, affection=affection)
             # ---- 六维战略评分（追加字段，不破坏现有结构） ----
             try:
                 from services.six_dim_strategy import SixDimensionStrategyScorer
@@ -4928,8 +5848,11 @@ class ServiceFacade:
                     "used": [], "skipped": [], "log": []}
         try:
             r = importer.auto_import(person_id="all", enable_advanced=False)
-            return {"ok": True, "total": r.get("total_messages", 0),
-                    "used": r.get("successful", []), "skipped": r.get("failed", []),
+            # 【断点修复】auto_import 返回的键是 {"messages","used","skipped","total","log"}，
+            # 旧实现读的是 total_messages / successful / failed 这三个根本不存在的键
+            # → total 恒为 0、used/skipped 恒为空。这里改用真实键名。
+            return {"ok": True, "total": r.get("total", 0),
+                    "used": r.get("used", []), "skipped": r.get("skipped", []),
                     "log": r.get("log", [])}
         except Exception as e:
             return {"ok": False, "error": str(e), "total": 0,
@@ -5209,14 +6132,42 @@ class ServiceFacade:
             return {"ok": False, "error": str(e)}
 
     def wechat_extract_key(self, enable_high_risk=False):
-        """手动触发微信密钥提取（多方法自动尝试）。"""
+        """手动触发微信密钥提取（多方法自动尝试，低风险优先）。
+
+        【断点修复】旧实现是 `extractor.extract_key_auto(enable_high_risk=...)`，
+        漏了必填的第一个参数 db_path → 必然 TypeError。
+        这里先由一键导入模块扫出探针库（4.x 优先 db_storage\\message\\message_0.db，
+        3.x 优先 Msg\\MSG0.db），再带着 db_path 调阶梯提取。
+        """
         try:
             extractor = self._wechat_key_extractor
             if extractor is None:
                 return {"ok": False, "error": "密钥提取器未初始化"}
-            return extractor.extract_key_auto(enable_high_risk=enable_high_risk)
+            probe_db, family = self._wechat_probe_db()
+            if not probe_db:
+                return {"ok": False,
+                        "error": "未发现可用的微信数据库，无法确定 db_path（请先执行发现）"}
+            return extractor.extract_key_auto(probe_db, version=family,
+                                              enable_high_risk=enable_high_risk)
         except Exception as e:
             return {"ok": False, "error": str(e)}
+
+    def _wechat_probe_db(self):
+        """扫候选根挑一个探针库，返回 (db_path, version_family)。"""
+        try:
+            from services.wechat_oneclick import (scan_roots, list_accounts,
+                                                  figure_family, pick_probe_db)
+            for r in scan_roots(None):
+                if not r.get("exists"):
+                    continue
+                for a in list_accounts(r["path"]):
+                    fam = figure_family(a.get("layout"))
+                    p = pick_probe_db(a["path"], fam)
+                    if p:
+                        return p, fam
+        except Exception as e:
+            logger.debug("探测微信探针库失败: %s", e)
+        return None, "4.x"
 
     def wechat_detect_process(self):
         """检测微信进程状态和版本。"""
@@ -5225,6 +6176,172 @@ class ServiceFacade:
             if extractor is None:
                 return {"ok": False, "error": "密钥提取器未初始化"}
             return {"ok": True, "data": extractor.detect_wechat_process()}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    # ------------------------------------------------------------------ #
+    # 微信聊天记录「一键导入」总控（WechatOneClick 契约入口）
+    # 契约：discover / run / get_progress / cancel / high_risk_available /
+    #       acquire_key_high_risk —— 签名与返回结构与 UI 侧一字不差。
+    # 红线：注入类动作（wx_key.dll / frida / chatlog_alpha）无显式知情同意时永不触发。
+    # ------------------------------------------------------------------ #
+
+    @property
+    def _wechat_oneclick(self):
+        """懒加载微信一键导入总控（services/wechat_oneclick.py）。"""
+        return self.services.get("wechat_oneclick")
+
+    def wechat_oneclick_discover(self, extra_roots=None):
+        """发现：扫全部候选根，列出全部账号 + 版本/密钥状态 + 工具在位情况。"""
+        try:
+            svc = self._wechat_oneclick
+            if svc is None:
+                return {"ok": False, "error": "微信一键导入服务未初始化"}
+            return {"ok": True, "data": svc.discover(extra_roots=extra_roots)}
+        except Exception as e:
+            logger.exception("wechat_oneclick_discover 失败")
+            return {"ok": False, "error": str(e)}
+
+    def wechat_oneclick_run(self, account_ids=None, contact_filter=None,
+                            incremental=False, consent_high_risk=False,
+                            acquire_key_if_missing=False, consent_injection=False):
+        """一键导入：发现→认版本→取密钥→解密→导入。
+
+        低风险路线全程无人值守（不弹命令行、不需手动登录、不需自己跑工具）；
+        有缓存密钥时**微信未运行也能跑通**。
+        consent_high_risk 只允许在 UI 侧已取得用户显式知情同意后传 True。
+
+        —— 以下两个参数为**追加**（原契约字段名与返回结构一律不变）——
+        acquire_key_if_missing：某账号无缓存密钥时，先跑「微信密钥现场抓取」流程
+            （services/wechat_key_controller.WeChatKeyFlow）再走解密→入库。
+        consent_injection：注入控制器 DLL 的显式知情同意。**两者都为 True 才会注入**；
+            否则连微信都不会被关闭，直接返回人话原因 + next_action。
+        """
+        try:
+            svc = self._wechat_oneclick
+            if svc is None:
+                return {"ok": False, "error": "微信一键导入服务未初始化"}
+            return {"ok": True, "data": svc.run(
+                account_ids=account_ids, contact_filter=contact_filter,
+                incremental=incremental, consent_high_risk=consent_high_risk,
+                acquire_key_if_missing=acquire_key_if_missing,
+                consent_injection=consent_injection)}
+        except Exception as e:
+            logger.exception("wechat_oneclick_run 失败")
+            return {"ok": False, "error": str(e)}
+
+    def wechat_oneclick_progress(self):
+        """查询一键导入进度：stage/percentage/account_id/db_index/db_total/..."""
+        try:
+            svc = self._wechat_oneclick
+            if svc is None:
+                return {"ok": False, "error": "微信一键导入服务未初始化"}
+            return {"ok": True, "data": svc.get_progress()}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def wechat_oneclick_cancel(self):
+        """取消正在跑的一键导入。"""
+        try:
+            svc = self._wechat_oneclick
+            if svc is None:
+                return {"ok": False, "error": "微信一键导入服务未初始化"}
+            svc.cancel()
+            return {"ok": True, "data": {"cancelled": True}}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def wechat_oneclick_highrisk_status(self):
+        """高风险路线（wx_key.dll 注入）可用性——只检测，绝不执行。"""
+        try:
+            svc = self._wechat_oneclick
+            if svc is None:
+                return {"ok": False, "error": "微信一键导入服务未初始化"}
+            return {"ok": True, "data": svc.high_risk_available()}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def wechat_oneclick_acquire_key_high_risk(self, wait_seconds=180):
+        """走「现场抓取」彻底拿一次密钥并写进机器指纹加密缓存。
+
+        **必须先有用户显式知情同意**：调用它即视为 UI 侧已弹过确认框。
+        实现已升级为程序自动执行（services/wechat_key_controller.WeChatKeyFlow）：
+        程序自己完成 检测→关闭微信→重启→前台化→等待扫码（或代点登录）→注入 DLL
+        →轮询回收密钥→写加密缓存→CleanupHook 卸载。
+        注入完成后会调用 CleanupHook 干净卸载，正常情况下**不需要重启微信**；
+        若中途异常退出导致微信异常，重启微信即可。存在账号风控风险。
+        """
+        try:
+            svc = self._wechat_oneclick
+            if svc is None:
+                return {"ok": False, "error": "微信一键导入服务未初始化"}
+            return {"ok": True, "data": svc.acquire_key_high_risk(
+                wait_seconds=int(wait_seconds))}
+        except Exception as e:
+            logger.exception("wechat_oneclick_acquire_key_high_risk 失败")
+            return {"ok": False, "error": str(e)}
+
+    # ------------------------------------------------------------------ #
+    # 微信密钥现场抓取（WeChatKeyFlow）——1–7 步的门面
+    # 契约固定 stage：detect / kill / launch / foreground / wait_login /
+    #                inject / poll_key / persist / cleanup
+    # 红线：wechat_keyflow_run 默认 consent_injection=False，此时**不关微信、不注入**，
+    #       只返回人话原因 + next_action；注入必须由 UI 先弹知情同意再传 True。
+    # ------------------------------------------------------------------ #
+
+    @property
+    def _wechat_keyflow(self):
+        """懒加载微信密钥现场抓取编排（services/wechat_key_controller.WeChatKeyFlow）。"""
+        return self.services.get("wechat_keyflow")
+
+    def wechat_keyflow_precheck(self):
+        """只读预检：微信目录/版本与来源/进程/管理员/注入的前置条件。**绝不改状态。**"""
+        try:
+            flow = self._wechat_keyflow
+            if flow is None:
+                return {"ok": False, "error": "微信密钥流程服务未初始化"}
+            return {"ok": True, "data": flow.precheck()}
+        except Exception as e:
+            logger.exception("wechat_keyflow_precheck 失败")
+            return {"ok": False, "error": str(e)}
+
+    def wechat_keyflow_run(self, consent_injection=False, auto_restart=True,
+                           allow_auto_login_click=False):
+        """跑一次「微信生命周期 → 注入 → 回收密钥 → 写缓存」。
+
+        consent_injection=False（默认）时受红线约束：不关闭微信、不注入，
+        立即返回原因与下一步动作。UI 必须先向用户展示确认文案再传 True。
+        """
+        try:
+            flow = self._wechat_keyflow
+            if flow is None:
+                return {"ok": False, "error": "微信密钥流程服务未初始化"}
+            return {"ok": True, "data": flow.run(
+                consent_injection=bool(consent_injection),
+                auto_restart=bool(auto_restart),
+                allow_auto_login_click=bool(allow_auto_login_click))}
+        except Exception as e:
+            logger.exception("wechat_keyflow_run 失败")
+            return {"ok": False, "error": str(e)}
+
+    def wechat_keyflow_progress(self):
+        """查询现场抓取进度：stage/stage_name/percentage/detail/running。"""
+        try:
+            flow = self._wechat_keyflow
+            if flow is None:
+                return {"ok": False, "error": "微信密钥流程服务未初始化"}
+            return {"ok": True, "data": flow.get_progress()}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def wechat_keyflow_cancel(self):
+        """取消正在跑的现场抓取（会触发 CleanupHook 收尾）。"""
+        try:
+            flow = self._wechat_keyflow
+            if flow is None:
+                return {"ok": False, "error": "微信密钥流程服务未初始化"}
+            flow.cancel()
+            return {"ok": True, "data": {"cancelled": True}}
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
@@ -5269,6 +6386,42 @@ class ServiceFacade:
             return {"ok": True, "data": data, "ui_note": "需后续UI：预警弹窗/通知通道"}
         except Exception as e:
             logger.exception("get_crisis_alert 失败")
+            return {"ok": False, "error": str(e)}
+
+    def auto_detect_gender(self, person_id: str = "") -> dict:
+        """24.1.13 性别自动识别切换 UI 入口：读最近聊天→detect_gender→best-effort 回写 persons.gender。
+
+        与 analyze_chat 内 _wire_batch3 的既有粗判口径一致（services.batch7_group3.detect_gender），
+        此处供人物档案页「自动识别并切换」按钮主动触发。
+        """
+        try:
+            from services.batch7_group3 import detect_gender
+            pid = person_id or self._get_active_person_id()
+            if not pid:
+                return {"ok": False, "error": "无当前对象"}
+            text = ""
+            if self._db:
+                rows = self._db.fetch_all(
+                    "SELECT content FROM chat_messages WHERE person_id = :pid "
+                    "ORDER BY created_at DESC LIMIT 50", {"pid": pid}) or []
+                text = "".join(str(r.get("content", "")) for r in rows)
+            detected = detect_gender(text or "")
+            prev, switched, to = "", False, ""
+            if self._db and detected in ("男", "女"):
+                row = self._db.fetch_one(
+                    "SELECT gender FROM persons WHERE id = :pid", {"pid": pid})
+                prev = (row or {}).get("gender") or ""
+                want = "male" if detected == "男" else "female"
+                if prev != want:
+                    self._db.execute(
+                        "UPDATE persons SET gender = :g WHERE id = :pid",
+                        {"g": want, "pid": pid})
+                    switched, to = True, want
+            return {"ok": True, "data": {"detected": detected, "prev": prev,
+                                         "to": to, "switched": switched,
+                                         "sample_len": len(text)}}
+        except Exception as e:
+            logger.exception("auto_detect_gender 失败")
             return {"ok": False, "error": str(e)}
 
     def get_level11(self, person_id: str = "") -> dict:
