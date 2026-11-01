@@ -366,6 +366,10 @@ class ChatAssistService:
         """
         # ① 显式取游戏状态（结构化摘要 + 原始对话上下文）
         game_state = self._fetch_game_state()
+        # P2-4: 从 contact_profile 取真实 person_id，不再硬编码 "default"
+        # 多对象时 direction_compass / deception_detector / boost_glide 各自独立状态，不再互相污染
+        _cp = contact_profile if isinstance(contact_profile, dict) else {}
+        _pid = (_cp.get("person_id") or _cp.get("wxid") or _cp.get("id") or "default")
         # 拟真延迟建议（根据关系阶段）
         delay_suggestion = self._suggest_reply_delay(game_state)
         if game_state:
@@ -443,7 +447,7 @@ class ChatAssistService:
                         "satisfaction": game_state.get("affinity", 50) / 100,
                     },
                 }
-                compass_result = compass.evaluate(person_id="default", snapshot=snapshot) or {}
+                compass_result = compass.evaluate(person_id=_pid, snapshot=snapshot) or {}
             except Exception as e:
                 logger.debug("方向罗盘接入失败：%s", e)
 
@@ -513,7 +517,7 @@ class ChatAssistService:
                      "category": "后撤观察", "difficulty": "简单"},
                 ]
                 gctx = build_decision_context(
-                    person_id="default", raw_candidates=raw_cands,
+                    person_id=_pid, raw_candidates=raw_cands,
                     compass_result=compass_result,
                 )
                 planner = BoostGlidePlanner()
@@ -530,17 +534,29 @@ class ChatAssistService:
                 logger.warning("boost_glide 接入失败（降级跳过）：%s", e)
 
             # === #38-3 接入 deception CUSUM（DeceptionDetector.analyze） ===
+            # P2-5: CUSUM 需要消息序列才能累积，原来只喂 1 条当前消息永远检不出。
+            # 把 context 按行拆成最近 10 条历史消息喂入；context 为空时退化为单条。
             deception_result: Dict = {}
             try:
                 from datetime import datetime as _dt
                 from services.deception_detector import DeceptionDetector
-                msgs = [{
+                msgs = []
+                if context:
+                    for line in context.strip().splitlines()[-10:]:
+                        line = line.strip()
+                        if line:
+                            msgs.append({
+                                "content": line,
+                                "direction": "received",
+                                "created_at": _dt.now().isoformat(timespec="seconds"),
+                            })
+                msgs.append({
                     "content": user_message or "",
                     "direction": "received",
                     "created_at": _dt.now().isoformat(timespec="seconds"),
-                }]
+                })
                 detector = DeceptionDetector()
-                deception_result = detector.analyze(person_id="default", messages=msgs) or {}
+                deception_result = detector.analyze(person_id=_pid, messages=msgs) or {}
             except Exception as e:
                 logger.warning("deception 接入失败（降级跳过）：%s", e)
 

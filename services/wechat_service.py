@@ -352,7 +352,9 @@ class WeChatService:
                     key = self._make_msg_key(msg)
                     if key not in self.last_msg_hash:
                         self.last_msg_hash.add(key)
-                        self.signals.new_message.emit(msg)
+                        # P1#11：emit 前按当前聊天对象昵称解析 person_id 一并带上，
+                        # 避免上层把别人聊天的消息/记忆/好感度记到 active_person 头上。
+                        self._emit_new_message(msg, person)
 
                 # 控制去重集合大小
                 if len(self.last_msg_hash) > self._MAX_MSG_HASH:
@@ -363,6 +365,31 @@ class WeChatService:
                 # 监听出错不崩溃，下一轮重试
                 logger.warning("监听循环异常（已捕获）：%s", e)
             time.sleep(self.monitor_interval)
+
+    def set_person_id_resolver(self, resolver) -> None:
+        """P1#11：注册昵称→person_id 解析回调（由 ServiceFacade 装配时注入）。
+
+        resolver(nickname: str) -> str|None；解析失败/未注册时 person_id=None，
+        上层仍可按旧行为回落 active_person，但不会再错记成别的对象。
+        """
+        self._person_id_resolver = resolver
+
+    def _emit_new_message(self, msg: Dict[str, Any], person: Optional[str]) -> None:
+        """P1#11：组装 new_message 事件负载，附带按当前聊天对象解析的 person_id。"""
+        payload = dict(msg or {})
+        pid: Optional[str] = None
+        resolver = getattr(self, "_person_id_resolver", None)
+        if callable(resolver) and person:
+            try:
+                pid = resolver(person) or None
+            except Exception as e:
+                logger.debug("person_id 解析失败（昵称=%s）：%s", person, e)
+                pid = None
+        payload["person_id"] = pid
+        if not pid:
+            logger.debug(
+                "person_id 未解析到（昵称=%s），上层将回落 active_person", person)
+        self.signals.new_message.emit(payload)
 
     def _get_new_messages(self) -> List[Dict[str, Any]]:
         """获取新消息。
@@ -474,6 +501,7 @@ class WeChatService:
             "direction": direction,
             "timestamp": float(ts),
             "person": str(sender or default_person),
+            "msg_type": msg_type,
         }
 
     # ------------------------------------------------------------------ #
@@ -509,6 +537,19 @@ class WeChatService:
 
         ext = os.path.splitext(file_path)[1].lower()
         messages = []
+
+        def _parse_time_str(time_str: str) -> float:
+            """把时间字符串转成时间戳，失败返回当前时间。"""
+            try:
+                from datetime import datetime
+                for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y/%m/%d %H:%M:%S", "%Y/%m/%d %H:%M"):
+                    try:
+                        return datetime.strptime(time_str.strip(), fmt).timestamp()
+                    except ValueError:
+                        continue
+            except Exception:
+                pass
+            return time.time()
 
         # JSON 格式
         if ext == ".json":
@@ -549,7 +590,7 @@ class WeChatService:
                         messages.append({
                             "content": content,
                             "direction": direction,
-                            "timestamp": time.time(),
+                            "timestamp": _parse_time_str(ts_str) if ts_str else time.time(),
                             "person": sender,
                             "msg_type": "text",
                         })
@@ -575,19 +616,6 @@ class WeChatService:
         current_sender = None
         current_content = []
         current_time_str = None
-
-        def _parse_time_str(time_str: str) -> float:
-            """把时间字符串转成时间戳，失败返回当前时间。"""
-            try:
-                from datetime import datetime
-                for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y/%m/%d %H:%M:%S", "%Y/%m/%d %H:%M"):
-                    try:
-                        return datetime.strptime(time_str.strip(), fmt).timestamp()
-                    except ValueError:
-                        continue
-            except Exception:
-                pass
-            return time.time()
 
         def _detect_msg_type(content: str) -> str:
             """根据内容检测消息类型：text/voice/image/video/file/emoji/system。"""
@@ -772,17 +800,11 @@ class WeChatService:
                         target_table = t
                         break
 
-            if not target_table and chat_tables:
-                # 兜底：用第一个有消息的表
-                for t in chat_tables:
-                    cursor.execute(f"SELECT COUNT(*) as cnt FROM {t}")
-                    if cursor.fetchone()[0] > 0:
-                        target_table = t
-                        break
-
+            # P2-6: 删除"兜底用第一个有消息的表"——那会把别的会话导进来且不报错，
+            # 改为明确失败，让上层知道联系人没匹配上，不要静默导错表。
             if not target_table:
                 conn.close()
-                return {"ok": False, "count": 0, "messages": [], "error": f"未找到联系人「{person_name}」的聊天记录"}
+                return {"ok": False, "count": 0, "messages": [], "error": f"未找到联系人「{person_name}」的聊天记录（已遍历 {len(chat_tables)} 个会话表均无命中）"}
 
             # 6. 查询消息
             limit_sql = f"LIMIT {limit}" if limit > 0 else ""
@@ -856,7 +878,26 @@ class WeChatService:
             dict: {ok, count, messages, error, rounds}
         """
         if not self.pywechat_available:
-            return {"ok": False, "count": 0, "messages": [], "error": "pywechat127 未安装"}
+            # pywechat127（UIA 实时拉取）不可用：尝试备选路径——直读微信本地数据库
+            # （静态方法 import_from_local_db 走 pywxdump 解密 MSG.db，零封号风险，支持微信 3.x/4.x）。
+            try:
+                db_result = self.import_from_local_db(person_name=person_name, limit=limit)
+            except Exception as e:
+                logger.exception("import_from_local_db 备选路径异常")
+                db_result = {"ok": False, "count": 0, "messages": [], "error": f"db_reader 异常: {e}"}
+            if db_result.get("ok"):
+                logger.info("pywechat 不可用，已通过本地数据库导入 %d 条（%s）",
+                            db_result.get("count", 0), person_name)
+                return db_result
+            db_err = db_result.get("error", "未知错误")
+            return {
+                "ok": False, "count": 0, "messages": [],
+                "error": (
+                    f"pywechat127 未安装，且微信 4.x 数据库读取也不可用（原因：{db_err}）。"
+                    "请安装 pywechat127 以走 UIA 实时拉取；或安装 pywxdump 并保持微信登录运行，"
+                    "以直读本地数据库导入聊天记录。"
+                ),
+            }
 
         try:
             import time as _t
@@ -920,9 +961,14 @@ class WeChatService:
                 for item in raw:
                     content = item.get("消息内容") or item.get("content") or ""
                     sender = item.get("消息发送人") or ""
-                    key = f"{sender}|{content}|{len(all_msgs)}"
-                    # 用内容+发送人做去重键（更精确）
-                    dedup_key = f"{sender}|{content}"
+                    ts = (item.get("timestamp") or item.get("time")
+                          or item.get("create_time") or item.get("消息时间") or 0)
+                    if isinstance(ts, str):
+                        try:
+                            ts = float(ts)
+                        except (ValueError, TypeError):
+                            ts = 0
+                    dedup_key = f"{sender}|{content}|{round(float(ts), 0)}"
                     if dedup_key not in seen_keys:
                         seen_keys.add(dedup_key)
                         all_msgs.append(item)
@@ -1014,14 +1060,19 @@ class WeChatService:
             logger.warning("fill_text 失败：未检测到微信窗口")
             return False
 
-        # 适配器模式：优先使用多版本适配器发送
+        # 适配器模式：优先使用多版本适配器填入输入框（只粘贴，不发送）
         if self._mode == "adapter" and self._adapter:
             try:
+                # 关键红线：send_message 默认 send_after_paste=False，只 Ctrl+V 不按回车；
+                # 这里绝不偷偷按回车，发送动作由 UI 层用户点"发送"按钮后调 confirm_send() 触发。
                 if self._adapter.send_message(text):
-                    logger.info("适配器发送消息成功（%d 字）", len(text))
+                    logger.info(
+                        "已填入微信输入框（%d 字），未自动发送；用户确认后调 confirm_send()",
+                        len(text),
+                    )
                     return True
             except Exception as e:
-                logger.warning("适配器发送失败，降级剪贴板：%s", e)
+                logger.warning("适配器填入失败，降级剪贴板：%s", e)
 
         # 优先走 pywechat127 UIA
         if self.pywechat_available and _pw_Messages is not None:
@@ -1048,11 +1099,125 @@ class WeChatService:
             return False
 
         # 模拟 Ctrl+V 粘贴到微信输入框
+        # P0#7：粘贴前必须确认微信已在前台；校验失败只复制剪贴板并返回 False，
+        # 绝不盲发 Ctrl+V（亲密话术可能被粘进浏览器/Word/别的聊天窗口或群）。
+        if not self._bring_wechat_to_foreground():
+            logger.error("P0#7：微信窗口未在前台或校验失败；文本已复制到剪贴板，"
+                         "请手动打开与对方的微信聊天窗口后 Ctrl+V，不要盲发")
+            return False
         if self._simulate_ctrl_v():
             logger.info("已模拟 Ctrl+V 粘贴到微信输入框")
-        else:
-            logger.warning("按键模拟不可用，请手动 Ctrl+V 粘贴")
-        return True
+            return True
+        logger.warning("按键模拟不可用，请手动 Ctrl+V 粘贴")
+        return False
+
+    def confirm_send(self) -> bool:
+        """确认发送：把已填入微信输入框的文本真正发出去（按一次回车）。
+
+        与 fill_text 严格解耦——fill_text 只负责把文本粘进输入框，绝不自动回车；
+        本方法由 UI 层用户点击"发送"按钮后显式调用，转发给当前适配器的 confirm_send()。
+        适配器未实现该方法时记 warning 并返回 False，不抛异常。
+
+        Returns:
+            适配器确认发送成功返回 True；无适配器或适配器不支持返回 False。
+        """
+        if self._mode == "adapter" and self._adapter is not None:
+            adapter_confirm = getattr(self._adapter, "confirm_send", None)
+            if callable(adapter_confirm):
+                try:
+                    ok = adapter_confirm()
+                    if ok:
+                        logger.info("适配器确认发送成功")
+                    else:
+                        logger.warning("适配器 confirm_send 返回 False（可能无微信窗口）")
+                    return bool(ok)
+                except Exception as e:
+                    logger.warning("适配器 confirm_send 调用异常：%s", e)
+                    return False
+            else:
+                logger.warning("当前适配器（%s）未实现 confirm_send()，请手动按回车发送",
+                               getattr(self._adapter, "NAME", "unknown"))
+                return False
+        logger.warning("confirm_send：当前非适配器模式或无适配器，请手动按回车发送")
+        return False
+
+    def _bring_wechat_to_foreground(self) -> bool:
+        """P0#7：粘帖前把微信主窗口拉到前台，并校验前台窗口确实是微信。
+
+        流程：
+        1. 按已知类名列表 FindWindowW 定位微信主窗口；
+        2. ShowWindow(SW_RESTORE) 还原（最小化时）；
+        3. SetForegroundWindow 置前（后台调用被系统拒绝时，AttachThreadInput 兜底）；
+        4. 校验：GetForegroundWindow 返回的句柄必须就是微信窗口句柄；
+           标题非空时必须包含「微信/WeChat」关键词。
+
+        Returns:
+            全部通过返回 True；任一步失败返回 False（调用方不得再盲发 Ctrl+V）。
+        """
+        try:
+            import ctypes.wintypes as wintypes
+            user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+
+            hwnd = None
+            for cls in self._WECHAT_WND_CLASSES:
+                hwnd = user32.FindWindowW(cls, None)
+                if hwnd:
+                    break
+            if not hwnd:
+                logger.error("P0#7 校验：找不到微信主窗口（类名 %s），拒绝盲贴",
+                             self._WECHAT_WND_CLASSES)
+                return False
+
+            # 还原最小化/隐藏
+            SW_RESTORE = 9
+            user32.ShowWindow(hwnd, SW_RESTORE)
+
+            # 置前：后台进程直接 SetForegroundWindow 可能被系统拒绝，
+            # 用 AttachThreadInput 挂靠前台线程输入队列后再置前。
+            try:
+                fg = user32.GetForegroundWindow()
+                cur_tid = kernel32.GetCurrentThreadId()
+                fg_tid = user32.GetWindowThreadProcessId(fg, None)
+                if fg_tid and fg_tid != cur_tid:
+                    user32.AttachThreadInput(cur_tid, fg_tid, True)
+                    user32.SetForegroundWindow(hwnd)
+                    user32.AttachThreadInput(cur_tid, fg_tid, False)
+                else:
+                    user32.SetForegroundWindow(hwnd)
+            except Exception:
+                try:
+                    user32.SetForegroundWindow(hwnd)
+                except Exception as e2:
+                    logger.error("P0#7 校验：SetForegroundWindow 失败：%s", e2)
+                    return False
+
+            time.sleep(0.2)
+
+            # 校验 1：前台窗口句柄必须就是微信主窗口
+            fg_now = user32.GetForegroundWindow()
+            if not fg_now or fg_now != hwnd:
+                logger.error("P0#7 校验：置前后前台不是微信窗口（微信 hwnd=%s, 前台=%s）",
+                             hwnd, fg_now)
+                return False
+
+            # 校验 2：标题非空时必须含微信关键词（新版可能标题为空，按句柄相等已足够）
+            try:
+                buf = ctypes.create_unicode_buffer(256)
+                length = user32.GetWindowTextW(fg_now, buf, 256)
+                title = (buf.value or "").strip()
+                if title and not any(k in title for k in self._WECHAT_TITLE_KEYWORDS):
+                    logger.error("P0#7 校验：前台窗口标题不含微信关键词：%r", title)
+                    return False
+            except Exception:
+                # 读标题失败不阻塞——句柄相等已校验过
+                pass
+
+            logger.info("P0#7 校验：微信窗口已置前（hwnd=%s，标题=%r）", hwnd, title)
+            return True
+        except Exception as e:
+            logger.error("P0#7 校验微信窗口前置异常：%s", e)
+            return False
 
     def _simulate_ctrl_v(self) -> bool:
         """通过 ctypes 在当前前台窗口模拟 Ctrl+V。

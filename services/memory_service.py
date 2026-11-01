@@ -33,7 +33,10 @@ VALID_CATEGORIES = (
 #:   vector       —— 向量召回层（既有 fact/lesson/conclusion，语义/关键词召回）
 #:   world_info   —— 人物/关系长期设定（触发式背景，长期不变）
 #:   authors_note —— 给 AI 的风格/关系备忘（每次生成都注入的短指令）
-VALID_LAYERS = ("summary", "vector", "world_info", "authors_note")
+#:   reflective   —— 感受反应链：高强度情绪自动沉淀的「内心反射」记忆
+#:                  （add_memory 时 affect_intensity>=7 自动写一条，
+#:                   注入 ST 上下文时位于 authors_note 之后、world_info 之前）
+VALID_LAYERS = ("summary", "vector", "world_info", "authors_note", "reflective")
 #: world_info 写入时 category 复用为「设定键名」
 #: authors_note 每对象只保留一条活跃备忘
 
@@ -151,6 +154,19 @@ class MemoryService:
                 )
             except Exception:
                 pass
+            # 感受反应链：affect_tag / affect_intensity / affect_reason 三列。
+            # 老库通过 ALTER TABLE 补列（列已存在 SQLite 抛 OperationalError 吞掉）。
+            for _col_ddl in (
+                f"ALTER TABLE {self.memory_table} ADD COLUMN affect_tag TEXT",
+                f"ALTER TABLE {self.memory_table} ADD COLUMN affect_intensity REAL DEFAULT 0",
+                f"ALTER TABLE {self.memory_table} ADD COLUMN affect_reason TEXT",
+            ):
+                try:
+                    self.db.execute(_col_ddl)
+                    logger.info("long_term_memory 已新增感受反应链列: %s", _col_ddl)
+                except Exception:
+                    # 列已存在时 SQLite 抛 OperationalError，吞掉即可
+                    pass
         except Exception as e:  # noqa: BLE001 - 防御性兜底
             logger.exception("创建长期记忆表失败: %s", e)
 
@@ -387,13 +403,43 @@ class MemoryService:
         # pending_calibration 的记忆挂起，不进入活跃读取路径（is_active=0）
         is_active_val = 0 if verdict == "pending_calibration" else 1
 
+        # --- P1 精确内容去重：同人同 content 已存在则跳过（不论 active/pending），
+        #     避免导入重复灌入；pending_calibration 的旧行也不应再插一条新 active。
+        try:
+            _dup = self.db.fetch_one(
+                f"SELECT id, is_active, status FROM {self.memory_table} "
+                f"WHERE person_id=:pid AND content=:content "
+                f"ORDER BY is_active DESC LIMIT 1",
+                {"pid": person_id, "content": content},
+            )
+            if _dup:
+                logger.info("记忆去重跳过 pid=%s content=%r 已存在 id=%s active=%s status=%s",
+                            person_id, content[:40], _dup["id"],
+                            _dup["is_active"], _dup["status"])
+                return {"id": _dup["id"], "added": False,
+                        "status": "duplicate", "duplicate": True}
+        except Exception:  # noqa: BLE001 - 去重查询失败不阻塞写入
+            logger.debug("去重查询失败，继续写入", exc_info=True)
+
+        # --- 感受反应链：对 content 跑一次纯规则判定（延迟 import 避免循环依赖） ---
+        atag, aint, areason = "neutral", 0.0, ""
+        try:
+            from services.affect_definer import define_affect  # noqa: WPS433
+            _reading = define_affect(content)
+            atag, aint = _reading.tag, float(_reading.intensity)
+            areason = _reading.attribution
+        except Exception:  # noqa: BLE001 - 判定失败不阻塞主写入
+            logger.warning("affect_definer 判定失败，按 neutral 入库", exc_info=True)
+
         now = self._now()
         sql = (
             f"INSERT INTO {self.memory_table} "
             f"(person_id, memory_type, category, content, source, importance, "
-            f" access_count, created_at, updated_at, last_accessed, is_active, status) "
+            f" access_count, created_at, updated_at, last_accessed, is_active, status, "
+            f" affect_tag, affect_intensity, affect_reason) "
             f"VALUES (:pid, :mtype, :cat, :content, :source, :imp, "
-            f"  0, :now, :now, :now, :isact, :status)"
+            f"  0, :now, :now, :now, :isact, :status, "
+            f" :atag, :aint, :areason)"
         )
         try:
             result = self.db.execute(
@@ -408,13 +454,33 @@ class MemoryService:
                     "now": now,
                     "isact": is_active_val,
                     "status": verdict,
+                    "atag": atag,
+                    "aint": aint,
+                    "areason": areason,
                 },
             )
             new_id = getattr(result, "lastrowid", None)
             logger.info(
-                "记忆已添加 id=%s type=%s pid=%s status=%s",
-                new_id, memory_type, person_id, verdict,
+                "记忆已添加 id=%s type=%s pid=%s status=%s affect=%s/%s",
+                new_id, memory_type, person_id, verdict, atag, aint,
             )
+            # --- 感受反应链：高强度情绪记忆自动沉淀一条 reflective 层反思 ---
+            # 纯规则生成反思句，不调 LLM；走 _insert_layer 直写，不会递归触发。
+            try:
+                if aint >= 7:
+                    self._insert_layer(
+                        person_id,
+                        "reflective",
+                        content=(
+                            f"她对他的感受定格在{atag}(强度{int(aint)})："
+                            f"{areason}——这件事让她在心里给这个人记了一笔"
+                        ),
+                        category="emotion",
+                        source="affect_definer",
+                        importance=0.75,
+                    )
+            except Exception:  # noqa: BLE001
+                logger.warning("reflective 反思记忆写入失败", exc_info=True)
             return {"id": new_id, "added": True, "status": verdict}
         except Exception as e:  # noqa: BLE001
             logger.exception("add_memory 失败: %s", e)
@@ -840,7 +906,9 @@ class MemoryService:
                     emo_count[w] = emo_count.get(w, 0) + 1
 
             # --- 喜恶偏好（扩展关键词组；每条消息只取第一个命中锚点，避免刷屏） ---
+            # P2-1: 长词在前，否则"我最喜欢"会被"我喜欢"先命中导致 label 错
             pref_anchors = (
+                ("我最喜欢", "最喜欢"), ("我最讨厌", "最讨厌"),
                 ("我喜欢", "喜欢"), ("我最爱", "最爱"),
                 ("我讨厌", "讨厌"), ("我最烦", "最烦"),
                 ("我不喜欢", "不喜欢"), ("我受不了", "受不了"),
@@ -949,6 +1017,16 @@ class MemoryService:
                 snippet = text[:40].strip()
                 _emit_fact("relationship", f"敏感话题：{snippet}", 0.85)
 
+            # --- 职业 / 工作背景（P1 补：我是做…/我的工作/我在一家…） ---
+            work_kws = ("我是做", "我是一名", "我的工作", "我在一家",
+                        "我在一家做", "我周末一般", "我周末喜欢")
+            for kw in work_kws:
+                idx = text.find(kw)
+                if idx >= 0:
+                    snippet = text[idx:idx + 30].strip()
+                    _emit_fact("other", f"工作/背景：{snippet}", 0.6)
+                    break
+
             # --- 家庭背景 ---
             family_kws = ("我妈", "我爸", "我弟弟", "我妹妹", "我哥哥",
                           "我姐姐", "我奶奶", "我爷爷", "我父母",
@@ -976,6 +1054,147 @@ class MemoryService:
 
         logger.info("从聊天提取记忆 pid=%s 新增=%s", person_id, len(added))
         return added
+
+    # ------------------------------------------------------------------ #
+    # P1：聊天记录导入 / 新消息到达后的侧写抽取入口
+    # ------------------------------------------------------------------ #
+    def ingest_chat_bulk(
+        self,
+        person_id: str,
+        messages: list,
+        *,
+        limit: int = 200,
+    ) -> int:
+        """批量从聊天记录中规则抽取侧写条目（聊天导入 / 新消息到达后调用）。
+
+        设计目标：不起 LLM、不联网、纯规则；所有 add_* 均包 try/except，
+        失败只 logger.warning，绝不阻塞聊天主流程。
+
+        Args:
+            person_id: 绑定对象 ID。
+            messages: 消息列表，元素为 dict，支持字段：
+                - content/text/message: 文本
+                - direction: "received"/"sent"/"them"/"me"；sent/me 视为我方，跳过
+            limit: 最多取最近 N 条（按列表末尾 = 最近），默认 200。
+
+        Returns:
+            int: 本次新增（added=True）的条目数。
+        """
+        if not person_id or not messages:
+            return 0
+
+        try:
+            window = messages[-limit:] if len(messages) > limit else list(messages)
+        except Exception:
+            window = list(messages or [])
+
+        # 只抽取对方发的消息（我方消息是"我怎么回"，不是对方侧写）
+        them_msgs: list = []
+        for m in window:
+            if isinstance(m, dict):
+                d = str(m.get("direction") or m.get("role") or "").strip().lower()
+                if d in ("sent", "me", "self", "mine"):
+                    continue
+            text = self._msg_text(m)
+            if text:
+                # 保留原 dict 结构，让 extract_from_chat 能读到 direction
+                them_msgs.append(m if isinstance(m, dict) else {"content": text})
+
+        if not them_msgs:
+            logger.info("ingest_chat_bulk pid=%s 无对方消息，跳过", person_id)
+            return 0
+
+        added_total = 0
+
+        # 1) 复用既有规则抽取（偏好/事实/价值观/财务/事件/里程碑/承诺/共同回忆/
+        #    习惯/雷区/家庭/情绪模式）——add_memory 已带精确内容去重
+        try:
+            extracted = self.extract_from_chat(person_id, them_msgs)
+            added_total += len(extracted or [])
+        except Exception:
+            logger.warning("ingest_chat_bulk: extract_from_chat 失败 pid=%s",
+                           person_id, exc_info=True)
+
+        # 2) 连续同负面情绪 -> add_lesson（感受反应链的沉淀）
+        try:
+            lesson_text = self._detect_consecutive_neg_lesson(person_id, them_msgs)
+            if lesson_text:
+                r = self.add_memory(
+                    person_id=person_id,
+                    memory_type="lesson",
+                    content=lesson_text,
+                    category="emotion",
+                    source="chat_import",
+                    importance=0.7,
+                )
+                if r.get("added"):
+                    added_total += 1
+        except Exception:
+            logger.warning("ingest_chat_bulk: 连续情绪 lesson 失败 pid=%s",
+                           person_id, exc_info=True)
+
+        logger.info(
+            "ingest_chat_bulk pid=%s 处理对方消息=%d 新增侧写条目=%d",
+            person_id, len(them_msgs), added_total,
+        )
+        return added_total
+
+    def _detect_consecutive_neg_lesson(
+        self,
+        person_id: str,
+        them_msgs: list,
+        run: int = 3,
+        scan: int = 30,
+    ) -> Optional[str]:
+        """检测最近对方消息是否连续 run 条命中同一负面情绪标签。
+
+        命中则返回一句 lesson 文案（供 add_lesson 写入），否则返回 None。
+        纯规则：复用 services.affect_definer.define_affect，不起 LLM。
+        """
+        try:
+            from services.affect_definer import define_affect  # noqa: WPS433
+        except Exception:
+            logger.debug("affect_definer 不可用，跳过连续情绪检测", exc_info=True)
+            return None
+
+        NEG_TAGS = frozenset({"sad", "angry", "anxious", "disappointed"})
+        LABEL = {
+            "sad": "低落", "angry": "愤怒",
+            "anxious": "焦虑", "disappointed": "失望",
+        }
+
+        streak_tag: Optional[str] = None
+        streak = 0
+        max_streak = 0
+        max_tag: Optional[str] = None
+
+        for m in them_msgs[-scan:]:
+            text = self._msg_text(m)
+            if not text:
+                streak_tag, streak = None, 0
+                continue
+            try:
+                reading = define_affect(text)
+                tag = getattr(reading, "tag", "neutral")
+            except Exception:
+                tag = "neutral"
+            if tag in NEG_TAGS:
+                if tag == streak_tag:
+                    streak += 1
+                else:
+                    streak_tag, streak = tag, 1
+                if streak > max_streak:
+                    max_streak, max_tag = streak, tag
+            else:
+                streak_tag, streak = None, 0
+
+        if max_streak >= run and max_tag:
+            label = LABEL.get(max_tag, max_tag)
+            return (
+                f"情绪模式：对方最近{max_streak}条消息持续呈现「{label}」状态，"
+                f"此时宜先共情安抚，不宜直接讲道理或给方案"
+            )
+        return None
 
     @staticmethod
     def _msg_text(msg: Any) -> str:
@@ -1233,15 +1452,23 @@ class MemoryService:
 
         注入顺序（自上而下权重递减）：
           1. author's note（风格/关系备忘，最高优先）
-          2. world info（人物/关系长期设定）
-          3. 摘要层（近期对话摘要）
-          4. 向量召回层（既有 fact/lesson/conclusion，按 query 召回）
+          2. reflective（感受反应链：内心反射记忆，紧随备忘之后）
+          3. world info（人物/关系长期设定）
+          4. 摘要层（近期对话摘要）
+          5. 向量召回层（既有 fact/lesson/conclusion，按 query 召回）
         """
         blocks: list = []
 
         note = self.get_authors_note(person_id)
         if note:
             blocks.append("【作者备忘 / Author's Note】\n" + note)
+
+        # 感受反应链：reflective 块以次高权重注入（authors_note 之后、world_info 之前）
+        reflectives = self.get_layer_memories(person_id, "reflective")
+        if reflectives:
+            rf_lines = [f"- {m.get('content','')}" for m in reflectives if m.get("content")]
+            if rf_lines:
+                blocks.append("【内心反射 / Reflective】\n" + "\n".join(rf_lines))
 
         wi = self.get_world_info(person_id)
         if wi:
@@ -1328,10 +1555,14 @@ class MemoryService:
     def apply_decay(self, person_id: Optional[str] = None) -> int:
         """记忆衰减：降低长期未访问记忆的重要性，模拟自然遗忘。
 
-        规则：
-        - 90 天未访问：importance *= 0.7；
-        - 30 天未访问：importance *= 0.9；
-        - 衰减后 importance < 0.1：置 is_active=0（彻底遗忘）。
+        规则（感受反应链加权遗忘，SQL CASE 按行选乘数）：
+        - 普通 vector 记忆（原规则）：
+            90 天未访问 importance *= 0.7；30~90 天 *= 0.9；
+        - affect_intensity >= 7（高情绪记忆，衰减幅度减半）：
+            90 天 *= 0.85；30~90 天 *= 0.95 —— 她会记更久；
+        - 且属于负面标签 {angry, sad, disappointed, anxious}（衰减幅度再乘 0.7）：
+            90 天 *= 0.895；30~90 天 *= 0.965 —— 负面疙瘩最难消。
+        - 衰减后 importance < 0.1：置 is_active=0（彻底遗忘，语义不变）。
 
         Args:
             person_id: 可选；为 None 时衰减全部对象。
@@ -1341,14 +1572,32 @@ class MemoryService:
         """
         pid_clause = "AND person_id=:pid" if person_id else ""
         params: dict = {"pid": person_id} if person_id else {}
+
+        def _mult_case(fast: float, slow: float, slow_neg: float) -> str:
+            """构造一行一策的衰减乘数 CASE 表达式。
+
+            fast     普通记忆乘数；
+            slow     affect_intensity>=7 乘数（衰减幅度已减半）；
+            slow_neg 高情绪且负面标签乘数（衰减幅度再乘 0.7）。
+            """
+            return (
+                "CASE "
+                "WHEN COALESCE(affect_intensity, 0) >= 7 "
+                " AND affect_tag IN ('angry','sad','disappointed','anxious') "
+                f"THEN {slow_neg} "
+                f"WHEN COALESCE(affect_intensity, 0) >= 7 THEN {slow} "
+                f"ELSE {fast} END"
+            )
+
         affected = 0
         try:
-            # 90 天以上：乘 0.7
+            # 90 天以上：普通 *0.7 / 高情绪 *0.85 / 高情绪且负面 *0.895
             # R3.3-07：仅衰减向量召回层；world_info/authors_note/summary 为长期设定不衰减。
+            mult90 = _mult_case(0.7, 0.85, 0.895)
             r1 = self.db.execute(
                 f"UPDATE {self.memory_table} SET "
-                f" importance = importance * 0.7, "
-                f" is_active = CASE WHEN importance * 0.7 < 0.1 THEN 0 ELSE is_active END, "
+                f" importance = importance * {mult90}, "
+                f" is_active = CASE WHEN importance * {mult90} < 0.1 THEN 0 ELSE is_active END, "
                 f" updated_at = datetime('now') "
                 f"WHERE is_active=1 AND COALESCE(layer,'vector')='vector' {pid_clause} "
                 f"AND (julianday('now') - julianday(last_accessed)) >= 90",
@@ -1356,11 +1605,12 @@ class MemoryService:
             )
             affected += getattr(r1, "rowcount", 0) or 0
 
-            # 30~90 天：乘 0.9
+            # 30~90 天：普通 *0.9 / 高情绪 *0.95 / 高情绪且负面 *0.965
+            mult30 = _mult_case(0.9, 0.95, 0.965)
             r2 = self.db.execute(
                 f"UPDATE {self.memory_table} SET "
-                f" importance = importance * 0.9, "
-                f" is_active = CASE WHEN importance * 0.9 < 0.1 THEN 0 ELSE is_active END, "
+                f" importance = importance * {mult30}, "
+                f" is_active = CASE WHEN importance * {mult30} < 0.1 THEN 0 ELSE is_active END, "
                 f" updated_at = datetime('now') "
                 f"WHERE is_active=1 AND COALESCE(layer,'vector')='vector' {pid_clause} "
                 f"AND (julianday('now') - julianday(last_accessed)) >= 30 "
