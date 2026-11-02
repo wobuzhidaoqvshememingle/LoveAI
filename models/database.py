@@ -23,6 +23,7 @@ TABLE_DDLS = [
         aliases TEXT DEFAULT '[]',
         gender TEXT,
         birthday TEXT,
+        user_birthday TEXT,
         occupation TEXT,
         relationship_stage INTEGER DEFAULT 0,
         soul_path TEXT,

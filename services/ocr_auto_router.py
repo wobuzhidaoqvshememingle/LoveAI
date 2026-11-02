@@ -18,6 +18,8 @@ import shutil
 import subprocess
 from typing import List, Literal
 
+from services.runtime_paths import models_local_dir
+
 logger = logging.getLogger(__name__)
 
 OCRCrossPageMode = Literal["auto", "sr_swa", "rule_based"]
@@ -25,8 +27,8 @@ OCRCrossPageMode = Literal["auto", "sr_swa", "rule_based"]
 #: VLM 显存阈值（MB）。4-bit 量化小 VLM 至少要 ~3.5GB。
 _VRAM_THRESHOLD_MB = 3500
 
-#: 模型本地根目录。
-_MODELS_DIR = r"F:\LoveAI_Portable\LoveAI-v2\models_local"
+#: 模型本地根目录（随 runtime_paths 解析，冻结态/搬家后自适应）。
+_MODELS_DIR = models_local_dir()
 
 #: 视为"本地有模型"的后缀。
 _MODEL_SUFFIXES = (".gguf", ".safetensors", ".bin", ".onnx")

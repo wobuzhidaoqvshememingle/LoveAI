@@ -197,21 +197,91 @@ class GameSystem:
         return "\n".join(context_parts)
 
     def record_interaction(self, user_message: str, ai_reply: str):
-        """记录一次互动，更新好感度等指标。"""
+        """记录一次互动，更新好感度等指标（内存累加 + DB 增量回写，保持两处一致）。"""
         self.last_active = datetime.now()
-        
+
+        # 记录加之前的内存值，用于计算“实际生效”的增量（接近 100 被钳制后增量可能为 0）
+        before_aff = float(self.affinity)
+        before_int = float(self.intimacy)
+        before_trust = float(self.trust)
+
         # 简单的好感度计算：用户发消息就加一点
         self.add_affinity(random.randint(1, 3))
-        
+
         # 如果是亲密话题，加亲密度
         intimate_keywords = ["想你", "爱你", "抱抱", "亲亲", "宝贝", "亲爱的"]
         if any(kw in user_message for kw in intimate_keywords):
             self.add_intimacy(random.randint(2, 5))
-        
+
         # 如果是信任相关的话题，加信任度
         trust_keywords = ["相信", "告诉你", "秘密", "心里话"]
         if any(kw in user_message for kw in trust_keywords):
             self.add_trust(random.randint(2, 5))
+
+        # F-R2-2：把实际生效的增量回写 current_affection（短事务，DB += delta），
+        # 避免聊几十句内存 90+/100 而 DB total_score 仍停在旧值、prompt 注入分数与真实不符。
+        try:
+            self._writeback_affection_delta(
+                self.affinity - before_aff,
+                self.intimacy - before_int,
+                self.trust - before_trust,
+            )
+        except Exception as e:
+            logger.debug("game_system.record_interaction 回写 DB 好感度失败（仅内存生效）：%s", e)
+
+    def _writeback_affection_delta(self, da: float, di: float, dt: float) -> None:
+        """把 record_interaction 的内存增量按 person_id 增量回写 current_affection。
+
+        增量语义：DB.total_score += da；scores_json.intimacy / trust 分别 += di / dt（钳制 0-100）。
+        注意：current_affection 表无独立 intimacy/trust 列，二者存于 scores_json 内。
+        短事务（BEGIN IMMEDIATE）+ busy_timeout，避免 GUI 占用库时锁冲突。
+        任何失败静默降级（仅内存生效），绝不影响主对话流程。
+        """
+        if not da and not di and not dt:
+            return
+        pid = self.person_id
+        if not pid:
+            return
+        path = _resolve_db_path()
+        conn = sqlite3.connect(path, timeout=5.0)
+        try:
+            conn.execute("PRAGMA busy_timeout = 5000")
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT total_score, scores_json FROM current_affection WHERE person_id = :pid",
+                {"pid": pid},
+            ).fetchone()
+            if not row:
+                conn.rollback()
+                return
+            new_total = max(0.0, min(100.0, float(row[0] or 0) + float(da)))
+            try:
+                scores = json.loads(row[1] or "{}")
+                if not isinstance(scores, dict):
+                    scores = {}
+            except (json.JSONDecodeError, TypeError):
+                scores = {}
+            if di:
+                scores["intimacy"] = max(
+                    0.0, min(100.0, float(scores.get("intimacy", 0) or 0) + float(di)))
+            if dt:
+                scores["trust"] = max(
+                    0.0, min(100.0, float(scores.get("trust", 0) or 0) + float(dt)))
+            conn.execute(
+                "UPDATE current_affection SET total_score = :t, scores_json = :sj, "
+                "updated_at = datetime('now') WHERE person_id = :pid",
+                {"t": new_total, "sj": json.dumps(scores, ensure_ascii=False), "pid": pid},
+            )
+            conn.commit()
+            logger.debug(
+                "game_system 回写好感度：pid=%s da=%s di=%s dt=%s total=%.1f",
+                pid, da, di, dt, new_total,
+            )
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     def load_from_db(self, db_path: str | None = None) -> bool:
         """从 DB 加载当前激活人物的真实好感度（P1 桥接修复）。

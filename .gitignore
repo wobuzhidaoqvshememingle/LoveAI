@@ -207,3 +207,11 @@ cherry-studio.zip
 models/qwen36_i4_gs64/
 models/loveai_gpt/
 models/hf_cache/
+
+
+# 2026-11-03 R1 补漏：备份文档与密钥泄漏日志不入 git
+# *.bak* 通配（覆盖 .bak.md 类备份文档，此前仅覆盖 *.bak 与 *.bak_*）
+*.bak*
+# pytest 全量运行日志曾泄漏真实 OpenRouter key（docs/_full_pytest_20261031.txt，20 处）
+# 密钥已在报告中提请人工吊销/轮换；该日志文件及后续同类产物一律不入库
+docs/_full_pytest_*.txt

@@ -144,22 +144,26 @@ class TestModelGaps(unittest.TestCase):
         self.assertTrue(out.strip(), "全层降级后规则兜底必须非空")
 
     def test_l1_chain_includes_l2_for_chinese(self) -> None:
-        # 上轮收口报告说 l1 链由 ["l1"] 改为 ["l1","l2"]——验证还在
-        # 通过 _judge_complexity("在吗") = l1，链应为 ["l1","l2"]
+        # l1 链现为 ["l1","free","l2"]（P0-2 补 free 兜底）——验证 l1 失败后仍可达 l2
+        # 通过 _judge_complexity("在吗") = l1，链应为 ["l1","free","l2"]
         self.assertEqual(self.gw._judge_complexity("在吗"), "l1")
-        # 直接读源码常量等价物：构造一个 dummy chat 调用观察 chain
-        # 这里通过观察 chat() 在 l1 raise 后继续试 l2 的行为来验证
+        # 构造 dummy chat 调用观察 chain：l1 raise -> free raise -> l2 命中
         calls = []
 
         def fake_l1(s, u, t, m):
             calls.append("l1")
             raise RuntimeError("l1 refuses zh")
 
+        def fake_free(*a, **k):
+            calls.append("free")
+            raise RuntimeError("no free channel")
+
         def fake_l2(s, u, t, m):
             calls.append("l2")
             return "l2-fake-reply"
 
         with mock.patch.object(self.gw, "_call_l1", side_effect=fake_l1), \
+             mock.patch.object(self.gw, "_call_free", side_effect=fake_free), \
              mock.patch.object(self.gw, "_call_l2", side_effect=fake_l2):
             out = self.gw.chat("sys", "在吗")
         self.assertEqual(out, "l2-fake-reply")

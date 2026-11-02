@@ -161,3 +161,130 @@ def extend_reward(reward: Optional[dict], route: str) -> dict[str, float]:
         else:
             out[key] = round(base * weights.get(key, 0.0), 4)
     return out
+
+
+# ================================================================== #
+# R3.3-78（第2轮修复）：loyalty 独立持久化
+# ------------------------------------------------------------------ #
+# 历史问题：loyalty 被硬塞进 current_affection.scores_json 作为第 20 维，
+# 违反"与好感度并列存储、独立计算、独立衰减/回涨、不得合并进 scores[affection]"。
+#
+# 本模块自此接管 loyalty 表的 DDL / 读写 / 衰减：
+#   - 表结构见 ensure_loyalty_table()，一个 person_id 一行（UNIQUE → UPSERT）。
+#   - 与 current_affection（18 维好感 + health）平级，互不污染。
+#   - 仍只依赖标准库/typing；db 参数为鸭子类型（需有 execute/fetch_one），
+#     由 affection_engine 传入其 Database 实例，避免循环导入。
+# ================================================================== #
+
+# 忠诚度取值域与缺省（与 affection_engine.LOYALTY_DEFAULT 对齐，此处自带一份
+# 以便 dual_track 独立成库函数被脚本/测试直接调用，不依赖 affection_engine）。
+LOYALTY_DEFAULT: float = 50.0
+LOYALTY_MIN: float = 0.0
+LOYALTY_MAX: float = 100.0
+
+# 最小衰减规则（宁简勿繁）：
+#   - 沉默满 LOYALTY_DECAY_AFTER_DAYS 天后，才开始衰减；
+#   - 仅衰减 > 50 的高忠诚度：每天向 50 回退 LOYALTY_DECAY_RATIO 比例
+#     （习惯比好感更顽固，故比例 0.012 > 好感的 0.005）；
+#   - <= 50 的低分不自动回涨（避免"躺平也能涨分"）；
+#   - 每次调用 = 一天的衰减步长（与 affection_engine.apply_daily_decay 同节拍）。
+LOYALTY_DECAY_RATIO: float = 0.012
+LOYALTY_DECAY_AFTER_DAYS: int = 7
+
+
+def _clamp_loyalty(v: float) -> float:
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return LOYALTY_DEFAULT
+    return max(LOYALTY_MIN, min(LOYALTY_MAX, f))
+
+
+def ensure_loyalty_table(db) -> None:
+    """CREATE TABLE IF NOT EXISTS loyalty（幂等）。
+
+    Schema（遵循工程既有建表风格：id 自增主键 + person_id + 时间戳 + 可空 source）：
+        id          INTEGER PRIMARY KEY AUTOINCREMENT
+        person_id   TEXT NOT NULL UNIQUE   -- 一人一行，支撑 ON CONFLICT UPSERT
+        score       REAL NOT NULL DEFAULT 50.0
+        updated_at  TEXT DEFAULT (datetime('now'))
+        source      TEXT                   -- 触发来源：analysis/bonus/decay/reset/engine
+    另建 person_id 索引（UNIQUE 已自带索引，这里显式命名以便排查）。
+    """
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS loyalty (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            person_id TEXT NOT NULL UNIQUE,
+            score REAL NOT NULL DEFAULT 50.0,
+            updated_at TEXT DEFAULT (datetime('now')),
+            source TEXT,
+            FOREIGN KEY (person_id) REFERENCES persons(id)
+        )
+        """
+    )
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_loyalty_person ON loyalty(person_id)"
+    )
+
+
+def read_loyalty(db, person_id: str, default: float = LOYALTY_DEFAULT) -> float:
+    """读取某对象当前忠诚度；无行/解析失败时返回 default（不新建行）。"""
+    if not person_id:
+        return _clamp_loyalty(default)
+    row = db.fetch_one(
+        "SELECT score FROM loyalty WHERE person_id=:pid",
+        {"pid": person_id},
+    )
+    if row and row.get("score") is not None:
+        return _clamp_loyalty(row["score"])
+    return _clamp_loyalty(default)
+
+
+def upsert_loyalty(db, person_id: str, score: float, source: str = None) -> float:
+    """按 person_id UPSERT 到 loyalty 表（短事务，单行语句）。
+
+    冲突时更新分数/时间戳；source 用 COALESCE 保留旧值（调用方传 None 不清空）。
+    返回落库后的（已 clamp）分数。
+    """
+    if not person_id:
+        return _clamp_loyalty(score)
+    s = round(_clamp_loyalty(score), 2)
+    db.execute(
+        """
+        INSERT INTO loyalty (person_id, score, updated_at, source)
+        VALUES (:pid, :sc, datetime('now'), :src)
+        ON CONFLICT(person_id) DO UPDATE SET
+            score = excluded.score,
+            updated_at = excluded.updated_at,
+            source = COALESCE(excluded.source, loyalty.source)
+        """,
+        {"pid": person_id, "sc": s, "src": source},
+    )
+    return s
+
+
+def apply_loyalty_decay(
+    db,
+    person_id: str,
+    days_silent: int = 0,
+    ratio: float = LOYALTY_DECAY_RATIO,
+    after_days: int = LOYALTY_DECAY_AFTER_DAYS,
+) -> tuple[float, float] | None:
+    """最小衰减：沉默满 after_days 天后，>50 的分数每天向 50 回退 ratio。
+
+    - days_silent < after_days：不动，返回 (old, old)；
+    - old <= 50：不自动回涨，返回 (old, old)；
+    - old > 50：new = old + (50 - old) * ratio，UPSERT 回表，source='decay'。
+
+    Returns:
+        (old_score, new_score)；person_id 为空时返回 None。
+    """
+    if not person_id:
+        return None
+    old = read_loyalty(db, person_id)
+    new = old
+    if days_silent >= after_days and old > 50.0:
+        new = round(_clamp_loyalty(old + (50.0 - old) * ratio), 2)
+        upsert_loyalty(db, person_id, new, source="decay")
+    return (old, new)

@@ -21,8 +21,44 @@
 | P2-8 | occupation 提取召回不足 → 增加学生/职场隐式规则并全量重跑，蛋卷写回「学生（专升本在读）」（证据句："我的专升本是网课"） | P2 | ✅ 已修 | 2026-11-03 R1 |
 | P2-9 | wechat 窗口单测红（IsHungAppWindow 新保护未打桩）→ 测试补桩，pytest 子集 243 passed/0 failed | P2 | ✅ 已修 | 2026-11-03 R1 |
 
+## R2 轮（2026-11-03，WorkBuddy 第 2 轮清单）已修
+
+| # | Bug | 优先级 | 状态 | 修复要点 |
+|---|-----|--------|------|----------|
+| 切人单例 | switch_person 不重置 game_system 单例（切人后 prompt 注入仍是旧人好感度） | P1 | ✅ 已修 | service_facade.py:944-951 成功切换后调 reset_game_system()；验证切 B 后 gs 重新加载新分数 |
+| record_interaction 不回写 | 只改内存不回写 DB（内存 87 vs DB 68） | P1 | ✅ 已修 | game_system.py:232 新增 _writeback_affection_delta：DB 按实际增量回写 total_score+scores_json(intimacy/trust)，短事务；验证 |差|=0.000 |
+| user_birthday 落地 | 提取后无处落地（persons 无列） | P1 | ✅ 已修 | persons 新增 user_birthday 列，蛋卷回填「10月5号」；_rerun_persona_full 透出并写回 |
+| R3.3-78 忠诚度 | 无独立持久化（scores_json 硬塞 loyalty:50.0） | P1 | ✅ 已修 | 新建 loyalty 独立表（person_id UNIQUE/score/updated_at/source）+ dual_track 落库/衰减（沉默 7 天向 50 回退 1.2%/日，低分不回涨）+ scores_json 剥离 loyalty（19 键）；蛋卷迁移 score=50.0 |
+| rerun 缺 kwarg | _rerun_persona_full.py:23 缺 all_messages=（+SQL 缺 created_at） | P2 | ✅ 已修 | 补 created_at+all_messages=+user_birthday 写回；重跑 JSON occupation/birthday 与 DB 一致非 null |
+| deception person_id 空串 | :913 落空串，5,907/6,193 行全空 | P2 | ✅ 已修 | detect_slip_events 加 person_id 参数+空串跳过入库+analyze 传入；历史 6,193 空串经 (created_at,content) 精确 join 回填 5,574（0 歧义，蛋卷 5,430），剩 619 不可确证不擅填 |
+| 生日提取×3 | 「我X号过生日」用发送月份；「明天我生日」13月/31号；「你生日」被过滤零贡献 | P2 | ✅ 已修 | 9/28→10月15号；12/31→1月1号；mention_other 单独决策→10月（具体日期未提及） |
+| retention 0 全删 | keep_per_person=0 语义是全删非关闭 | P2 | ✅ 已修 | 入口两策略独立短路（keep<=0/max_age<=0 各自禁用，0 行删除）；副本库复现全删→验证短路 |
+| soul_path 绝对路径 | 存盘符路径，搬家即失效 | P2 | ✅ 已修 | 写入存相对值（persons\pid\...）+ 读取点（service_facade:1450/main_window:1746）解析回绝对 + DB 迁移蛋卷两列；兼容旧绝对数据 |
+
+## R3 轮（2026-11-03，WorkBuddy 第 3 轮清单）已修 / 已登记
+
+| # | Bug | 优先级 | 状态 | 修复要点 |
+|---|-----|--------|------|----------|
+| 微信导出格式解析失效 | _TS_RE 不匹配「昵称 时间」，整段合并 1 条、时间戳丢失 | P1 | ✅ 已修 | txt 解析兼容微信「昵称/时间/内容」分行（冒号分支加纯时间戳守卫）；样例 2 条含时间戳正确 |
+| occupation 第三人称漏洞 | 「我爸职业是医生」绕过过滤安到蛋卷头上 | P1 | ✅ 已修 | 排除我(爸|妈|老公|老婆|哥|姐|弟|妹|儿子|女儿|家人|爷爷|奶奶)亲属前缀；用例返回 None |
+| 「明天我生日」13月 | month=12 不回卷（:194-196） | P1 | ✅ 已修 | datetime+timedelta 正确回卷 → 1月1号 |
+| 学生模式误报 | 「我在上课的时候不能玩手机」场景描述误判学生 | P2 | ✅ 已修 | 身份语境约束（我是学生/我读/我的专业等）；用例返回 None |
+| import_file 硬编码 utf-8 | GBK 导出全乱码 | P2 | ✅ 已修 | utf-8 失败回退 gb18030 |
+| ocr_auto_router 硬编码 F:\ | :29 绝对路径搬家静默降级 | P2 | ✅ 已修 | 改走 runtime_paths.models_local_dir() |
+| 侧卡 JSON 与 DB 不一致 | persona_extraction JSON occupation/birthday=null | P2 | ✅ 已修 | 重跑刷新，JSON=DB（学生（专升本在读）/10月（具体日期未提及）/10月5号） |
+| 蛋卷 1,755 条二进制 repr 垃圾 | content=b'\x...' protobuf 大整数 | P2 | 📋 已登记未修 | 写入方=app/service_facade.py（冻结区，本轮只读）；现有行未删未改（全量红线）；建议后续在 service_facade 导入路径修 str(bytes) |
+| deception risk_level 枚举不一致 | 「未知/极高」vs data_pool「低/中/高/观察」 | P2 | 📋 已登记未修 | 跨文件契约（orchestrator/persona_analyzer/strategy_advisor 多处消费，英文嵌套 risk_level 并存），改动会击穿下游；登记为统一项 |
+| 好感度 +6 跳变无事件审计 | R3.3-81 证据链缺失 | P3 | ✅ 已修(待触发) | recalculate_from_history 写分后补 _log_event(event_type='recalc')；代码已落地+单测绿，生产库待下次重算自然产生事件 |
+
+## R2 验证轮结论（2026-11-03）
+- pytest 全量 **2543 passed / 0 failed**（2 skipped 环境性，R1 后基线 2539/4failed 已清零）
+- DB 只读抽查全 PASS：integrity=ok、chat_messages 24,497、蛋卷 11,608 未动、user_birthday/loyalty/相对路径/deception 回填全部在位、40 张表
+- SHA256 核对：13 个 R2 改后代码文件 + 13 个 .bak 实算与 fix md 记录 **逐项一致**
+- R1 回归：application.py/settings_dialog.py 哈希与 R1 后基线一致（未在 R2 被改）
+- 证据文件：work_logs\acceptance_evidence_20261103_r2.md
+
 ## 说明
-- birthday 已写回 persons（蛋卷=10月，具体日期聊天未提及）；occupation 已增强提取写回「学生（专升本在读）」（蛋卷自述证据："我的专升本是网课""我在上课"）——字段非空达标
-- "用户生日 10月5号"是聊天证据推断值；persons 无用户本人档案行、未写库；GUI 导入样例验证（已清理）证明提取器可正确提取"10月5号"
-- extract_family_context 不区分说话人（"我妈/我爸"可能命中用户自己的消息），是既有局限，relationship_graph.py 也在用
-- llm_gateway.py 未改：读代码确认注入逻辑已存在，根因在 game_system 单例初始化（已按 person_id 桥接修复）
+- birthday 已写回 persons（蛋卷=10月，具体日期聊天未提及）；occupation 已增强提取写回「学生（专升本在读）」——字段非空达标
+- "用户生日 10月5号"已落地 persons.user_birthday（蛋卷行，源自 persona_extraction.json 证据值「10月5号」）
+- llm_gateway.py 未改：注入逻辑已存在；R2 修的是 4 个测试未 mock _call_free 的回归（tests/test_llm_gateway_v2.py、tests/test_model_gaps.py 补 mock）
+- 冻结区 wechat_*.py×17、knowledge\、boost_glide_planner.py 本轮未动；1,755 条二进制垃圾写入方在 service_facade.py（冻结），仅登记

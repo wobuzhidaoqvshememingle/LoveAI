@@ -1,0 +1,71 @@
+........................................................................ [  2%]
+..........s............................................................. [  5%]
+........................................................................ [  8%]
+........................................................................ [ 11%]
+........................................................................ [ 14%]
+........................................................................ [ 16%]
+........................................................................ [ 19%]
+........................................................................ [ 22%]
+........................................................................ [ 25%]
+........................................................................ [ 28%]
+........................................................................ [ 31%]
+........................................................................ [ 33%]
+...................................................................................................................................... [ 39%]
+........................................................................ [ 42%]
+........................................................................ [ 44%]
+........................................................................ [ 47%]
+........................................................................ [ 50%]
+........................................................................ [ 53%]
+................................................s....................... [ 56%]
+........................................................................ [ 59%]
+........................................................................ [ 61%]
+........................................................................ [ 64%]
+........................................................................ [ 67%]
+........................................................................ [ 70%]
+........................................................................ [ 73%]
+........................................................................ [ 75%]
+............................................................... [ 78%]
+................................................. [ 80%]
+........................................................................ [ 83%]
+........................................................................ [ 86%]
+.................................................................. [ 88%]
+........................................................................ [ 91%]
+........................................................................ [ 94%]
+........................................................................ [ 97%]
+........................................................................ [ 99%]
+.                                                                        [100%]
+============================== warnings summary ===============================
+.venv\Lib\site-packages\pyweixin\Config.py:183
+  F:\LoveAI_Portable\LoveAI-v2\.venv\Lib\site-packages\pyweixin\Config.py:183: LanguageDetectionFailedWarning: 语言检测失败，使用默认 '简体中文'
+    warn("语言检测失败，使用默认 '简体中文'", LanguageDetectionFailedWarning)
+
+tests/test_affection_engine.py: 61 warnings
+tests/test_affection_reasoning.py: 6 warnings
+tests/test_benchmark_smoke.py: 2 warnings
+tests/test_bridges.py: 12 warnings
+tests/test_e2e_full_chain.py: 2 warnings
+tests/test_loyalty_engine.py: 14 warnings
+tests/test_r3379_npc_bridge.py: 2 warnings
+tests/test_r3379_prod_shape.py: 2 warnings
+  F:\LoveAI_Portable\LoveAI-v2\services\affection_engine.py:444: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    days = (datetime.utcnow() - first_dt).days
+
+tests/test_affection_engine.py::TestAffectionEngineV3::test_18_decay_only_above_50
+tests/test_loyalty_engine.py::TestLoyaltyStorage::test_10_loyalty_independent_decay
+tests/test_loyalty_engine.py::TestLoyaltyStorage::test_11_low_loyalty_no_auto_recover
+  F:\LoveAI_Portable\LoveAI-v2\services\affection_engine.py:1198: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    days_silent = (datetime.utcnow() - last_dt).days
+
+tests/test_portrait_generator.py::TestPortraitGenerator::test_hash_of_generated_image
+  F:\LoveAI_Portable\LoveAI-v2\services\portrait_generator.py:76: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+    pixels = list(small.getdata())
+
+tests/test_snapshot_valve.py::TestSnapshotValve::test_loss_index_validation
+  F:\LoveAI_Portable\LoveAI-v2\.venv\Lib\site-packages\chromadb\telemetry\opentelemetry\__init__.py:128: DeprecationWarning: 'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16; use inspect.iscoroutinefunction() instead
+    if asyncio.iscoroutinefunction(f):
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_ai_detect_c.py:59: C 编译链路未接入（无 gcc/clang/cl）
+SKIPPED [1] tests\test_multi_factor_c.py:65: C 编译链路未接入（无 gcc/clang/cl）
+2543 passed, 2 skipped, 107 warnings, 48 subtests passed in 775.37s (0:12:55)

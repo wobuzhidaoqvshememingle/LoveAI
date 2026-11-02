@@ -834,9 +834,12 @@ class ServiceFacade:
                     soul_path = os.path.join(soul_dir, "SOUL.md")
                     with open(soul_path, "w", encoding="utf-8") as fh:
                         fh.write(str(soul_text))
+                    # F-R2-12：DB 只存相对路径（相对 writable_data_dir），读取点再解析回绝对，
+                    # 避免写死 F:\ 绝对路径在目录迁移/打包后失效。
+                    soul_rel = os.path.join("persons", pid, "SOUL.md")
                     self._db.execute(
                         "UPDATE persons SET soul_path = :p WHERE id = :id",
-                        {"p": soul_path, "id": pid},
+                        {"p": soul_rel, "id": pid},
                     )
                 except Exception:
                     logger.exception("写入 SOUL.md 失败（不影响档案保存）")
@@ -941,6 +944,14 @@ class ServiceFacade:
             if not row:
                 return {"ok": False, "error": "对象不存在或已删除"}
             self._set_active_person_id(person_id)
+            # F-R2-1：切人成功后重置 game_system 全局单例，
+            # 下次 get_game_system() 会按新的 active_person_id 重新 load_from_db，
+            # 避免 llm_gateway 注入的 get_dialogue_context() 仍是旧人分数。
+            try:
+                from services.game_system import reset_game_system as _reset_game_system
+                _reset_game_system()
+            except Exception:
+                logger.debug("switch_person 重置 game_system 单例失败（忽略）", exc_info=True)
             payload = {"person_id": person_id, "nickname": row.get("nickname", "")}
             self.signals.person_switched.emit(payload)
             logger.info("切换对象 -> %s (%s)", person_id, row.get("nickname"))
@@ -1439,11 +1450,16 @@ class ServiceFacade:
                 soul_text = ""
                 if person_id and self._db:
                     try:
-                        soul_path = self._db.execute(
+                        soul_row = self._db.execute(
                             "SELECT soul_path FROM persons WHERE id=:pid", {"pid": person_id}
                         ).fetchone()
-                        if soul_path and soul_path[0] and os.path.exists(soul_path[0]):
-                            with open(soul_path[0], 'r', encoding='utf-8') as f:
+                        soul_path = (soul_row[0] if soul_row else "") or ""
+                        # F-R2-12：相对路径（相对 writable_data_dir）解析回绝对；绝对路径兼容旧数据
+                        if soul_path and not os.path.isabs(soul_path):
+                            from services import runtime_paths as _rp
+                            soul_path = os.path.join(_rp.writable_data_dir(), soul_path)
+                        if soul_path and os.path.exists(soul_path):
+                            with open(soul_path, 'r', encoding='utf-8') as f:
                                 soul_text = f.read()[:2000]
                     except Exception:
                         pass

@@ -347,6 +347,13 @@ class AffectionEngine:
         self.db = db
         # R3.3-78：当前对象路线（内存态），{person_id: "counter"|"guide"}。
         self._routes: dict[str, str] = {}
+        # R3.3-78（第2轮修复）：loyalty 独立表由 dual_track 接管；引擎启动时幂等建表，
+        # 保证新库/临时库也有 loyalty 表（不依赖 models/database.py 的静态 DDL 清单）。
+        try:
+            from services import dual_track
+            dual_track.ensure_loyalty_table(self.db)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("loyalty 表初始化失败（读写时会再试）: %s", e)
         # R3.3-81：分析→delta 推理层（替代旧"关键词→固定delta"机械打分）。
         # 懒加载导入，失败不影响引擎启动（退化为空报告=无变化）。
         self._reasoner = None
@@ -389,11 +396,18 @@ class AffectionEngine:
                             scores[dim] = float(stored[dim])
             except (json.JSONDecodeError, TypeError, ValueError) as e:
                 logger.warning("解析 current_affection 失败: %s", e)
-        # R3.3-78：loyalty 是与 18 维并列的顶层独立键，缺省 50。
-        # 注意：其余历史遗留杂键（如 obsolete_old_dim）一律不回吐，保持向后兼容。
-        scores[self.LOYALTY_KEY] = self._clamp_value(
-            stored.get(self.LOYALTY_KEY, self.LOYALTY_DEFAULT)
-        )
+        # R3.3-78（第2轮修复）：loyalty 不再存进 scores_json，改由独立 loyalty 表承载。
+        # 这里从 loyalty 表读回（缺省 50），保持 get_current 返回值向后兼容；
+        # scores_json 本身只落 18 维好感（+ health），不再有 loyalty 键。
+        # 注意：其余历史遗留杂键一律不回吐，保持向后兼容。
+        try:
+            from services import dual_track
+            scores[self.LOYALTY_KEY] = dual_track.read_loyalty(
+                self.db, person_id, self.LOYALTY_DEFAULT
+            )
+        except Exception as exc:  # noqa: BLE001 - loyalty 表不可用时回退缺省
+            logger.debug("读 loyalty 表失败，回退缺省: %s", exc)
+            scores[self.LOYALTY_KEY] = self.LOYALTY_DEFAULT
         return scores
 
     @staticmethod
@@ -590,14 +604,19 @@ class AffectionEngine:
         return info
 
     def _save_current(self, person_id: str, scores: dict[str, float]) -> float:
-        clamped = self._clamp_scores(scores)
-        # R3.3-78：loyalty 随同一行 scores_json 落库，但不进 clamped 的加权统计。
-        # 入参带 loyalty 就用入参值；没带（如历史重算路径）则保留库里已有值。
-        loyalty = scores.get(self.LOYALTY_KEY)
-        if loyalty is None:
-            loyalty = self._read_stored_loyalty(person_id)
-        clamped[self.LOYALTY_KEY] = self._clamp_value(loyalty)
-        # R3.3-84：health 同样随该行落库，不进 clamped 的加权统计（不进 WEIGHTS）。
+        clamped = self._clamp_scores(scores)  # 仅 18 维好感
+        # R3.3-78（第2轮修复）：loyalty 不再写入 scores_json，改由独立 loyalty 表承载。
+        # 入参带 loyalty → UPSERT 到 loyalty 表（side effect，短事务）；不带则不动该行，
+        # 保留库里已有 loyalty 值。这一步在写 scores_json 之前完成，两条轨道各自落库。
+        if scores.get(self.LOYALTY_KEY) is not None:
+            try:
+                from services import dual_track
+                dual_track.upsert_loyalty(
+                    self.db, person_id, scores[self.LOYALTY_KEY], source="engine"
+                )
+            except Exception as exc:  # noqa: BLE001 - loyalty 落表失败不阻断好感落库
+                logger.warning("loyalty UPSERT 失败（好感仍落库）: %s", exc)
+        # R3.3-84：health 随该行 scores_json 落库，不进 clamped 的加权统计（不进 WEIGHTS）。
         health = scores.get(self.HEALTH_KEY)
         if health is None:
             health = self._read_stored_health(person_id)
@@ -616,19 +635,16 @@ class AffectionEngine:
         return total
 
     def _read_stored_loyalty(self, person_id: str) -> float:
-        """仅从库里读已有 loyalty 值，缺省 LOYALTY_DEFAULT（不新建好感记录）。"""
-        row = self.db.fetch_one(
-            "SELECT scores_json FROM current_affection WHERE person_id=:person_id",
-            {"person_id": person_id},
-        )
-        if row and row.get("scores_json"):
-            try:
-                stored = json.loads(row["scores_json"])
-                if isinstance(stored, dict) and stored.get(self.LOYALTY_KEY) is not None:
-                    return self._clamp_value(stored[self.LOYALTY_KEY])
-            except (json.JSONDecodeError, TypeError, ValueError):
-                pass
-        return self.LOYALTY_DEFAULT
+        """从独立 loyalty 表读已有 loyalty 值，缺省 LOYALTY_DEFAULT（不新建好感记录）。
+
+        第2轮修复：loyalty 不再存于 current_affection.scores_json，统一读 loyalty 表。
+        """
+        try:
+            from services import dual_track
+            return dual_track.read_loyalty(self.db, person_id, self.LOYALTY_DEFAULT)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("读 loyalty 表失败，回退缺省: %s", exc)
+            return self.LOYALTY_DEFAULT
 
     # ------------------------------------------------------------------ #
     # v3.0：变化原因日志
@@ -944,6 +960,10 @@ class AffectionEngine:
             return {"scores": self.get_current(person_id), "total_score": 50.0,
                     "stage": 0, "analysis": {"error": "无聊天记录"}}
 
+        # R3.3-81（第3轮 P3）：重算写分前先记录旧总分，写分后同步写一条审计事件，
+        # 否则历史重算造成的跳变（如 +6）在 affection_events 里无迹可查。
+        total_before = self.get_total_with_bonus(person_id, self.get_current(person_id))
+
         scores = {dim: 50.0 for dim in self.DIMENSION_NAMES}
         analysis = {
             "total_messages": len(messages), "sent_count": 0, "received_count": 0,
@@ -1043,6 +1063,16 @@ class AffectionEngine:
 
         total_score = self._save_current(person_id, scores)
         stage = self.get_stage(total_score)
+        # R3.3-81（第3轮 P3）：重算写分同步写审计事件（时间/变化量/原因=analysis）。
+        recalc_reason = (
+            f"历史重算：{len(messages)}条消息"
+            f"（主动示好{analysis['proactive_love']}/付出{analysis['investment_acts']}"
+            f"/傲娇{analysis['tsundere_moments']}）"
+        )
+        self._log_event(
+            person_id, "__total__", round(total_score - total_before, 1),
+            recalc_reason, total_before, total_score, event_type="recalc",
+        )
         try:
             self.db.execute(
                 "UPDATE persons SET relationship_stage=:stage WHERE id=:id",
@@ -1052,7 +1082,8 @@ class AffectionEngine:
             pass
 
         logger.info(
-            "好感度重算 person=%s total=%.1f stage=%d", person_id, total_score, stage,
+            "好感度重算 person=%s total=%.1f→%.1f stage=%d",
+            person_id, total_before, total_score, stage,
         )
         return {"scores": scores, "total_score": total_score, "stage": stage, "analysis": analysis}
 
@@ -1180,13 +1211,13 @@ class AffectionEngine:
             else:
                 v = score
             new_scores[dim] = round(self._clamp_value(v), 2)
-        # 忠诚度独立衰减（比例 LOYALTY_DECAY_RATIO，与好感 0.005 不同）。
-        old_loy = scores.get(self.LOYALTY_KEY, self.LOYALTY_DEFAULT)
-        if old_loy > 50.0:
-            new_loy = old_loy + (50.0 - old_loy) * self.LOYALTY_DECAY_RATIO
-        else:
-            new_loy = old_loy
-        new_scores[self.LOYALTY_KEY] = round(self._clamp_value(new_loy), 2)
+        # R3.3-78（第2轮修复）：忠诚度独立衰减改由 dual_track 接管 loyalty 表
+        # （独立比例 0.012、沉默 7 天后才衰减、低分不回涨）。不再写入 new_scores。
+        try:
+            from services import dual_track
+            dual_track.apply_loyalty_decay(self.db, person_id, days_silent=days_silent)
+        except Exception as exc:  # noqa: BLE001 - 衰减失败不阻断好感落库
+            logger.warning("loyalty 衰减失败（好感仍落库）: %s", exc)
         total_after = self._save_current(person_id, new_scores)
         self._log_event(
             person_id, "__total__", round(total_after - total_before, 1),
@@ -1505,21 +1536,29 @@ class AffectionEngine:
     # R3.3-78：忠诚度（loyalty）公共接口——与 add_bonus 对称
     # ------------------------------------------------------------------ #
     def get_loyalty(self, person_id: str) -> float:
-        """返回当前忠诚度（0-100），缺省 50。"""
+        """返回当前忠诚度（0-100），缺省 50。读独立 loyalty 表。"""
         if not person_id:
             return self.LOYALTY_DEFAULT
-        return float(self.get_current(person_id).get(self.LOYALTY_KEY, self.LOYALTY_DEFAULT))
+        try:
+            from services import dual_track
+            return dual_track.read_loyalty(self.db, person_id, self.LOYALTY_DEFAULT)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("读 loyalty 表失败，回退缺省: %s", exc)
+            return self.LOYALTY_DEFAULT
 
     def add_loyalty_bonus(self, person_id: str, bonus: float,
                           reason: str = "任务奖励") -> None:
-        """反制线任务奖励入口：只加忠诚度，不动 18 维好感度。"""
+        """反制线任务奖励入口：只加忠诚度（loyalty 表），不动 18 维好感度。"""
         if bonus <= 0 or not person_id:
             return
-        scores = self.get_current(person_id)
-        old = self._clamp_value(scores.get(self.LOYALTY_KEY, self.LOYALTY_DEFAULT))
+        old = self.get_loyalty(person_id)
         new = self._clamp_value(old + bonus)
-        scores[self.LOYALTY_KEY] = new
-        self._save_current(person_id, scores)
+        try:
+            from services import dual_track
+            dual_track.upsert_loyalty(self.db, person_id, new, source="bonus")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("loyalty UPSERT 失败: %s", exc)
+            return
         self._log_event(person_id, self.LOYALTY_KEY, round(new - old, 2),
                         reason, old, new, event_type="loyalty_bonus")
         logger.info("忠诚度奖励 person=%s bonus=%.1f → %.1f", person_id, bonus, new)
@@ -1542,8 +1581,13 @@ class AffectionEngine:
 
     def reset(self, person_id: str) -> None:
         scores = {dim: 50.0 for dim in self.WEIGHTS}
-        scores[self.LOYALTY_KEY] = 50.0  # R3.3-78：忠诚度一并归中性
-        self._save_current(person_id, scores)
+        self._save_current(person_id, scores)  # 18 维好感归 50（loyalty 不进 scores_json）
+        # R3.3-78：忠诚度一并归中性（写独立 loyalty 表）。
+        try:
+            from services import dual_track
+            dual_track.upsert_loyalty(self.db, person_id, 50.0, source="reset")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("loyalty reset 失败: %s", exc)
         logger.info("好感度已重置 person=%s", person_id)
 
     # ------------------------------------------------------------------ #

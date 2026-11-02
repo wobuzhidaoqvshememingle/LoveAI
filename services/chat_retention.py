@@ -120,6 +120,12 @@ def run_chat_retention(
         "errors": errors,
     }
 
+    # F-R2-11: keep_per_person<=0 / max_age_days<=0 视为「禁用该策略」而非「全删」。
+    # 修复前 keep=0 会使 MAX(0,cnt-0)=cnt 全删；max_age=0 会使 threshold=now 命中全部。
+    # 两个策略独立短路：任一 <=0 即不删任何行，日志说明「策略已禁用」。
+    keep_enabled = keep_per_person > 0
+    max_age_enabled = max_age_days > 0
+
     if not os.path.exists(resolved):
         errors.append(f"db 文件不存在: {resolved}")
         logger.error("[chat_retention] db 文件不存在: %s", resolved)
@@ -133,19 +139,26 @@ def run_chat_retention(
         report["vacuum_before_mb"] = _db_size_mb(conn)
 
         # ---------- B 策略：超过 max_age_days 的旧会话整组删除 ----------
-        # 先找出命中的 person_id 列表
-        old_persons_sql = (
-            "SELECT person_id, MAX(created_at) AS last_ts, COUNT(*) AS cnt "
-            "FROM chat_messages GROUP BY person_id "
-            "HAVING last_ts < ? ORDER BY cnt DESC"
-        )
+        # F-R2-11: max_age_days<=0 短路为「禁用 B 策略」（threshold=now 会命中全部 person）
         old_persons = []
-        try:
-            cur = conn.execute(old_persons_sql, (threshold,))
-            old_persons = cur.fetchall() or []
-        except Exception as e:
-            errors.append(f"查询旧会话失败: {e!r}")
-            logger.exception("[chat_retention] 查询旧会话失败")
+        if max_age_enabled:
+            # 先找出命中的 person_id 列表
+            old_persons_sql = (
+                "SELECT person_id, MAX(created_at) AS last_ts, COUNT(*) AS cnt "
+                "FROM chat_messages GROUP BY person_id "
+                "HAVING last_ts < ? ORDER BY cnt DESC"
+            )
+            try:
+                cur = conn.execute(old_persons_sql, (threshold,))
+                old_persons = cur.fetchall() or []
+            except Exception as e:
+                errors.append(f"查询旧会话失败: {e!r}")
+                logger.exception("[chat_retention] 查询旧会话失败")
+        else:
+            logger.info(
+                "[chat_retention] B策略已禁用：max_age_days=%d <= 0（不删除任何旧会话）",
+                max_age_days,
+            )
 
         report["affected_old_sessions"] = len(old_persons)
         report["old_sessions_top"] = [
@@ -177,19 +190,26 @@ def run_chat_retention(
                         break
 
         # ---------- A 策略：每个 person 保留最近 N 条 ----------
-        # 先算一下会删多少行（dry_run 也用这个数）
-        per_person_sql = (
-            "SELECT person_id, cnt, MAX(0, cnt - ?) AS will_delete FROM ("
-            "  SELECT person_id, COUNT(*) AS cnt FROM chat_messages GROUP BY person_id"
-            ") ORDER BY will_delete DESC"
-        )
+        # F-R2-11: keep_per_person<=0 短路为「禁用 A 策略」（MAX(0,cnt-0)=cnt 会全删每会话行）
         per_person_rows = []
-        try:
-            cur = conn.execute(per_person_sql, (keep_per_person,))
-            per_person_rows = cur.fetchall() or []
-        except Exception as e:
-            errors.append(f"查询每 person 保留量失败: {e!r}")
-            logger.exception("[chat_retention] 查询每 person 保留量失败")
+        if keep_enabled:
+            # 先算一下会删多少行（dry_run 也用这个数）
+            per_person_sql = (
+                "SELECT person_id, cnt, MAX(0, cnt - ?) AS will_delete FROM ("
+                "  SELECT person_id, COUNT(*) AS cnt FROM chat_messages GROUP BY person_id"
+                ") ORDER BY will_delete DESC"
+            )
+            try:
+                cur = conn.execute(per_person_sql, (keep_per_person,))
+                per_person_rows = cur.fetchall() or []
+            except Exception as e:
+                errors.append(f"查询每 person 保留量失败: {e!r}")
+                logger.exception("[chat_retention] 查询每 person 保留量失败")
+        else:
+            logger.info(
+                "[chat_retention] A策略已禁用：keep_per_person=%d <= 0（不删除任何每会话消息）",
+                keep_per_person,
+            )
 
         per_person_top = [
             {"person_id": r[0], "total": r[1], "will_delete": r[2]}

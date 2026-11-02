@@ -1,0 +1,36 @@
+总消息: 11608
+received（蛋卷说的）: 4190
+sent（用户说的）: 7415
+
+=== occupation/birthday 提取 ===
+  occupation: 学生（专升本在读）
+  occupation_evidence: 我的专升本是网课
+  birthday: 10月（具体日期未提及）
+  birthday_evidence: [2026-10-07 21:15:14] 蛋卷说: 我这个月生日
+  user_birthday: 10月5号
+  user_birthday_evidence: [2026-10-05 00:00:03] 蛋卷说: 生日快乐
+
+=== build_persona_6layer ===
+  L0: {"rules": ["(待观察)"]}
+  L1: {"identity": "(24维画像见 analyze_persona)", "notes": "你已添加了强制四爱过猛成零，以上是打招呼的消息。 大傻逼 b'(\\xb5/\\xfd`\\xed\\x0e"}
+  L2: {"catchphrases": ["哦", "嗯"]}
+  L3: {"love_language": "肯定言辞", "evidence_chars": 289957}
+  L4: {"conflict_pattern": "样本不足，暂未观察到稳定冲突模式", "evidence_chars": 289957}
+  L5: {"triggers": "负面触发: 被否定/被贬低", "evidence_chars": 289957}
+
+=== extract_family_context ===
+  family_structure: 双亲
+  parents_status: 离婚中
+  siblings: ['弟弟', '姐姐', '哥哥']
+  atmosphere: 未知
+  evidence: ['你有病吧都要离婚了', '不是要离婚吗', '我弟要的', '用户口本就不离了 不想家里人知道', '呦，都闹离婚了，我还惯着你？', '重要吗还 都在闹离婚了', '我爸回来了，今天我妈和我姐带着廖毛毛去爬山去了', '我爸妈不让']
+  manual: False
+
+=== persons 表现状 ===
+  occupation: 学生（专升本在读）
+  birthday: 10月（具体日期未提及）
+  user_birthday: 10月5号
+
+画像已存: F:\LoveAI_Portable\LoveAI-v2\data\persons\0d3d74cd\persona_extraction_full.json
+
+✅ 完成

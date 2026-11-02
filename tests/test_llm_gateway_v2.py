@@ -104,6 +104,7 @@ class TestLLMGatewayV2(unittest.TestCase):
         def _boom(*a, **k):
             raise RuntimeError("boom")
         self.gw._call_l3 = _boom
+        self.gw._call_free = _boom
         self.gw._call_l2 = _boom
         self.gw._call_l1 = _boom
         out = self.gw.chat("sys", "你好呀在吗", complexity="auto")
@@ -117,6 +118,7 @@ class TestLLMGatewayV2(unittest.TestCase):
         def _boom(*a, **k):
             raise RuntimeError("boom")
         self.gw._call_l3 = _boom
+        self.gw._call_free = _boom
         self.gw._call_l2 = _boom
         self.gw._call_l1 = _boom
         self.gw._stat_fallback_text = lambda prompt: ""
@@ -208,6 +210,7 @@ class TestLLMGatewayV2(unittest.TestCase):
         def _boom(*a, **k):
             raise RuntimeError("boom")
         self.gw._call_l3 = _boom
+        self.gw._call_free = _boom
         self.gw._call_l2 = _boom
         out = self.gw.chat("sys", "你好", complexity="l1")
         self.assertIsInstance(out, str)

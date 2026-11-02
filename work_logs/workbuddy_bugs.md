@@ -52,3 +52,82 @@
 - 本轮新增：**P1×4 + P2×7 + 需求差异 P1×1 = 12 条**（另含 pytest 测试回归 P2×1 可选）
 - 误报 1 条（retention 216-218 行，已亲眼验证当前代码安全）
 - 已修范围确认无问题：P0-1 恢复 ✅ / P0-1b config 读取 ✅ / P0-2/3 提取接线 ✅（但 user_birthday 未落地 + 3 个生日逻辑细节 bug 见上）/ P1-4 桥接加载 ✅（但切人刷新 + 回写缺失见上）/ retention 默认关闭 ✅
+
+---
+
+## [第3轮] 2026-11-03 02:55
+
+> 第 2 轮后 R1 轮已修 5 条（P1-5 探活 / P1-6 retention 兜底 / P1-7 GUI 导入 / P2-8 occupation / P2-9 单测，见 workbuddy_fixed.md）。本轮为 R1 后首轮扫描：新 bug + R1 回归审查 + 遗留项核实。
+
+### 新 bug（第 3 轮新增）
+
+- **[P1] 微信导出格式（昵称+时间）解析完全失效：N 条消息合并成 1 条巨长消息，时间戳全丢** | `services/chat_importer.py:480-486`（+ `:33-35` _TS_RE、`:485`） | ① `_TS_RE` 要求行首是数字时间 `^\d{1,2}:\d{2}`，但微信导出格式是「昵称 时间」（昵称在前），`_TS_RE.match("张三 10:00")` 不匹配，所有行落到续行逻辑被追加进第一条消息 → 整段聊天变成 1 条；② 即使匹配成功，`:485` `self._norm_ts(ts_m.group(2) or "")` 取 group(2)=秒部分（如 ":30"），`_norm_ts(":30")` 失败返回 datetime.now() → 所有消息时间戳丢失。复现：`parse_text("张三 10:00\n你好啊\n李四 10:01\n在吗")` → 1 条消息 content=全文、created_at=当前时间。影响：R1 轮 P1-7 刚接通的 GUI「从文本文件导入」导入微信导出格式时画像提取完全失效。修复：_TS_RE 支持「昵称 时间」前缀 + `_norm_ts(group(1))` 取完整时间。
+
+- **[P1] occupation 第三人称过滤漏洞：把对方家人的职业安到蛋卷头上** | `services/chat_importer.py:108-111`（`_occupation_candidate_ok`）+ `:75`（`_IMPLICIT_WORK_PATTERNS[3]` 职业是无主语限制） | 过滤逻辑 `if "我" not in text` 检查——但「我爸」「我妈」「我老公」都含「我」字，绕过检查，配合无主语正则直接捕获。复现：`_extract_occupation_birthday(["我爸职业是医生，我妈职业是老师"])` → occupation="医生"（错，蛋卷是学生）。修复：排除「我(爸|妈|老公|老婆|哥|姐|弟|妹|儿子|女儿|家人)」等亲属前缀。
+
+- **[P2] chat_messages 蛋卷 1,755 条（15.1%）是二进制 repr 垃圾** | `chat_messages` 表（person_id='0d3d74cd'，content 以 `b'(\xb5/\xfd` 开头）+ 微信批量导入路径（对 protobuf blob 做 str()） | 1,755 行 content 形如 `b'(\xb5/\xfd\xda\x02\r...'`，其中 134 行 msg_type='1'（文本消息）也是二进制 repr（如 id=1,078,810 解码后含"小主，订酒店"）。已污染 persona_extraction_full.json 的 L1 notes（`"你已添加了强制四爱过猛成零…大傻逼 b'(\\xb5/\\xfd`\\xed\\x0e"`）。影响：这些行进入 LLM 上下文和画像提取变噪声。复现：`SELECT COUNT(*) FROM chat_messages WHERE person_id='0d3d74cd' AND (content LIKE "b'(_%" OR content LIKE 'b"(_%')` → 1755。修复：导入路径对非文本/二进制消息跳过或提取文本字段，勿 str(bytes)。
+
+- **[P2] 学生自述模式误报：场景描述/阅读书籍被误判为学生** | `services/chat_importer.py:65`（_STUDENT_SELF_PATTERNS） | 复现：`"我在上课的时候不能玩手机"` → occupation="学生"（场景描述，非身份自述）；`"我在读书"` → occupation="学生"（成年人阅读也命中）。修复：要求自述上下文（如"我是学生""我还在上学""我在读专升本"等强身份句）而非场景词。
+
+- **[P2] deception_detector 输出 "未知" vs data_pool 枚举契约不一致** | `services/deception_detector.py:740,1249,1281,1365` × `services/data_pool.py:42` | deception_detector 默认 risk_level="未知"，data_pool 枚举只接受 `["低","中","高","观察"]`。GUI stderr 重复 WARNING：`DAL 枚举校验失败: deception_risk.risk_level=未知 不在 ['低','中','高','观察']`，且可能丢弃字段。复现：任何返回"未知"的 deception 分析触发。修复：对齐枚举（"未知"→"观察"或加进枚举）。
+
+- **[P2] OCR 自动路由硬编码 F:\ 绝对路径（运行时代码，非开发脚本）** | `services/ocr_auto_router.py:29` `_MODELS_DIR = r"F:\LoveAI_Portable\LoveAI-v2\models_local"`（调用方 `services/collectors/thirdparty/t4_screenshots.py:66`） | 项目搬家后 `_has_local_model()` 返回 False，OCR 静默降级为 rule_based（不崩溃但功能退化），未走 runtime_paths。修复：改用 runtime_paths 解析 models_local。
+
+- **[P2] 侧卡 JSON 与 DB 不一致：persona_extraction*.json 的 occupation/birthday=null，DB 已有值** | `data/persons/0d3d74cd/persona_extraction.json`（01:25）+ `persona_extraction_full.json`（01:31）+ `persona_profile.json`（02:50） | 三份 JSON 里 occupation_birthday.occupation/birthday 均 null，而 DB persons.occupation=`学生（专升本在读）`（updated_at=2026-11-02 18:39:18）。根因：_rerun_persona_full.py:23 未传 all_messages（遗留）+ 重跑发生在 R1 正则补丁合入之前，侧卡是旧代码产物。影响：若 UI 读侧卡 JSON 而非 DB，occupation/birthday 显示为空。修复：用当前代码重跑一次画像提取刷新侧卡。
+
+- **[P2] import_file 硬编码 utf-8 编码，GBK 微信导出乱码** | `services/chat_importer.py:413` `open(path, "r", encoding="utf-8", errors="replace")` | 微信导出的 .txt 常为 GBK/GB18030，utf-8 读取会全乱码（errors="replace" 静默替换）。复现：导入 GBK 编码的微信导出文件。修复：尝试 utf-8 失败后回退 gb18030，或用 charset 探测。
+
+- **[P3] 好感度 +6 跳变无事件审计（R3.3-81 证据链缺失）** | `data/loveai.db` affection_events 表（蛋卷 7 行全 event_type='decay'）+ `services/affection_engine.py` | current_affection.total_score 62.1→68.0（+6.0）跳变，affection_events 里无任何 bonus/提升记录（全库 bonus 仅 1 行属 prod_demo）；emotional_value=89.96 / intimacy=88.53 等高分维无对应事件。R3.3-81 要求"每个维度变化必须带证据链"。复现：`SELECT * FROM affection_events WHERE person_id='0d3d74cd' ORDER BY changed_at` → 7 行全 decay。修复：_update_affection_from_analysis 写分时同步写 affection_events 事件。
+
+### R1 轮修复审查（5 条）
+
+| # | 修复项 | 审查结论 |
+|---|---|---|
+| P1-5 | 探活 items 遍历（application.py:1261-1268） | ✅ 已修，`isinstance(it, dict)` + `it.get("status")` 正确遍历 list[dict]，无回归 |
+| P1-6 | retention cfg 兜底 | ⚠️ enabled 默认 False 已对；但 application.py:244 `keep_per_person` 默认值仍传 0（见遗留#9），enabled=true 时全删风险仍在 |
+| P1-7 | GUI 从文本文件导入（settings_dialog.py:888-1008） | ⚠️ 链路已接通（后台线程+QTimer 回主线程+错误框），无代码层 bug；但暴露 chat_importer 格式3 微信导出解析完全失效（新 bug #1）+ import_file utf-8 硬编码（新 bug #8） |
+| P2-8 | occupation 提取增强 | ⚠️ DB 已写回 `学生（专升本在读）`（evidence"我的专升本是网课"）；但 `_occupation_candidate_ok` 第三人称漏洞（新 bug #2）+ 学生模式场景误报（新 bug #4） |
+| P2-9 | wechat 窗口单测补桩 | ✅ 已修（test_p0_wechat_window_check 转绿）；但 llm_gateway 4 个链序测试仍失败（见测试结果），P2-9 只修了 wechat 单测 |
+
+### 测试结果（对比第 2 轮）
+
+- **4 failed / 2539 passed / 2 skipped**（第 2 轮 5 failed，wechat 单测已转绿）
+- 仍失败的 4 个全是 llm_gateway 链序测试：`test_chat_all_fail_stat_empty_uses_rule`（'free'!='rules'）、`test_chat_all_fail_uses_stat_fallback`（'free'!='stat'）、`test_l1_missing_file_degrades_gracefully`、`test_l1_chain_includes_l2_for_chinese`（test_model_gaps.py）——根因同第 2 轮：测试只 mock l3/l2/l1 没 mock `_call_free`，链序 `["l3","free","l2","l1"]` 下 l3 抛错后真调 free 停在 last_layer='free'。属测试未随链序更新，P2 级可选。
+
+### 遗留项核实（第 3 轮扫描时状态，8 条）
+
+| 遗留项 | 第3轮状态 | 证据 |
+|---|---|---|
+| 切人不重置 game_system 单例 | ❌ 仍存在 | service_facade.py:934-950 `switch_person` 只 emit signal，不调 reset_game_system() |
+| record_interaction 只改内存不回写 | ❌ 仍存在 | game_system.py:199-214 只 add_affinity/add_intimacy/add_trust，不写 DB |
+| user_birthday 无处落地 | ❌ 仍存在 | models/database.py:17-34 persons 表无 user_birthday 列；_extract_occupation_birthday:373-374 只取 smart["birthday"] |
+| R3.3-78 忠诚度无独立持久化 | ⚠️ 部分改善 | affection_engine.py:596-599 已从 scores_json 读 loyalty，但 scores_json 里 loyalty 仍是硬塞默认 50.0，无独立表/独立衰减 |
+| _rerun_persona_full.py:23 缺 all_messages | ❌ 仍存在 | line 23 `_extract_occupation_birthday(received_texts)` 未传 all_messages |
+| deception_detector.py:913 person_id 空串 | ❌ 仍存在且在涨 | line 913 `str(m.get("person_id",""))`；DB 6,193 行全空（第 2 轮 5,907） |
+| 生日提取 3 细节 | ⚠️ 部分 | "我X号过生日"月份误取（:234-240）仍在；"你生日"白收集（:225-231）仍在；跨月进位已修但新增 month=12 不回卷 → 产"13月"（新 bug 见下） |
+| persons.soul_path 绝对盘符 | ❌ 仍存在 | 蛋卷行 soul_path=`F:\LoveAI_Portable\LoveAI-v2\data\persons\0d3d74cd\SOUL.md`（DB 子代理核实） |
+| retention keep_per_person=0 全删 | ⚠️ 未修全 | chat_retention.py:182 参数化正确，但 application.py:244 `_get_cfg("chat_retention.keep_per_person", 0)` 默认值仍 0 |
+| llm_gateway 4 链序测试 | ❌ 仍失败 | 本轮 4 failed 全在 llm_gateway_v2.py + test_model_gaps.py |
+
+- **[P1] "明天我生日" month=12 不回卷 → 非法"13月"（第 2 轮跨月进位的强化变体，本轮给具体复现）** | `services/chat_importer.py:194-196` | `if next_day > 30: next_day=1; next_month=month+1` 无 `next_month>12 回卷`。复现：`_extract_birthday_smart([{"direction":"received","content":"明天我生日","created_at":"2024-12-31 10:00"}])` → birthday="13月1号"。修复：`datetime + timedelta(days=1)` 或 month 回卷。
+
+### 需求对照差异（第 2 轮之外）
+
+- **[P1] R3.3-78 文档标"已完成"但实际未落地** | `docs/功能需求文档.md:4043` 状态行 | DB 证据：无 loyalty 表、loyalty 仅 20 维之一恒为 50.0、无独立衰减/回涨、无路线分流存储。文档状态与实现不符。建议：状态回退为"部分落地/未完成"。
+- **[P1] R3.3-81（指标函数化）审计链缺失** | `data/loveai.db` affection_events + `services/affection_engine.py` | 需求要求"禁止字面关键词直接加分"+"每个维度变化带证据链"，DB 高分维（emotional_value=89.96 等）无对应事件记录（见新 bug #9）。
+- R3.3-80/82/83 交付文档存在，未发现缺交付。
+
+### 非 bug 说明（附证据）
+
+- **PRAGMA integrity_check = ok**，DB 无损坏；蛋卷 11,608 条未被 retention 删。
+- **current_affection total_score 62.1→68.0 是正常写入**（updated_at=2026-11-02 18:49:08，早于 R1 修复），非 retention 误删。
+- **dual_track.py / affection_engine 写库链路 / emotion_analyzer**：审查无 bug（纯函数/正确读写）。
+- **GUI stderr WARNING**（免费渠道 local_scan/ollama 超时、llm7 model_unavailable、pollinations FREE_LIMIT）：外部服务不可用的正常降级，非代码 bug。
+- **324 persons 大多 wx_* 骨架行（occupation/birthday=null）**：微信联系人同步正常；全库仅 2 行有 occupation（蛋卷 + 演示·林小晚）。
+
+## 汇总（第 3 轮）
+
+- 本轮新增：**P1×3 + P2×6 + P3×1 = 10 条**（新 bug）+ R1 回归审查 5 条（P1-7/P2-8 暴露新问题）+ 遗留项 8 条核实
+- 最紧急：**微信导出格式解析失效（P1）**——R1 轮 P1-7 刚接通的 GUI 导入功能实际不可用；**occupation 第三人称误安（P1）**
+- 数据层新问题：**蛋卷 15.1% 消息是二进制垃圾（P2）**——建议 P0-1 恢复后清理这批脏数据
+- 已修确认：P1-5 探活 ✅ / P1-6 retention cfg ✅（keep 默认值未改）/ P1-7 导入链路 ✅（暴露格式3 bug）/ P2-8 occupation DB ✅（规则有漏洞）/ P2-9 单测 ✅

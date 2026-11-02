@@ -852,7 +852,7 @@ class DeceptionDetector:
     # ------------------------------------------------------------------ #
     # 4. 露馅事件识别
     # ------------------------------------------------------------------ #
-    def detect_slip_events(self, messages: list[dict]) -> list[dict]:
+    def detect_slip_events(self, messages: list[dict], person_id: Optional[str] = None) -> list[dict]:
         """识别"不经意露馅"场景，并区分偶然失误与伪装破裂。
 
         场景类型：
@@ -865,8 +865,15 @@ class DeceptionDetector:
           - 偶然失误(accidental)：后续消息含歉意/修正词、不重复；
           - 伪装破裂(possible_break)：后续消息含掩盖/否认/转移话题词，或同类事件重复。
 
+        Args:
+            messages: 聊天记录列表；每条消息 dict 不一定带 person_id。
+            person_id: 当前分析对象的人物 ID（权威来源）。analyze 主入口会显式传入；
+                直接调用方未传时回退取消息 dict 自带的 person_id；两者皆空则该事件
+                仍会进入返回列表（供内存风险评估），但不落 deception_events 库，
+                避免历史上 person_id='' 的空串行污染按人查询。
+
         Returns:
-            list[dict]: 露馅事件列表（已写入 deception_events 表）。
+            list[dict]: 露馅事件列表（含有效 person_id 的行会写入 deception_events 表）。
         """
         msgs = self._ordered(messages)
         recv_idx = [i for i, m in enumerate(msgs)
@@ -909,8 +916,11 @@ class DeceptionDetector:
                 severity = "medium"
                 notes = "未观察到明确的掩盖或歉意，暂按偶然失误记录待观察"
 
+            # person_id 权威来源：调用方（analyze）传入的当前人物 ID；
+            # 未传时回退取消息 dict 自带 person_id；两者皆空则不落库（防空串污染）。
+            pid = (person_id or "").strip() or str(m.get("person_id", "") or "").strip()
             event = {
-                "person_id": str(m.get("person_id", "")),
+                "person_id": pid,
                 "event_type": event_type,
                 "content": text.strip()[:120],
                 "context": "",
@@ -922,6 +932,12 @@ class DeceptionDetector:
             events.append(event)
 
             if self.db is not None:
+                if not pid:
+                    logger.warning(
+                        "露馅事件缺少 person_id，跳过入库 event_type=%s content=%r",
+                        event_type, event["content"],
+                    )
+                    continue
                 try:
                     self.db.execute(
                         "INSERT INTO deception_events "
@@ -1328,8 +1344,8 @@ class DeceptionDetector:
 
         anomalies.extend(cusum_alarms)
 
-        # 3. 露馅事件识别
-        events = self.detect_slip_events(msgs)
+        # 3. 露馅事件识别（传入当前 person_id 作为权威归属，防空串入库）
+        events = self.detect_slip_events(msgs, person_id=person_id)
 
         # 4. 时间维度信任
         temporal = self.calculate_temporal_trust(person_id, msgs)

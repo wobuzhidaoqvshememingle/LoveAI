@@ -20,7 +20,7 @@ import json
 import logging
 import os
 import re
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 logger = logging.getLogger(__name__)
@@ -29,10 +29,16 @@ logger = logging.getLogger(__name__)
 _ME_ALIASES = {"我", "自己", "me", "i", "my", "本人", "咱", "老子"}
 _OTHER_ALIASES = {"对方", "她", "他", "你", "ta", "other", "target", "目标", "对象"}
 
-# 时间戳前缀：2024-01-01 12:00 或 2024/1/1 12:00 或 12:00
-_TS_RE = re.compile(
-    r"^(\d{4}[-/]\d{1,2}[-/]\d{1,2}\s+)?\d{1,2}:\d{2}(:\d{2})?\s+(.+)$"
-)
+# 时间戳识别（兼容微信导出「昵称/时间/内容分行」）：
+#  - 纯时间行（无后续文字）："2026-10-05 00:00:03" / "12:00"
+#  - 时间在前、昵称在后："12:00 蛋卷" / "2026-10-05 00:00:03 蛋卷"
+#  - 昵称在前、时间在后："蛋卷 12:00" / "蛋卷 2026-10-05 00:00:03"
+# group1=日期, group2=时间(HH:MM[:SS])；TAIL 多 group3=尾随昵称；NICK_TS group1=昵称
+_TS_DATE = r"(\d{4}[-/]\d{1,2}[-/]\d{1,2})"
+_TS_TIME = r"(\d{1,2}:\d{2}(?::\d{2})?)"
+_WX_TS_ONLY = re.compile(rf"^(?:{_TS_DATE}\s+)?{_TS_TIME}\s*$")
+_WX_TS_TAIL = re.compile(rf"^(?:{_TS_DATE}\s+)?{_TS_TIME}\s+(.+)$")
+_WX_NICK_TS = re.compile(rf"^([^\s:：]{{1,20}})\s+(?:{_TS_DATE}\s+)?{_TS_TIME}\s*$")
 
 
 # ------------------------------------------------------------------ #
@@ -61,8 +67,10 @@ _OCCUPATION_PATTERNS = [
 # ------------------------------------------------------------------ #
 
 # 学生/在校自述（高置信：直接自报身份）
+# 注意：「我在上课」单独出现才算身份；「我在上课的时候/上课的…」是场景描述，不算。
 _STUDENT_SELF_PATTERNS = [
-    re.compile(r"我在(上学|上课|读书|自习|考研|考公|考编|专升本|专插本)"),
+    re.compile(r"我在(?:上学|读书|自习|考研|考公|考编|专升本|专插本)"),
+    re.compile(r"我在上课(?![的时间])"),  # 否定前瞻：后面不跟 的/时/间
     re.compile(r"我是(?:一|个|名)?(学生|大学生|本科生|专科生|研究生|博士生|应届生)"),
     re.compile(r"我(?:的)?(?:专升本|专插本|考研)(?:是|在|要|准备|网)"),
 ]
@@ -80,6 +88,13 @@ _OCC_EXCLUDE_WORDS = (
     "我爸", "我妈", "我弟", "我姐", "我哥", "我妹", "我爷", "我奶",
     "我老公", "我对象", "我朋友", "我同学", "他", "她", "他们", "她们",
     "客户", "老师", "医生", "老板", "领导", "同事",
+)
+
+# 亲属主体词：句子里出现这些，说明在说家人/他人的职业，不是蛋卷本人自述。
+# 即便句子含"我"（如「我爸职业是医生」）也要排除，防止把家人职业安到蛋卷头上。
+_FAMILY_SUBJECT_WORDS = (
+    "我爸", "我妈", "我老公", "我老婆", "我对象", "我哥", "我姐",
+    "我弟", "我妹", "我儿子", "我女儿", "我爷爷", "我奶奶", "我家人",
 )
 
 # 工作作息辅助词（仅用于邻近增强，不单独判职业）
@@ -103,6 +118,11 @@ def _occupation_candidate_ok(text: str, captured: str) -> bool:
     stripped = text.strip()
     if stripped.endswith(("?", "？")):
         return False
+    # 亲属主体：「我爸职业是医生」「我妈在XX上班」说的是家人，不是蛋卷本人
+    # （即便句子含"我"也排除，堵住「我X职业是Y」绕过过滤的漏洞）
+    for w in _FAMILY_SUBJECT_WORDS:
+        if w in text:
+            return False
     # 第三人称：整句在说别人的工作，不是她自己
     # 注意：仅当句子里同时出现第三人称词 AND 没有"我"主语时才排除
     if "我" not in text:
@@ -187,13 +207,13 @@ def _extract_birthday_smart(messages: list[dict]) -> dict:
             continue
 
         # 信号1："明天我生日" → 第二天就是生日
+        # 用 date+timedelta(days=1) 精确进位，杜绝 31号溢出/13月无效日期/12月不回卷
         if "明天我生日" in content or "明天就生日" in content:
-            # 说话人的生日 = 明天 = month/day+1
-            next_day = day + 1
-            next_month = month
-            if next_day > 30:  # 粗略，不精确到月份天数
-                next_day = 1
-                next_month = month + 1
+            try:
+                tomorrow = date(year, month, day) + timedelta(days=1)
+                next_month, next_day = tomorrow.month, tomorrow.day
+            except Exception:
+                next_month, next_day = month, day + 1
             if direction == "received":
                 danjuan_signals.append({"type": "tomorrow", "month": next_month, "day": next_day, "evidence": evidence})
             else:
@@ -221,23 +241,33 @@ def _extract_birthday_smart(messages: list[dict]) -> dict:
             else:
                 user_signals.append({"type": "next_month", "month": nm, "day": None, "evidence": evidence})
 
-        # 信号4："你生日" → 提到对方的生日
+        # 信号4："你生日" → 提到对方的生日。
+        # 无具体月日时填充发送上下文月份（day=None），使其进入月份候选决策，
+        # 不再因 month is None 被 month_signals 过滤掉（零贡献 bug）。
         if "你生日" in content or "你的生日" in content:
             if direction == "received":
                 # 蛋卷说"你生日" → 用户生日
-                user_signals.append({"type": "mention_other", "month": None, "day": None, "evidence": evidence})
+                user_signals.append({"type": "mention_other", "month": month, "day": None, "evidence": evidence})
             else:
                 # 用户说"你生日" → 蛋卷生日
-                danjuan_signals.append({"type": "mention_other", "month": None, "day": None, "evidence": evidence})
+                danjuan_signals.append({"type": "mention_other", "month": month, "day": None, "evidence": evidence})
 
-        # 信号5："我X号过生日"
+        # 信号5："我X号过生日"。
+        # 月份不能直接用发送月份：若 X 号已过发送日（target_day < 发送日），生日在下个月；
+        # 并处理 12 月→1 月回绕（结合"我这个月生日"等信号由决策层交叉验证）。
         day_match = re.search(r"我\s*(\d{1,2})\s*号过生日", content)
         if day_match:
             target_day = int(day_match.group(1))
-            if direction == "received":
-                danjuan_signals.append({"type": "day_only", "month": month, "day": target_day, "evidence": evidence})
+            if target_day < day:
+                inferred_month = month + 1
+                if inferred_month > 12:
+                    inferred_month = 1
             else:
-                user_signals.append({"type": "day_only", "month": month, "day": target_day, "evidence": evidence})
+                inferred_month = month
+            if direction == "received":
+                danjuan_signals.append({"type": "day_only", "month": inferred_month, "day": target_day, "evidence": evidence})
+            else:
+                user_signals.append({"type": "day_only", "month": inferred_month, "day": target_day, "evidence": evidence})
 
     # --- 决策：蛋卷生日 ---
     danjuan_birthday = None
@@ -368,14 +398,20 @@ def _extract_occupation_birthday(received_texts: list[str], all_messages: list[d
                 break
 
     # 新版聪明版生日推断（如果传了 all_messages）
+    user_bd = None
+    user_bd_ev = None
     if all_messages:
         smart = _extract_birthday_smart(all_messages)
         if smart.get("birthday") and not bd:
             bd = smart["birthday"]
             bd_ev = smart.get("birthday_evidence")
+        # user_birthday（用户本人的生日）此前被丢弃，现透出并落库
+        user_bd = smart.get("user_birthday")
+        user_bd_ev = smart.get("user_birthday_evidence")
 
     return {"occupation": occ, "birthday": bd,
-            "occupation_evidence": occ_ev, "birthday_evidence": bd_ev}
+            "occupation_evidence": occ_ev, "birthday_evidence": bd_ev,
+            "user_birthday": user_bd, "user_birthday_evidence": user_bd_ev}
 
 
 class ChatImporter:
@@ -409,14 +445,28 @@ class ChatImporter:
 
     def import_file(self, path: str, person_id: str,
                     person_nickname: str = "对方") -> dict:
-        """按扩展名自动识别 .txt/.json/.csv。"""
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
-            raw = f.read()
+        """按扩展名自动识别 .txt/.json/.csv。utf-8 解码失败回退 gb18030（GBK 微信导出）。"""
+        raw = self._read_text_auto(path)
         if path.lower().endswith(".json"):
             return self.import_json(raw, person_id, person_nickname)
         if path.lower().endswith(".csv"):
             return self.import_csv(raw, person_id, person_nickname)
         return self.import_text(raw, person_id, person_nickname)
+
+    @staticmethod
+    def _read_text_auto(path: str) -> str:
+        """先 utf-8 严格解码；失败回退 gb18030；再失败用 utf-8+replace 兜底。"""
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                return f.read()
+        except UnicodeDecodeError:
+            pass
+        try:
+            with open(path, "r", encoding="gb18030") as f:
+                return f.read()
+        except UnicodeDecodeError:
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                return f.read()
 
     def import_csv(self, text: str, person_id: str,
                    person_nickname: str = "对方") -> dict:
@@ -454,17 +504,37 @@ class ChatImporter:
                                  "created_at": cur_time, "msg_type": "text"})
             cur_content = []
 
+        pending_nick: Optional[str] = None  # 微信三行格式：上一行疑似昵称，等下一行时间戳
+
+        def _join_ts(d, t):
+            return ((d + " ") if d else "") + t
+
         for raw_line in text.splitlines():
             line = raw_line.rstrip()
             if not line.strip():
+                # 空行：悬置昵称先当内容落下，再切消息
+                if pending_nick is not None:
+                    if cur_direction is None:
+                        cur_direction = "received"
+                    cur_content.append(pending_nick)
+                    pending_nick = None
                 flush()
                 cur_direction = None
                 continue
 
+            stripped = line.strip()
+
             # 格式1/2：说话人: 内容  或  时间戳 说话人: 内容
             m = re.match(r"^(?:(\d{4}[-/]\d{1,2}[-/]\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?)\s+)?"
                          r"([^:：]{1,20})[:：]\s*(.*)$", line)
-            if m:
+            # 守卫：整行是纯时间戳（如 2026-10-05 00:00:03，其冒号会被误当说话人分隔）
+            # 则不当冒号格式，交给下方时间戳分支处理。
+            if m and not _WX_TS_ONLY.match(stripped):
+                if pending_nick is not None:
+                    if cur_direction is None:
+                        cur_direction = "received"
+                    cur_content.append(pending_nick)
+                    pending_nick = None
                 ts_str, speaker, body = m.group(1), m.group(2).strip(), m.group(3)
                 direction = self._classify(speaker, me_set, other_set)
                 if direction:
@@ -476,23 +546,65 @@ class ChatImporter:
                         cur_content = [body.strip()]
                     continue
 
-            # 格式3：微信导出  昵称 12:00（单独一行，下一行是内容）
-            ts_m = _TS_RE.match(line)
-            if ts_m and len(line) < 40:
+            # 微信导出：纯时间行（无后续文字）  2026-10-05 00:00:03 / 12:00
+            ts_only = _WX_TS_ONLY.match(stripped)
+            if ts_only and len(stripped) < 40:
                 flush()
-                speaker = ts_m.group(3).strip()
+                if pending_nick is not None:
+                    sp = pending_nick
+                    pending_nick = None
+                    cur_direction = self._classify(sp, me_set, other_set) or "received"
+                # 无上一昵称则保留上一条方向；时间戳完整拼接（修复旧 group 取秒丢时间）
+                cur_time = self._norm_ts(_join_ts(ts_only.group(1), ts_only.group(2)))
+                continue
+
+            # 微信导出：昵称在前、时间在后   蛋卷 12:00 / 蛋卷 2026-10-05 00:00:03
+            nick_ts = _WX_NICK_TS.match(stripped)
+            if nick_ts and len(stripped) < 40:
+                flush()
+                pending_nick = None
+                speaker = nick_ts.group(1).strip()
                 cur_direction = self._classify(speaker, me_set, other_set) or "received"
-                cur_time = self._norm_ts(ts_m.group(2) or "")
+                cur_time = self._norm_ts(_join_ts(nick_ts.group(2), nick_ts.group(3)))
+                continue
+
+            # 微信导出：时间在前、昵称在后（旧格式3，修复 group(2) 取秒丢时间戳 bug）
+            ts_tail = _WX_TS_TAIL.match(stripped)
+            if ts_tail and len(stripped) < 40:
+                flush()
+                pending_nick = None
+                speaker = ts_tail.group(3).strip()
+                cur_direction = self._classify(speaker, me_set, other_set) or "received"
+                cur_time = self._norm_ts(_join_ts(ts_tail.group(1), ts_tail.group(2)))
+                continue
+
+            # 悬置昵称的下一行不是时间戳 → 它其实是内容，先落下来
+            if pending_nick is not None:
+                if cur_direction is None:
+                    cur_direction = "received"
+                cur_content.append(pending_nick)
+                pending_nick = None
+
+            # 孤立短行（无冒号/无时间）在消息块开头 → 暂存为疑似昵称，等下一行时间戳
+            if (cur_direction is None and len(stripped) <= 20
+                    and not re.search(r"\d{1,2}:\d{2}", stripped)
+                    and not re.search(r"[:：，。！？?!、]", stripped)):
+                pending_nick = stripped
                 continue
 
             # 续行：追加到当前消息
             if cur_direction:
-                cur_content.append(line.strip())
+                cur_content.append(stripped)
             else:
                 # 无说话人标记的孤立行，默认归为对方
                 cur_direction = "received"
-                cur_content = [line.strip()]
+                cur_content = [stripped]
 
+        if pending_nick is not None:
+            if cur_direction is None:
+                cur_direction = "received"
+            cur_content.append(pending_nick)
+            pending_nick = None
         flush()
         return msgs
 
@@ -642,12 +754,14 @@ class ChatImporter:
         # 7. UPDATE persons（仅当原值为 NULL/空 才写，不覆盖已有数据）
         try:
             cur = self.db.fetch_one(
-                "SELECT occupation, birthday FROM persons WHERE id=:pid",
+                "SELECT occupation, birthday, user_birthday FROM persons WHERE id=:pid",
                 {"pid": person_id}) or {}
             new_occ = ob.get("occupation")
             new_bd = ob.get("birthday")
+            new_user_bd = ob.get("user_birthday")
             upd_occ = cur.get("occupation") in (None, "")
             upd_bd = cur.get("birthday") in (None, "")
+            upd_user_bd = cur.get("user_birthday") in (None, "")
             if new_occ and upd_occ:
                 self.db.execute(
                     "UPDATE persons SET occupation=:occ, updated_at=datetime('now') "
@@ -658,6 +772,11 @@ class ChatImporter:
                     "UPDATE persons SET birthday=:bd, updated_at=datetime('now') "
                     "WHERE id=:pid", {"bd": new_bd, "pid": person_id})
                 result["birthday_written"] = new_bd
+            if new_user_bd and upd_user_bd:
+                self.db.execute(
+                    "UPDATE persons SET user_birthday=:ubd, updated_at=datetime('now') "
+                    "WHERE id=:pid", {"ubd": new_user_bd, "pid": person_id})
+                result["user_birthday_written"] = new_user_bd
         except Exception as e:
             result["update_persons_error"] = str(e)
 

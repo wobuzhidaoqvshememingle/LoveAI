@@ -1744,6 +1744,13 @@ class MainWindow(QMainWindow):
             ed.setText(str(val) if val is not None else "")
         # 心理学侧写：读取 SOUL.md 文件内容（而非路径字符串）
         soul_path = person.get("soul_path") or ""
+        # F-R2-12：相对路径（相对 writable_data_dir）解析回绝对；绝对路径兼容旧数据
+        if soul_path and not os.path.isabs(soul_path):
+            try:
+                from services import runtime_paths as _rp
+                soul_path = os.path.join(_rp.writable_data_dir(), soul_path)
+            except Exception:
+                pass
         if soul_path and os.path.exists(soul_path):
             try:
                 with open(soul_path, encoding="utf-8") as f:
