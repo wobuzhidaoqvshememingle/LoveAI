@@ -1,0 +1,11 @@
+=== except Exception 计数 ===
+except Exception (app+services+gateway+scripts, 不含vendor): 1940
+=== 裸 except 计数 ===
+裸 except: 74
+=== noqa 计数 ===
+noqa: 3326
+=== service_facade.py ===
+行数=5335 方法数=278
+=== tests 用例数 ===
+test 文件数=184
+=== git 状态 ===

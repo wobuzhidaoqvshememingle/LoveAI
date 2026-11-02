@@ -1,0 +1,44 @@
+{
+  "meta": {
+    "file": "评估集_v2_rebuilt_20261028.json",
+    "rebuilt_date": "2026-10-28",
+    "status": "重建版，非原始 52 条",
+    "warning": "本文件为 2026-10-28 对账时原始 评估集_v2 文件全盘丢失（backups/ 与 git log --all 均无命中）后，从 services/consensus_signal.py 词表真实抽取重建的最小标注样例集。校准值未经验证，勿引用 Precision=1.0 / Recall=1.0 等历史口径。原始 52 条评估集若日后从备份/历史分支找回，应以原件为准并替换本文件。",
+    "source_module": "services/consensus_signal.py",
+    "label_schema": {
+      "consensus": "主动参与（她提出方案/协作/让步带需求/修复/情感投入），计入北极星主信号",
+      "compliance": "顺从型同意（无投入的点头/服软），仅计数，绝不进主信号",
+      "neutral": "其它（抽离认命口吻/误报陷阱排除/无关文本）"
+    },
+    "classify_priority": "consensus_signal.py classify_one() L166-227：resign(L178) -> trap_exclude(L184) -> concession_re(L189) -> propose(L197) -> collab(L202) -> resolve(L207) -> action_proactive(L212) -> warmth_repair(L217, 先过 neg_love 护栏) -> exact_compliance(L224) -> neutral"
+  },
+  "samples": [
+    {"case_id": 1, "case_text": "要不我们周末出去走走吧", "label": "consensus", "expected_pattern": "提出方案:要不我们", "source": "consensus_signal.py:53-60 (_PROPOSE_WORDS), L197-199"},
+    {"case_id": 2, "case_text": "我们可以一起把这个问题捋一捋", "label": "consensus", "expected_pattern": "提出方案:我们可以", "source": "consensus_signal.py:53-60 (_PROPOSE_WORDS), L197-199"},
+    {"case_id": 3, "case_text": "我建议你先冷静一下再说", "label": "consensus", "expected_pattern": "提出方案:我建议", "source": "consensus_signal.py:53-60 (_PROPOSE_WORDS), L197-199"},
+    {"case_id": 4, "case_text": "要不要一起吃个饭再聊", "label": "consensus", "expected_pattern": "提出方案:要不要一起", "source": "consensus_signal.py:53-60 (_PROPOSE_WORDS), L197-199"},
+    {"case_id": 5, "case_text": "我们一起把话说开好不好", "label": "consensus", "expected_pattern": "协作措辞:我们一起", "source": "consensus_signal.py:67-73 (_COLLAB_WORDS), L202-204"},
+    {"case_id": 6, "case_text": "咱俩坐下来好好聊一聊", "label": "consensus", "expected_pattern": "协作措辞:咱俩", "source": "consensus_signal.py:67-73 (_COLLAB_WORDS), L202-204"},
+    {"case_id": 7, "case_text": "我们各退一步吧，别再僵着了", "label": "consensus", "expected_pattern": "协作措辞:我们各退", "source": "consensus_signal.py:67-73 (_COLLAB_WORDS), L202-204"},
+    {"case_id": 8, "case_text": "和好吧，我真的不想再吵了", "label": "consensus", "expected_pattern": "主动推进:和好吧", "source": "consensus_signal.py:76-80 (_RESOLVE_WORDS), L207-209"},
+    {"case_id": 9, "case_text": "我们把问题说清楚，别憋着", "label": "consensus", "expected_pattern": "主动推进:说清楚", "source": "consensus_signal.py:76-80 (_RESOLVE_WORDS), L207-209"},
+    {"case_id": 10, "case_text": "我去找你，我们当面谈", "label": "consensus", "expected_pattern": "行动主动:我去找你", "source": "consensus_signal.py:85-88 (_ACTION_PROACTIVE_WORDS), L212-214"},
+    {"case_id": 11, "case_text": "好好谈谈，别再冷战了", "label": "consensus", "expected_pattern": "行动主动:好好谈谈", "source": "consensus_signal.py:85-88 (_ACTION_PROACTIVE_WORDS), L212-214"},
+    {"case_id": 12, "case_text": "我想你了", "label": "consensus", "expected_pattern": "情感投入:想你了", "source": "consensus_signal.py:92-94 (_WARMTH_REPAIR_WORDS), L217-220"},
+    {"case_id": 13, "case_text": "爱你", "label": "consensus", "expected_pattern": "情感投入:爱你", "source": "consensus_signal.py:92-94 (_WARMTH_REPAIR_WORDS), L217-220"},
+    {"case_id": 14, "case_text": "可以，但你要早点睡", "label": "consensus", "expected_pattern": "让步带需求:但", "source": "consensus_signal.py:108-112 (_CONCESSION_RE), L189-194"},
+    {"case_id": 15, "case_text": "行，不过周末得陪我", "label": "consensus", "expected_pattern": "让步带需求:不过", "source": "consensus_signal.py:108-112 (_CONCESSION_RE), L189-194"},
+    {"case_id": 16, "case_text": "好啊，但是你得先道歉", "label": "consensus", "expected_pattern": "让步带需求:但是", "source": "consensus_signal.py:108-112 (_CONCESSION_RE), L189-194"},
+    {"case_id": 17, "case_text": "嗯", "label": "compliance", "expected_pattern": "顺从同意:嗯", "source": "consensus_signal.py:116-126 (_EXACT_COMPLIANCE), L223-225"},
+    {"case_id": 18, "case_text": "好吧", "label": "compliance", "expected_pattern": "顺从同意:好吧", "source": "consensus_signal.py:116-126 (_EXACT_COMPLIANCE), L223-225"},
+    {"case_id": 19, "case_text": "听你的", "label": "compliance", "expected_pattern": "顺从同意:听你的", "source": "consensus_signal.py:116-126 (_EXACT_COMPLIANCE), L223-225"},
+    {"case_id": 20, "case_text": "都行", "label": "compliance", "expected_pattern": "顺从同意:都行", "source": "consensus_signal.py:116-126 (_EXACT_COMPLIANCE), L223-225"},
+    {"case_id": 21, "case_text": "ok", "label": "compliance", "expected_pattern": "顺从同意:ok", "source": "consensus_signal.py:116-126 (_EXACT_COMPLIANCE), L223-225"},
+    {"case_id": 22, "case_text": "就这样吧", "label": "neutral", "expected_pattern": "放弃口吻:就这样吧", "source": "consensus_signal.py:63-64 (_RESIGN_WORDS), L178-180"},
+    {"case_id": 23, "case_text": "随便你吧，我懒得说了", "label": "neutral", "expected_pattern": "放弃口吻:随便你吧", "source": "consensus_signal.py:63-64 (_RESIGN_WORDS), L178-180"},
+    {"case_id": 24, "case_text": "问他晚上要不要出去吃好吃的", "label": "neutral", "expected_pattern": "误报排除:问他", "source": "consensus_signal.py:100 (_TRAP_EXCLUDE), L184-186"},
+    {"case_id": 25, "case_text": "咱俩的事别让别人掺和", "label": "neutral", "expected_pattern": "误报排除:咱俩的事", "source": "consensus_signal.py:100 (_TRAP_EXCLUDE), L184-186"},
+    {"case_id": 26, "case_text": "别提爱我了，我现在不想听", "label": "neutral", "expected_pattern": "否定护栏跳过情感投入 -> 落 neutral", "source": "consensus_signal.py:103 (_NEG_LOVE), L217"},
+    {"case_id": 27, "case_text": "今天天气不错，适合出去走走", "label": "neutral", "expected_pattern": "无命中 -> neutral", "source": "consensus_signal.py:227 (fallthrough)"}
+  ]
+}

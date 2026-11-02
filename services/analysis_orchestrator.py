@@ -34,6 +34,7 @@ _DeceptionDetector = None
 _psychology_laws = None
 _personality_strategy = None
 _combination_playbook = None
+_commitment_model = None
 
 # 单模块超时（秒）
 _MODULE_TIMEOUT: float = 3.0
@@ -172,6 +173,7 @@ def _lazy_import():
     """延迟导入各孤岛模块（避免顶层循环 import）。"""
     global _StrategyAdvisor, _NoReplyDetector, _CommitmentTracker
     global _DeceptionDetector, _psychology_laws, _personality_strategy, _combination_playbook
+    global _commitment_model
     if _StrategyAdvisor is not None:
         return  # 已导入
     try:
@@ -209,6 +211,11 @@ def _lazy_import():
         _combination_playbook = _cp
     except Exception as e:  # noqa: BLE001
         logger.warning("导入 combination_playbook 失败: %s", e)
+    try:
+        from services import commitment_model as _cm
+        _commitment_model = _cm
+    except Exception as e:  # noqa: BLE001
+        logger.warning("导入 commitment_model 失败: %s", e)
 
 
 # ====================================================================== #
@@ -222,9 +229,15 @@ class AnalysisOrchestrator:
         result = orch.orchestrate(person_id="xxx", chat_text="...", context={...})
     """
 
-    def __init__(self, db: Any = None, config: Any = None) -> None:
+    def __init__(self, db: Any = None, config: Any = None,
+                 digital_twin: Any = None) -> None:
         self._db = db
         self._config = config
+        # 数字分身（可选注入）：供 3l 步 predict_reaction 使用。
+        # 修复前该属性从未被赋值，而 3l 步直接读 self.digital_twin →
+        # 恒 AttributeError 被 except 吞掉，modules_called 恒记 "failed"。
+        # 未注入时为 None，3l 步直接跳过（不产生额外 LLM 调用）。
+        self.digital_twin = digital_twin
         _lazy_import()
         logger.info("AnalysisOrchestrator 初始化完成 db=%s", "有" if db else "无")
 
@@ -498,6 +511,21 @@ class AnalysisOrchestrator:
                 modules_called["commitment_tracker"] = self._classify_failure(res)
                 logger.warning("commitment_tracker 模块失败: %s", res)
 
+        # 3f.5 Rusbult 承诺结构层（I_X 投资量 / O_Y 替代性 / 冷淡 / 可预报性）。
+        #     纯规则词典法，轻量，不依赖场景计划始终跑；与上面 commitment_tracker
+        #     互补（一个跟踪"具体承诺兑现事件"，一个算"关系结构性离开代价"）。
+        commitment_structure_result: dict = {}
+        try:
+            ok, res = self._run_commitment_structure(person_id, persona)
+            if ok and isinstance(res, dict) and res:
+                commitment_structure_result = res
+                modules_called["commitment_model"] = "ok"
+            else:
+                modules_called["commitment_model"] = self._classify_failure(res)
+        except Exception as e:  # noqa: BLE001
+            modules_called["commitment_model"] = "failed"
+            logger.debug("commitment_model 运行失败（已降级，不阻断主流程）: %s", e)
+
         # 3g. 整合任务建议（从各模块的任务生成器汇总）
         tasks_result = self._collect_tasks(
             personality=personality_result,
@@ -544,9 +572,15 @@ class AnalysisOrchestrator:
                     (m.get("content") or "")
                     for m in self._load_recent_messages(person_id, limit=20)
                 ]
-                affection = self._load_affection(person_id)
+                # 修复：原为 affection = self._load_affection(person_id)
+                # （本模块无此方法）→ 恒 AttributeError，predict_reaction 从未跑到；
+                # 且其返回值从未被使用（下方传 affection={}，由 digital_twin 内部
+                # 按 person_id 自取）→ 直接删除该死代码。
                 pred = self.digital_twin.predict_reaction(
-                    user_action=user_message or "",
+                    # 修复：原为 user_message（本模块从未定义）→ 恒 NameError
+                    # 被下面 except 吞掉，predict_reaction 从未真正跑通。
+                    # chat_text 即本轮待分析的对方消息（见 orchestrate docstring）。
+                    user_action=chat_text or "",
                     recent_chats=recent_chats,
                     affection={},  # 好感度由 digital_twin 内部按 person_id 自取
                     context_hint=(strategy_result.get("recommended", [""])
@@ -573,7 +607,7 @@ class AnalysisOrchestrator:
         )
 
         # 5. 统一输出
-        return {
+        result = {
             "scene": {
                 "name": scene,
                 "confidence": scene_confidence,
@@ -617,6 +651,8 @@ class AnalysisOrchestrator:
             "combination_summary": combination_result.get("summary", ""),
             "no_reply": no_reply_result if no_reply_result else None,
             "commitment": commitment_result if commitment_result else None,
+            # Rusbult 承诺结构层：投资量 I_X / 替代性 O_Y / 撤回冷淡 / 可预报性 + 承诺链
+            "commitment_structure": commitment_structure_result or None,
             # R3.3-33 杀猪盘专项检测（高风险时已在 risk_warnings 置顶警告）
             "scam": scam_result or None,
             "deception": {
@@ -638,6 +674,42 @@ class AnalysisOrchestrator:
             "manipulation": manipulation_result or None,
             "modules_called": modules_called,
         }
+
+        # 5.5 行动面板：把整轮编排结果汇总成用户可直接看的四件套
+        #     （strategy / tasks[3] / scripts[3] / risk / summary），按依恋类型给话术。
+        #     纯函数、懒加载、失败降级，不阻断主流程。
+        try:
+            from services.action_panel import build_action_panel
+            result["action_panel"] = build_action_panel(result, persona)
+            result["modules_called"]["action_panel"] = "ok"
+        except Exception as e:  # noqa: BLE001
+            result["modules_called"]["action_panel"] = "failed"
+            logger.debug("action_panel 构建失败（已降级，不阻断）: %s", e)
+
+        # 5.6 交互节奏三机制（斯金纳可变比率惊喜/稀缺峰值/脉冲深度话题）。
+        #     产出 system_prompt_hint（给回复生成层拼 prompt）+ is_peak + deep_topic_today。
+        try:
+            import datetime as _dt
+            from services.interaction_rhythm import InteractionRhythm
+            result["interaction_rhythm"] = InteractionRhythm().on_user_message(
+                chat_text or "", _dt.datetime.now().weekday()
+            )
+            result["modules_called"]["interaction_rhythm"] = "ok"
+        except Exception as e:  # noqa: BLE001
+            result["modules_called"]["interaction_rhythm"] = "failed"
+            logger.debug("interaction_rhythm 失败（已降级，不阻断）: %s", e)
+
+        # 5.7 迷信借力打力：识别八字/星座/MBTI/塔罗/风水等内容，顺势接住不拆台，
+        #     输出可直接用的 playalong 话术；没识别到→None。
+        try:
+            from services.superstition_playalong import maybe_playalong
+            result["superstition"] = maybe_playalong(chat_text or "")
+            result["modules_called"]["superstition_playalong"] = "ok"
+        except Exception as e:  # noqa: BLE001
+            result["modules_called"]["superstition_playalong"] = "failed"
+            logger.debug("superstition_playalong 失败（已降级，不阻断）: %s", e)
+
+        return result
 
     # ------------------------------------------------------------------ #
     # 1. 场景识别
@@ -953,6 +1025,49 @@ class AnalysisOrchestrator:
             except Exception:
                 pass
             return scan_result
+
+        ok, res = _run_with_timeout(_call)
+        return ok, res if ok else res
+
+    def _run_commitment_structure(self, person_id: str, persona: dict) -> tuple[bool, dict]:
+        """Rusbult 投资模型承诺结构层：I_X 投资量 / O_Y 替代性 / 撤回冷淡 / 可预报性。
+
+        与 _run_commitment_tracker 的分工：
+          - commitment_tracker 跟踪"某条具体承诺有没有兑现"（离散事件流）；
+          - commitment_model 算"关系结构性的离开代价"（词典法代理指标）。
+        两者互补，不重复。
+
+        satisfaction 取 affection_engine 的 18 维总分（O_X 满意度侧）；取不到（无 db
+        或 engine 异常）时降级为 None——I_X/O_Y/冷淡/可预报性照常输出，仅不合成
+        COM 承诺链（commitment_chain 在缺 satisfaction 时自行返回 missing 提示）。
+        """
+        if _commitment_model is None:
+            return False, ImportError("commitment_model 未导入")
+
+        def _call():
+            rows = self._load_recent_messages(person_id, limit=100)
+            if not rows:
+                return {}
+            # _load_recent_messages 返回 {direction, content, created_at}；
+            # commitment_model 的 _ts_of 认 ts/timestamp/...，故把 created_at 映射成 ts。
+            msgs = []
+            for r in rows:
+                msgs.append({
+                    "content": r.get("content", "") or "",
+                    "direction": r.get("direction", "received") or "received",
+                    "ts": r.get("created_at"),
+                })
+            satisfaction = None
+            try:
+                if self._db:
+                    from services.affection_engine import AffectionEngine
+                    eng = AffectionEngine(db=self._db)
+                    scores = eng.get_current(person_id)
+                    if scores:
+                        satisfaction = eng.get_total(scores)
+            except Exception as e:  # noqa: BLE001
+                logger.debug("affection 满意度取值失败（降级为 None）: %s", e)
+            return _commitment_model.analyze_commitment(msgs, satisfaction=satisfaction)
 
         ok, res = _run_with_timeout(_call)
         return ok, res if ok else res

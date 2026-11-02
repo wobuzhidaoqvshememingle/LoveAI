@@ -186,7 +186,7 @@ class TestMemoryService(unittest.TestCase):
         self.assertEqual(stats["forgotten"], 1)
 
     def test_apply_decay_old_memory(self) -> None:
-        """90 天未访问的低重要性记忆应被衰减遗忘。"""
+        """100 天未访问的低重要性 fact 记忆应被衰减到软删阈值以下。"""
         r = self.mem.add_fact("p1", "陈旧记忆", importance=0.12)
         old = (datetime.now() - timedelta(days=100)).strftime("%Y-%m-%d %H:%M:%S")
         self.db.execute(
@@ -196,7 +196,8 @@ class TestMemoryService(unittest.TestCase):
         self.assertGreaterEqual(affected, 1)
         row = self.db.fetch_one("SELECT is_active FROM long_term_memory WHERE id=:i",
                                {"i": r["id"]})
-        self.assertEqual(row["is_active"], 0)  # 0.12*0.7=0.084<0.1
+        # fact τ=30d：0.12*exp(-100/30)≈0.0043<0.1，且 0.12<0.8 不豁免
+        self.assertEqual(row["is_active"], 0)
 
     def test_access_count_increments(self) -> None:
         """检索后 access_count 应 +1。"""

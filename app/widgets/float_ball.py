@@ -13,7 +13,7 @@ from PySide6.QtCore import Qt, QTimer, QPoint, QRectF, QUrl, QEvent
 from PySide6.QtGui import (
     QPainter, QBrush, QColor, QPen, QMouseEvent, QAction, QPainterPath,
 )
-from PySide6.QtWidgets import QWidget, QMenu
+from PySide6.QtWidgets import QWidget, QMenu, QToolTip
 
 # QWebEngineView 可选依赖：不可用时 pet 模式自动回退纯 QPainter ball
 try:
@@ -192,6 +192,8 @@ class FloatBall(QWidget):
         if not self._blink_timer.isActive():
             self._blink_state = True
             self._blink_timer.start()
+        # B-08: 无论是否已在闪，都刷新一次 5s 自动停止兜底，避免闪烁不停需重启
+        QTimer.singleShot(5000, self.stop_blink)
 
     def stop_blink(self) -> None:
         self._blink_timer.stop()
@@ -214,6 +216,8 @@ class FloatBall(QWidget):
     # ------------------------------------------------------------------ #
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.LeftButton:
+            # B-08: 用户主动点悬浮球即视为已读，立刻停止闪烁
+            self.stop_blink()
             self._drag_origin = self.frameGeometry().topLeft()
             self._drag_pos = event.globalPosition().toPoint() - self._drag_origin
             event.accept()
@@ -247,6 +251,8 @@ class FloatBall(QWidget):
         if obj is self._web and self._mode == "pet":
             et = event.type()
             if et == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
+                # B-08: pet 模式点击桌宠也停闪
+                self.stop_blink()
                 self._drag_origin = self.frameGeometry().topLeft()
                 self._drag_pos = event.globalPosition() - self._drag_origin
                 return True  # 吞掉事件，不让 web 处理
@@ -342,14 +348,28 @@ class FloatBall(QWidget):
                 return
             # 简单轮转：取列表中第一个 != active 的
             next_pid = None
+            next_pname = None
             for p in persons:
                 if p.get("id") != active:
                     next_pid = p.get("id")
+                    next_pname = p.get("name") or p.get("nickname") or p.get("id")
                     break
             if not next_pid:
                 next_pid = persons[0].get("id")
+                next_pname = (
+                    persons[0].get("name")
+                    or persons[0].get("nickname")
+                    or persons[0].get("id")
+                )
             if next_pid:
                 self._facade.switch_person(next_pid)
+                # B-33: 切换后用 QToolTip 提示当前对象，2 秒后自动消失
+                try:
+                    tip_pos = self.mapToGlobal(self.rect().bottomRight())
+                    QToolTip.showText(tip_pos, f"当前对话对象：{next_pname}", self)
+                    QTimer.singleShot(2000, QToolTip.hideText)
+                except Exception:  # noqa: BLE001
+                    logger.debug("显示切换对象 tooltip 失败", exc_info=True)
         except Exception:
             logger.debug("切换对象失败", exc_info=True)
 

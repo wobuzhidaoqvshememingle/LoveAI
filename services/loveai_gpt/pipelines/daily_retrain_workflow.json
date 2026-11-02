@@ -1,0 +1,139 @@
+{
+  "name": "daily_retrain_pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 3 * * *"
+            }
+          ]
+        }
+      },
+      "id": "schedule_trigger_daily_3am",
+      "name": "Daily 3am Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "command": "python \"C:\\Users\\87433\\Doubao\\chats\\2026-10-04\\new-chat-28\\LoveAI-v2\\python\\crawl_love_content.py\"",
+        "executeOnce": true
+      },
+      "id": "step1_crawl",
+      "name": "Step1 Crawl Love Content",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "command": "python \"C:\\Users\\87433\\Doubao\\chats\\2026-10-04\\new-chat-28\\LoveAI-v2\\python\\clean_and_append.py\"",
+        "executeOnce": true
+      },
+      "id": "step2_clean",
+      "name": "Step2 Clean & Append",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        520,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "command": "\"C:\\Users\\87433\\Doubao\\chats\\2026-10-04\\new-chat-28\\LoveAI-v2\\c\\train.exe\"",
+        "executeOnce": true
+      },
+      "id": "step3_train",
+      "name": "Step3 Finetune Small Model",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        780,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "command": "powershell -NoProfile -Command \"$ts=Get-Date -Format 'yyyy-MM-dd HH:mm:ss'; $line='['+$ts+'] daily_retrain pipeline finished OK'; Add-Content -Path 'C:\\Users\\87433\\Doubao\\chats\\2026-10-04\\new-chat-28\\LoveAI-v2\\logs\\daily_retrain.log' -Value $line -Encoding utf8; Write-Output $line\"",
+        "executeOnce": true
+      },
+      "id": "step4_smoke_log",
+      "name": "Step4 Smoke Test & Log",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        1040,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Daily 3am Trigger": {
+      "main": [
+        [
+          {
+            "node": "Step1 Crawl Love Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Step1 Crawl Love Content": {
+      "main": [
+        [
+          {
+            "node": "Step2 Clean & Append",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Step2 Clean & Append": {
+      "main": [
+        [
+          {
+            "node": "Step3 Finetune Small Model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Step3 Finetune Small Model": {
+      "main": [
+        [
+          {
+            "node": "Step4 Smoke Test & Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveExecutionProgress": true,
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveExecutionProgress": true,
+    "timezone": "Asia/Shanghai"
+  },
+  "pinData": {},
+  "versionId": "1.0.0"
+}

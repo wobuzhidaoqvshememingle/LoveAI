@@ -63,6 +63,17 @@ def _writable_data_dir() -> str:
 
 
 def _config_path() -> str:
+    """主 config.json 路径：优先用户数据目录（可写），回退包内默认模板。"""
+    try:
+        from services import runtime_paths as _rp
+        p = _rp.config_path()
+        if os.path.isfile(p):
+            return p
+        bundled = _rp.bundled_default_config_path()
+        if bundled:
+            return bundled
+    except Exception:
+        pass
     return os.path.join(_app_root(), "config.json")
 
 

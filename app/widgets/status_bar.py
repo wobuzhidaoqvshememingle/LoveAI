@@ -121,6 +121,11 @@ class StatusBarMini(QWidget):
         self._extra_lbl.setVisible(False)
         h.addWidget(self._extra_lbl)
 
+        # P2-8：静默降级统一计数器小字提示（灰色，常态常驻，无降级则空串）
+        self._degrade_lbl = QLabel("")
+        self._degrade_lbl.setStyleSheet("color:#888; font-size:8pt;")
+        h.addWidget(self._degrade_lbl)
+
     # ------------------------------------------------------------------ #
     def _connect_signals(self) -> None:
         self._signals.person_switched.connect(lambda _p: self._refresh_all())
@@ -137,6 +142,25 @@ class StatusBarMini(QWidget):
         self._refresh_affection()
         self._refresh_tasks()
         self._refresh_wechat()
+        self._refresh_degrade()
+
+    def _refresh_degrade(self) -> None:
+        """P2-8：刷新「N项能力降级」小字与明细 tooltip。"""
+        try:
+            snap = self._facade.get_degrade_snapshot() or {}
+            n = len(snap)
+            if n == 0:
+                self._degrade_lbl.setText("")
+                self._degrade_lbl.setToolTip("")
+                return
+            self._degrade_lbl.setText(f"{n}项能力降级")
+            lines = [
+                f"{pt}: {int(info.get('count', 0))}次, 最近 {info.get('reason', '')}"
+                for pt, info in snap.items()
+            ]
+            self._degrade_lbl.setToolTip("\n".join(lines))
+        except Exception:
+            pass
 
     def _refresh_person(self) -> None:
         try:

@@ -1,0 +1,41 @@
+======================================================================
+通路5：WechatExportWidget UI 面板 装配验证
+======================================================================
+
+[附录A] A01/A02 契约缺失实证（真实调用 availability_check）
+  A01 WechatDbDecryptor().availability_check() -> AttributeError: 'WechatDbDecryptor' object has no attribute 'availability_check'
+  A02 WechatMemoryDumper().availability_check() -> AttributeError: 'WechatMemoryDumper' object has no attribute 'availability_check'
+
+[Step1] 构造真实 ServiceFacade(services={}, signals=AppSignals())
+  真实 ServiceFacade 构造 OK: 'ServiceFacade'
+  契约方法检查: 10 / 10 存在
+  [说明] facade 为真实类实例，但 services 注入为空 dict（等价于生产环境未开启 wechat.monitor_enabled 时的降级形态）；面板只做构造与控件清点，不触发 showEvent 自动扫描
+
+[Step2] WechatExportWidget(importer=None, monitor=None, facade=真实facade) offscreen 构造
+  实例化 OK: 'WechatExportWidget', objectName=wechatExportRoot
+  持有 facade 类型: 'ServiceFacade'（真实=True）
+
+[Step3] Qt 对象树清点关键控件
+  [FOUND] 主按钮「一键导入微信聊天记录」: enabled=True visible=False
+  [FOUND] 取密钥区「检测」按钮: enabled=True visible=False
+  [FOUND] 取密钥区「一键取密钥」按钮: enabled=False visible=False
+  [FOUND] 取密钥区「取消取密钥」按钮: enabled=False visible=False
+  [FOUND] 高风险「高风险取密钥」按钮: enabled=False visible=False
+  [FOUND] 复选框「无缓存密钥的账号自动走取密钥流程」: enabled=False
+  [FOUND] 复选框「启用高风险取密钥（DLL 注入）」: enabled=True
+  成员 _btn_oneclick          = QPushButton
+  成员 _btn_keyprecheck       = QPushButton
+  成员 _btn_keyflow_run       = QPushButton
+  成员 _btn_keyflow_cancel    = QPushButton
+  成员 _keyflow_detail        = QLabel
+  成员 _ch_high_risk          = QCheckBox
+
+[Step4] SettingsDialog(config={}, facade=真实facade) offscreen 构造（核查微信导出Tab）
+  SettingsDialog 构造 OK
+  QTabWidget 实例数 = 1
+  Tab 清单(8): ['大模型', '微信', '微信导出', '代理', '插件', '通用', '隐私与数据', 'AI 训练']
+  「微信导出」Tab 存在: True
+  Dialog 内嵌 WechatExportWidget 实例数 = 1
+  Tab内主按钮「一键导入微信聊天记录」: FOUND
+
+[完成]

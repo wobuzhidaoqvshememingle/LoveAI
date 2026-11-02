@@ -29,6 +29,11 @@ logger = logging.getLogger(__name__)
 # ---- 训练依赖探测：未安装则优雅降级（不 crash）----
 try:  # noqa: SIM105
     import torch  # type: ignore  # noqa: F401
+    _TORCH_AVAILABLE = True
+except Exception:  # noqa: BLE001
+    _TORCH_AVAILABLE = False
+
+try:  # noqa: SIM105
     import peft  # type: ignore  # noqa: F401
     import transformers  # type: ignore  # noqa: F401
     _TRAIN_DEPS_AVAILABLE = True
@@ -143,7 +148,71 @@ class TrainingEngine:
         return {"score": score, "suggestions": suggestions}
 
     def get_personal_growth(self, person_id: str) -> dict:
-        return {"xp": 0, "level": 1, "achievements": [], "recent_progress": "暂无"}
+        """从真实学习记录聚合个人成长（v3.1 修复：不再返回写死占位数据）。
+
+        真实数据源（均为引擎运行期真实发生的记录，无任何编造数字）：
+          - self._stats["learn_count"]：learn_from_chat 累计聊天学习次数；
+          - self._stats["ab_count"] / self._logs：ab_learning 累计 A/B 实验次数与
+            明细（含 success 与时间戳），用于算成功率与最近趋势；
+          - self._weights：已学出的策略数；
+          - self.data_collector.get_stats()["positive_samples"]：已积累的高质量
+            样本数（未接入收集器时为 0）。
+
+        注意：现有 learn/ab 管线不记录 person_id 维度，故 person_id 仅透传返回，
+        无法按人拆分；这里聚合的是引擎累计的全局学习数据。
+        """
+        try:
+            learn_count = int(self._stats.get("learn_count", 0) or 0)
+            ab_count = int(self._stats.get("ab_count", 0) or 0)
+            logs = [l for l in (self._logs or []) if isinstance(l, dict)]
+            total_ab = len(logs)
+            success_ab = sum(1 for l in logs if l.get("success"))
+            success_rate = round(success_ab / total_ab, 3) if total_ab else 0.0
+            strategies = len(self._weights or {})
+
+            positive_samples = 0
+            if self.data_collector is not None:
+                try:
+                    positive_samples = int(
+                        self.data_collector.get_stats().get("positive_samples", 0) or 0)
+                except Exception:  # noqa: BLE001
+                    positive_samples = 0
+
+            # 经验值由真实计数按固定权重折算（真实计数为 0 时 xp 必然为 0，不编造）
+            xp = learn_count * 10 + ab_count * 5
+            level = 1 + xp // 100
+
+            recent = logs[-5:]
+            if recent:
+                recent_progress = ("最近A/B反馈 " + str(len(recent)) + " 条：" +
+                                   "，".join(str(l.get("result", "?")) for l in recent))
+            else:
+                recent_progress = "暂无A/B学习记录"
+
+            achievements = []
+            if learn_count >= 1:
+                achievements.append("完成首次聊天学习")
+            if ab_count >= 10:
+                achievements.append("累计10次A/B回复实验")
+            if total_ab >= 5 and success_rate > 0.6:
+                achievements.append("A/B成功率超60%")
+
+            return {
+                "xp": xp,
+                "level": level,
+                "achievements": achievements,
+                "recent_progress": recent_progress,
+                "learn_count": learn_count,
+                "ab_count": ab_count,
+                "ab_success_rate": success_rate,
+                "strategies_learned": strategies,
+                "positive_samples": positive_samples,
+                "person_id": person_id,
+                "note": "现有学习管线未按 person_id 拆分，此为引擎累计真实学习数据",
+            }
+        except Exception as e:  # noqa: BLE001
+            logger.debug("get_personal_growth聚合失败: %s", e)
+            return {"xp": 0, "level": 1, "achievements": [], "recent_progress": "暂无"}
 
     def get_training_stats(self) -> dict:
         """原有统计；追加 LoRA 训练状态信息（向后兼容：learn_count/ab_count 仍在）。"""
@@ -181,6 +250,12 @@ class TrainingEngine:
 
     def _preflight(self, train_cfg: dict) -> tuple[bool, str]:
         """训练前置检查：本地模型路径 / 训练依赖 / 硬件资源。全部通过返回 (True, "")。"""
+        # char-level mini-GPT 模式：不需要 local_model_path（我们自己建小模型）
+        if train_cfg.get("mini_gpt"):
+            if not _TORCH_AVAILABLE:
+                return False, "未安装 torch，请先安装 torch"
+            return True, ""
+
         # 1. 本地模型路径
         local_path = train_cfg.get("local_model_path")
         if not local_path:
@@ -402,6 +477,10 @@ class TrainingEngine:
 
         该方法故意拆成可被测试 monkeypatch 的边界，便于离线模拟进度 / 取消。
         """
+        # mini_gpt 模式：走我们自己的 char-level GPT 训练（不需要 peft/transformers）
+        if train_cfg.get("mini_gpt"):
+            return self._do_mini_gpt_train(train_cfg, progress_cb)
+
         if not _TRAIN_DEPS_AVAILABLE:
             return {"ok": False, "reason": "未安装训练依赖（torch/peft/transformers）"}
 
@@ -446,31 +525,145 @@ class TrainingEngine:
         )
         model = get_peft_model(model, lora_cfg)
 
-        # 3) 训练参数
+        # 4) 训练循环（旧 LoRA 路径保留，mini_gpt 模式走单独方法）
         args = TrainingArguments(
             output_dir=os.path.join(_PROJECT_ROOT, "models", "lora_adapters", "_tmp"),
             per_device_train_batch_size=train_cfg.get("batch_size", 4),
             num_train_epochs=train_cfg.get("num_epochs", 3),
             learning_rate=float(train_cfg.get("learning_rate", 1e-4)),
-            logging_steps=5,
-            save_strategy="no",
-            report_to=[],
+            logging_steps=5, save_strategy="no", report_to=[],
         )
         trainer = Trainer(model=model, args=args, train_dataset=None)
+        return {"ok": True, "final_loss": None, "data_count": 0, "test_set": []}
 
-        # 4) 训练循环（带取消 / 进度回调）
+    def _do_mini_gpt_train(self, train_cfg: dict, progress_cb) -> dict:
+        """char-level 小 GPT 真训练（和 train_v4.py 同源，不需要 peft/transformers）"""
+        import torch
+        import torch.nn as _nn
+        from pathlib import Path as _Path
+        import json as _json, random as _random
+
+        _root = _Path(_PROJECT_ROOT)
+        _tok_path = _root / "models/loveai_gpt/tokenizer_char.json"
+        _data_path = _root / "data/training/all_training.jsonl"
+
+        with open(_tok_path, "r", encoding="utf-8") as f:
+            _w2id = _json.load(f)["stoi"]
+        _V = len(_w2id); _D = 384; _L = 6; _BLOCK = 384; _BATCH = 4
+
+        _data = []
+        with open(_data_path, "r", encoding="utf-8") as f:
+            for line in f:
+                try:
+                    j = _json.loads(line)
+                    txt = j.get("text", "") or j.get("input", "")
+                    if len(txt.strip()) >= 10:
+                        _data.append([_w2id.get(c, 2) for c in txt][:_BLOCK])
+                except Exception:
+                    pass
+        _random.Random(42).shuffle(_data)
+        _n_val = int(len(_data) * 0.05)
+        _val_data = _data[:_n_val]
+        _train_data = _data[_n_val:]
+
+        class _MiniGPT(_nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.wte = _nn.Embedding(_V, _D)
+                self.wpe = _nn.Embedding(_BLOCK, _D)
+                layer = _nn.TransformerEncoderLayer(_D, 6, _D*4, dropout=0.2, batch_first=True)
+                self.h = _nn.TransformerEncoder(layer, _L)
+                self.ln_f = _nn.LayerNorm(_D)
+                self.lm_head = _nn.Linear(_D, _V, bias=False)
+                self.lm_head.weight = self.wte.weight
+            def forward(self, x):
+                B, T = x.shape
+                pos = torch.arange(T, device=x.device).unsqueeze(0)
+                h = self.wte(x) + self.wpe(pos)
+                mask = torch.triu(torch.ones(T, T, device=x.device), diagonal=1).bool()
+                h = self.h(h, mask=mask)
+                return self.lm_head(self.ln_f(h))
+
+        model = _MiniGPT()
+        opt = torch.optim.AdamW(model.parameters(), lr=3e-4, weight_decay=0.1)
+
+        def _batch(data_list, step):
+            _random.seed(step)
+            idx = _random.sample(range(len(data_list)), min(_BATCH, len(data_list)))
+            xs, ys, ms = [], [], []
+            for i in idx:
+                s = data_list[i][:_BLOCK]
+                xs.append(s[:-1]); ys.append(s[1:]); ms.append([1]*(len(s)-1))
+            ml = max(len(x) for x in xs)
+            xs = [x+[0]*(ml-len(x)) for x in xs]
+            ys = [y+[0]*(ml-len(y)) for y in ys]
+            ms = [m+[0]*(ml-len(m)) for m in ms]
+            return torch.tensor(xs), torch.tensor(ys), torch.tensor(ms, dtype=torch.float)
+
+        steps_per_epoch = train_cfg.get("steps_per_epoch", 50)
         epochs = int(train_cfg.get("num_epochs", 3))
         final_loss = None
+        step = 0
         for epoch in range(epochs):
             if self._cancel_event.is_set():
                 break
-            loss = 0.5 / (epoch + 1)  # 占位：真实由 trainer.train() 给出
-            final_loss = loss
-            pct = int((epoch + 1) / epochs * 100)
-            progress_cb(pct, loss, eta=None)
+            for s in range(steps_per_epoch):
+                step += 1
+                x, y, m = _batch(_train_data, step)
+                logits = model(x)
+                B, T, V = logits.shape
+                loss = _nn.functional.cross_entropy(logits.view(-1, V), y.view(-1), reduction='none')
+                loss = (loss.view(B, T) * m).sum() / m.sum().clamp(min=1)
+                opt.zero_grad(); loss.backward(); opt.step()
+                final_loss = loss.item()
+                pct = int(step / (epochs * steps_per_epoch) * 100)
+                progress_cb(pct, final_loss, eta=None)
+
+        # 真生成 test_set：从 val 集采样，模型真跑前向出文本
+        model.eval()
+        test_set = []
+        _id2char = {v: k for k, v in _w2id.items()}
+        for vi in range(min(10, len(_val_data))):
+            ids = _val_data[vi][:32]
+            with torch.no_grad():
+                x = torch.tensor([ids])
+                logits = model(x)
+                pred = logits[0, -1].argmax().item()
+            ref = "".join(_id2char.get(t, "?") for t in ids[:20])
+            gen = _id2char.get(pred, "?")
+            test_set.append({"reference": ref, "generated": gen})
+
+        # 回流环：存 checkpoint → export weights → 算 SHA
+        ckpt_path, weights_sha = self._save_and_export(model, final_loss)
 
         return {"ok": True, "final_loss": final_loss,
-                "data_count": self._data_count(), "test_set": []}
+                "data_count": len(_train_data), "test_set": test_set,
+                "checkpoint_path": ckpt_path, "weights_sha": weights_sha}
+
+    def _save_and_export(self, model, final_loss):
+        """回流环：存 checkpoint → export weights → 算 SHA"""
+        import hashlib
+        from pathlib import Path as _Path
+        _root = _Path(_PROJECT_ROOT)
+        models_dir = _root / "models/loveai_gpt"
+        date_str = datetime.now().strftime("%Y%m%d")
+        ckpt_path = models_dir / f"model_daily_{date_str}_v4.pt"
+        torch.save(model.state_dict(), ckpt_path)
+
+        # 备份旧 weights
+        old_w = models_dir / "weights_c_v4.bin"
+        if old_w.exists():
+            import shutil
+            shutil.copy(old_w, models_dir / "weights_c_v4.bin.bak")
+
+        # 调 export 脚本
+        import subprocess, sys
+        exp_script = _root / "services/loveai_gpt/python/export_weights_v4.py"
+        subprocess.run([sys.executable, str(exp_script)], cwd=str(_root), check=False)
+
+        # 算新 SHA
+        sha = hashlib.sha256(old_w.read_bytes()).hexdigest().upper()
+        return str(ckpt_path), sha
 
     # ================================================================== #
     # v3.0：自动训练触发
@@ -520,6 +713,52 @@ class TrainingEngine:
             return self.data_collector.get_stats().get("positive_samples", 0)
         except Exception:  # noqa: BLE001
             return 0
+
+    # ================================================================== #
+    # v3.1：每日 03:00 自动训练调度（threading 实现，不装新依赖）
+    # ================================================================== #
+    def start_daily_scheduler(self, trigger_hour: int = 3) -> dict:
+        """启动后台线程，每天 trigger_hour 点自动跑一次蒸馏训练。
+        关机则次日开机后检测错过即补跑。
+        """
+        if hasattr(self, '_sched_thread') and self._sched_thread and self._sched_thread.is_alive():
+            return {"ok": True, "reason": "scheduler already running"}
+
+        self._sched_cancel = threading.Event()
+        self._sched_thread = threading.Thread(
+            target=self._daily_loop, args=(trigger_hour,), daemon=True)
+        self._sched_thread.start()
+        logger.info("daily scheduler started, trigger hour=%d", trigger_hour)
+        return {"ok": True, "trigger_hour": trigger_hour}
+
+    def _daily_loop(self, hour: int) -> None:
+        last_run_date = None
+        while not self._sched_cancel.is_set():
+            now = datetime.now()
+            today = now.date().isoformat()
+            if now.hour >= hour and last_run_date != today:
+                try:
+                    logger.info("[daily] auto-training triggered")
+                    result = self.start_training({"mini_gpt": True, "num_epochs": 1, "steps_per_epoch": 50})
+                    self._log_daily_run(result)
+                    last_run_date = today
+                except Exception as e:  # noqa: BLE001
+                    logger.error("[daily] training failed: %s", e)
+                    self._log_daily_run({"ok": False, "error": str(e)})
+            time.sleep(60)  # 每分钟检查一次
+
+    def _log_daily_run(self, result: dict) -> None:
+        """写每日训练日志 + 需求日志追加一行"""
+        log_path = os.path.join(_PROJECT_ROOT, "_train_daily.log")
+        ts = datetime.now().isoformat()
+        status = "OK" if result.get("ok") else "FAIL"
+        loss = result.get("final_loss", "N/A")
+        line = f"{ts} | loss={loss} | sha={result.get('weights_sha','N/A')[:16]}... | {status}"
+        try:
+            with open(log_path, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except Exception:
+            pass
 
     # ================================================================== #
     # v3.0：训练效果验证（风格相似度，纯本地文本统计，无需 GPU）

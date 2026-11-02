@@ -1,0 +1,75 @@
+=== 1) WechatDBReader 类 (wechat_importer.py:844-869) ===
+class WechatDBReader:
+    """只读方式读取微信4.x message_*.db；密钥由用户手动输入或Process Hacker查看，不注入进程。"""
+    def __init__(self, root: str = r"E:\xwechat_files") -> None:
+        self.root = root
+
+    def find_db_path(self) -> list[str]:
+        try:
+            return _glob.glob(_os.path.join(self.root, "**", "message_*.db"), recursive=True)
+        except Exception:
+            return []
+
+    def get_db_key(self, method: str = "manual", key: str = None) -> str:
+        if method == "manual":
+            return key or ""
+        if method == "process_hacker":
+            return ""  # 提示用户自行用Process Hacker查看
+        return key or ""
+
+    def decrypt_db(self, db_path: str, key: str) -> dict:
+        try:
+            import pysqlcipher3  # noqa
+            return {"ok": True}
+        except ImportError:
+            return {"ok": False, "hint": "pysqlcipher3未安装，请pip install"}
+        except Exception as e:
+            return {"ok": False, "hint": str(e)}
+
+=== 引用检查 ===
+WechatDBReader 外部引用: 19
+=== 2) _test_engine.py 头部 ===
+import sys, time
+sys.path.insert(0, r'F:\LoveAI_Portable\LoveAI-v2\services')
+import training_engine
+
+te = training_engine.TrainingEngine()
+r = te.start_training({'mini_gpt': True, 'num_epochs': 2, 'steps_per_epoch': 20})
+print('started:', r)
+for i in range(60):
+    time.sleep(5)
+    s = te.get_training_status()
+    print('[%ds] state=%s pct=%d loss=%s' % (i*5, s['state'], s['progress'], s['current_loss']))
+    if s['state'] != 'running':
+_test_engine 外部引用: 0
+=== 3) 裸 except 分布（按文件）===
+
+Name                  Count
+----                  -----
+wechat_importer.py        7
+__init__.py               6
+descriptor_pool.py        6
+console.py                4
+pajek.py                  3
+probe_cherry.py           3
+requests.py               2
+python_message.py         2
+proxy_service.py          2
+_connection.py            2
+notebook.py               2
+layout.py                 2
+structuralholes.py        2
+urllib3.py                2
+train_v4_rpe.py           1
+train_v4_cont2.py         1
+test_cherry_studio.py     1
+train_v3.py               1
+train_v2.py               1
+tree.py                   1
+timeout.py                1
+time_dependent.py         1
+utils.py                  1
+_common.py                1
+train_v4.py               1
+
+

@@ -299,12 +299,57 @@ class OCRService:
                 # RapidOCR结果格式: [box, text, score]
                 box = item[0] if len(item) > 0 else None
                 text = item[1] if len(item) > 1 else ""
-                score = item[2] if len(item) > 2 else 0.0
+                # P0-加固：RapidOCR 返回的 score 可能是 numpy.float32，
+                # 下游任何 sum(l["score"]) 不转 float 会 TypeError。
+                # 在构造 lines 时就归一化成 Python float，异常兜底 0.0。
+                try:
+                    score = float(item[2]) if len(item) > 2 else 0.0
+                except (TypeError, ValueError):
+                    score = 0.0
                 lines.append({"text": text, "score": score, "box": box})
                 texts.append(text)
 
         full_text = "\n".join(texts)
+
+        # P0-1: 双轨OCR——主轨置信度低时切WinOCR兜底
+        avg_conf = sum(float(l["score"]) for l in lines) / max(len(lines), 1)
+        if avg_conf < 0.6 and lines:
+            # P2-8：记录一次主轨→WinOCR 降级
+            try:
+                from services.degrade_counter import register_degrade
+                register_degrade("ocr.to_winocr",
+                                 reason=f"主轨平均置信度={avg_conf:.2f}<0.6")
+            except Exception:
+                pass
+            backup = self._fallback_ocr_winocr(image_path)
+            if backup:
+                backup_lines = [l.strip() for l in backup.split("\n") if l.strip()]
+                for bl in backup_lines:
+                    if bl not in texts:
+                        texts.append(bl)
+                full_text = "\n".join(texts)
+
         return {"text": full_text, "lines": lines, "elapsed": elapse}
+
+    def _fallback_ocr_winocr(self, image_path: str) -> str:
+        """WinOCR 兜底识别（P0-1 双轨OCR）。主轨置信度<0.6时调用。
+        WinOCR.exe 不存在/超时/失败时返回空字符串，不抛异常。"""
+        try:
+            import subprocess
+            winocr = os.path.join(PROJECT_ROOT, "bin", "WinOCR.exe")
+            if not os.path.exists(winocr):
+                logger.debug("WinOCR.exe not found, skip fallback")
+                return ""
+            out = subprocess.run(
+                [winocr, image_path], capture_output=True, text=True, timeout=10
+            )
+            if out.returncode == 0 and out.stdout.strip():
+                return out.stdout.strip()
+        except subprocess.TimeoutExpired:
+            logger.warning("WinOCR timeout, use primary only")
+        except Exception as e:
+            logger.debug(f"WinOCR failed: {e}")
+        return ""
 
     def capture_and_recognize(self, region: tuple = None) -> dict:
         """截屏并识别（一步完成）。截图默认保留，是否清理由上层config控制。"""

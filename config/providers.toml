@@ -1,0 +1,27 @@
+# providers.toml — MoneyPrinterTurbo 借鉴模块3：Provider 网关配置中心
+# 与现有 free_model_router 合并：这里是注册配置，llm_router.py 是统一入口
+
+[openrouter]
+type = "openai_compatible"
+base_url = "https://openrouter.ai/api/v1"
+api_key = "${OPENROUTER_API_KEY}"
+models = ["free/qwen2.5-72b", "deepseek-chat"]
+enabled = true
+
+[deepseek]
+type = "openai_compatible"
+base_url = "https://api.deepseek.com/v1"
+api_key = "${DEEPSEEK_API_KEY}"
+models = ["deepseek-chat", "deepseek-coder"]
+enabled = false
+
+[ollama_local]
+type = "ollama"
+base_url = "http://127.0.0.1:11434"
+models = ["loveai-qwen05b", "loveai-qwen15b"]
+enabled = true
+
+[qwen_local_gguf]
+type = "llama_cpp"
+model_path = "F:/LoveAI_Portable/LoveAI-v2/models_local/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+enabled = true

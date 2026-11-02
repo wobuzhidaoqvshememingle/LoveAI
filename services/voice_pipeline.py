@@ -702,7 +702,7 @@ class VoicePipeline:
                 else:
                     action = TurnAction.INTERRUPT_TTS if TurnAction else None
 
-                if action == TurnAction.SPEAK_BACKCHANNEL:
+                if TurnAction is not None and action == TurnAction.SPEAK_BACKCHANNEL:
                     # 用户只是「嗯/哦」短应答：不打断 TTS，AI 继续说，回一个短应答即可
                     self._backchannel_count += 1
                     logger.info(

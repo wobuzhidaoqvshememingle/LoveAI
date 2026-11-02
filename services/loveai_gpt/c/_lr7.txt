@@ -1,0 +1,10 @@
+﻿=== 第八轮 8 个冷门学科机制测试 ===
+
+[57] spatial(dist=20): close
+[58] rhythm_sync(their=60): my=60秒
+[59] heat: warm
+[60] nav: 目标:在一起 规则:真诚 反馈:对方好
+[61] orbit: 下一步可能冷淡
+[62] progressive(lv=60,invite): unlocked=1
+[63] suspense_delay: 60秒
+[64] garden: 间隔2天再主动

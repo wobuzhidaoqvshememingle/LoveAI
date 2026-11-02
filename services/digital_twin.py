@@ -19,8 +19,9 @@ import json
 import logging
 import os
 import re
+import uuid
 from datetime import datetime
-from typing import Any, Optional, TYPE_CHECKING
+from typing import Any, Dict, Optional, TYPE_CHECKING
 
 if TYPE_CHECKING:
     # 仅用于类型提示，运行时不导入，避免服务层强依赖
@@ -55,6 +56,9 @@ class DigitalTwin:
         personality: personality.json 人格数值字典。
         feedback_log: 用户对预测的打分记录列表。
     """
+
+    # 反馈累计多少条后增量回写一次 SOUL.md（避免每条反馈都写盘）
+    _FEEDBACK_WRITEBACK_THRESHOLD = 5
 
     def __init__(
         self,
@@ -101,10 +105,16 @@ class DigitalTwin:
         # 人格档案（不存在则走默认）
         self.soul: str = self._load_soul()
         self.personality: dict = self._load_personality()
+        # profile 缓存：记录三个档案文件的 mtime 快照，predict 热路径
+        # 只在 mtime 变化时才真正重读磁盘，避免每次预测 2~3 次磁盘读
+        self._profile_mtimes: Dict[str, Optional[float]] = self._profile_file_mtimes()
 
         # 用户对预测的打分记录：先初始化为空列表，再尝试从 feedback.json 恢复
         self.feedback_log: list = []
         self._load_feedback()
+
+        # 反馈回写缓冲：累计到阈值后增量回写 SOUL.md，避免每条反馈都写盘
+        self._feedback_writeback_buffer: list = []
 
         logger.info(
             "数字分身初始化完成: person_id=%s, soul_file=%s, has_feedback=%d",
@@ -236,12 +246,49 @@ class DigitalTwin:
         人格文件，persona_analyzer 更新档案后分身仍用旧画像。因此每次构建
         预测 prompt 前调用本方法，确保分身反映最新人物状态（最近情绪/好感度
         变化、新侧写结论）。读取失败时保留旧值，绝不抛异常。
+
+        本方法为【强制重读】（公开语义不变，外部调用它仍无条件读盘）；
+        predict 热路径请走 ``_refresh_profile_if_changed``，按 mtime 变化才读盘。
         """
         try:
             self.soul = self._load_soul()
             self.personality = self._load_personality()
+            self._profile_mtimes = self._profile_file_mtimes()
         except Exception as e:  # noqa: BLE001 - 重读失败不影响预测
             logger.debug("数字分身重载人物档案失败 person_id=%s: %s", self.person_id, e)
+
+    def _profile_file_mtimes(self) -> Dict[str, Optional[float]]:
+        """记录 profile 相关三个文件的 mtime（文件不存在记 None）。
+
+        覆盖 SOUL.md / personality.json / persona_profile.json，
+        与 _load_soul / _load_personality 的回退读取链保持一致，
+        任一文件被外部更新/新建/删除都能被 mtime 差异感知到。
+        """
+        paths = {
+            "soul": os.path.join(self.person_dir, "SOUL.md"),
+            "personality": os.path.join(self.person_dir, "personality.json"),
+            "persona_profile": self._find_persona_profile_path(),
+        }
+        out: Dict[str, Optional[float]] = {}
+        for key, p in paths.items():
+            try:
+                out[key] = os.path.getmtime(p) if p and os.path.exists(p) else None
+            except OSError:
+                out[key] = None
+        return out
+
+    def _refresh_profile_if_changed(self) -> None:
+        """predict 热路径用：仅当 profile 文件 mtime 相对上次记录发生变化时才重读。
+
+        三个文件都没变则直接复用内存中的 soul/personality，避免每次预测都
+        做 2~3 次磁盘读；mtime 读取异常时保守地跳过（沿用内存值）。
+        """
+        try:
+            if self._profile_file_mtimes() == self._profile_mtimes:
+                return
+        except Exception:  # noqa: BLE001
+            return
+        self.reload_profile()
 
     def _default_soul(self) -> str:
         """
@@ -379,34 +426,39 @@ class DigitalTwin:
 
     def _rule_fallback_reaction(self, recent_chats: list, affection: Any) -> dict:
         """LLM 离线时的反应预测兜底；结构与 LLM 路径一致，confidence=0.5。"""
+        pid = uuid.uuid4().hex[:16]
         bucket = self._reaction_bucket(affection, recent_chats)
         if bucket == "cold":
             return {
+                "prediction_id": pid,
                 "emotion": "cold",
-                "inner_thought": "对方需要空间，近期不会主动联系，建议不要频繁追问",
+                "inner_thought": "我现在有点累，不想多说，给他点空间吧，等他再找我",
                 "possible_replies": list(self._COLD_REPLIES),
                 "action": "保持距离，等对方主动",
                 "confidence": 0.5,
             }
         if bucket == "happy":
             return {
+                "prediction_id": pid,
                 "emotion": "happy",
-                "inner_thought": "对方非常依赖你，主动联系频率高",
+                "inner_thought": "我好想他，想主动找他说话，今天发生的事都想告诉他",
                 "possible_replies": ["好想你呀", "你在哪呢", "今天怎么过的"],
                 "action": "主动找你分享日常",
                 "confidence": 0.5,
             }
         if bucket == "warm":
             return {
+                "prediction_id": pid,
                 "emotion": "warm",
-                "inner_thought": "对方期待你的主动联系，回复会比较积极",
+                "inner_thought": "他找我说话我很开心，想多聊几句，不想冷场",
                 "possible_replies": list(self._WARM_REPLIES),
                 "action": "积极回应你的话题",
                 "confidence": 0.5,
             }
         return {
+            "prediction_id": pid,
             "emotion": "neutral",
-            "inner_thought": "对方态度平稳，会回复但不够热情，需要持续投入",
+            "inner_thought": "还好吧，没什么特别的感觉，礼貌回复一下就行",
             "possible_replies": ["好的", "我知道了", "再说吧"],
             "action": "礼貌性回复，不冷不热",
             "confidence": 0.5,
@@ -709,8 +761,9 @@ class DigitalTwin:
         Returns:
             组装好的 System Prompt 文本（非空字符串）。
         """
-        # 每次预测前从磁盘重读最新人物档案，避免缓存分身用过时画像
-        self.reload_profile()
+        # 每次预测前检查人物档案是否被外部更新（mtime 未变则走内存缓存，
+        # 不再每轮都读 2~3 个磁盘文件）
+        self._refresh_profile_if_changed()
         personality_text = json.dumps(
             self.personality, ensure_ascii=False, indent=2
         )
@@ -953,6 +1006,7 @@ class DigitalTwin:
             confidence = 0.5
 
         return {
+            "prediction_id": uuid.uuid4().hex[:16],
             "emotion": str(parsed.get("emotion", "")),
             "inner_thought": str(
                 parsed.get("inner_thought") or parsed.get("inner_thoughts", "")
@@ -1250,6 +1304,10 @@ class DigitalTwin:
             prediction_id: 本次预测的标识。
             score: 打分 ∈ {accurate, partial, inaccurate}。
             note: 备注（例如实际回复是什么、哪里预测错了）。
+
+        反馈先入 feedback_log 并落盘；同时累计进回写缓冲，满
+        ``_FEEDBACK_WRITEBACK_THRESHOLD`` 条后把校准摘要增量回写 SOUL.md，
+        使后续预测真正吸收"用户纠偏"，而不是只攒记录不校准人格。
         """
         record = {
             "id": prediction_id,
@@ -1259,7 +1317,50 @@ class DigitalTwin:
         }
         self.feedback_log.append(record)
         self._save_feedback()
+        # 累计反馈缓冲，满阈值后原子回写 SOUL.md
+        self._feedback_writeback_buffer.append((score, note))
+        if len(self._feedback_writeback_buffer) >= self._FEEDBACK_WRITEBACK_THRESHOLD:
+            self._writeback_profile_from_feedback()
         logger.info("记录预测反馈: id=%s score=%s", prediction_id, score)
+
+    def _writeback_profile_from_feedback(self) -> None:
+        """把累计反馈摘要增量追加回写 SOUL.md（原子写：临时文件 + rename）。
+
+        只在缓冲满阈值时由 record_feedback 触发，避免每条反馈都写盘。
+        写后同步内存 soul 与 mtime 快照，下一次 predict 直接看到新人格；
+        写失败时保留缓冲，下次反馈再试，不丢数据。
+        """
+        pending = list(self._feedback_writeback_buffer)
+        if not pending:
+            return
+        try:
+            os.makedirs(self.person_dir, exist_ok=True)
+            soul_path = os.path.join(self.person_dir, "SOUL.md")
+            accurate = sum(1 for s, _ in pending if s == "accurate")
+            inaccurate = sum(1 for s, _ in pending if s == "inaccurate")
+            partial = len(pending) - accurate - inaccurate
+            ts = datetime.now().strftime("%Y-%m-%d %H:%M")
+            notes_txt = "\n".join(
+                f"  - [{s}] {n}" for s, n in pending if n)
+            block = (
+                f"\n\n## 用户反馈校准记录（{ts}）\n"
+                f"- 累计反馈 {len(pending)} 条：准确 {accurate} 条 / "
+                f"部分准确 {partial} 条 / 失误 {inaccurate} 条\n"
+            )
+            if notes_txt:
+                block += f"- 备注摘录：\n{notes_txt}\n"
+            new_soul = (self.soul or "") + block
+            tmp_path = soul_path + ".tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                f.write(new_soul)
+            os.replace(tmp_path, soul_path)
+            self.soul = new_soul
+            self._profile_mtimes = self._profile_file_mtimes()
+            self._feedback_writeback_buffer.clear()
+            logger.info("反馈已回写 SOUL.md: person=%s, n=%d",
+                        self.person_id, len(pending))
+        except Exception as e:  # noqa: BLE001
+            logger.warning("回写 SOUL.md 失败（保留缓冲下次重试）: %s", e)
 
     def _save_feedback(self) -> None:
         """把 feedback_log 落盘到 person_dir/feedback.json。"""
@@ -1810,6 +1911,12 @@ class DigitalTwin:
         except (TypeError, ValueError):
             recovery = 7
 
+        try:
+            confidence = float(parsed.get("confidence", 0.6))
+            confidence = max(0.0, min(1.0, confidence))
+        except (TypeError, ValueError):
+            confidence = 0.6
+
         return {
             "event_type": event_type,
             "event_description": event_description,
@@ -1819,7 +1926,7 @@ class DigitalTwin:
             "dimensions": norm_dims,
             "recovery_days": max(0, recovery),
             "advice": str(parsed.get("advice", "")),
-            "confidence": 0.6,
+            "confidence": confidence,
             "source": "llm",
         }
 
@@ -1914,12 +2021,18 @@ class DigitalTwin:
                     out[k] = 50
             return out
 
+        try:
+            confidence = float(parsed.get("confidence", 0.6))
+            confidence = max(0.0, min(1.0, confidence))
+        except (TypeError, ValueError):
+            confidence = 0.6
+
         return {
             "fundamental": _dim(parsed.get("fundamental")),
             "technical": _dim(parsed.get("technical")),
             "emotional": _dim(parsed.get("emotional")),
             "comprehensive": str(parsed.get("comprehensive", "")),
-            "confidence": 0.6,
+            "confidence": confidence,
             "source": "llm",
         }
 
@@ -1963,42 +2076,151 @@ class DigitalTwin:
 
 # ===== 借鉴 Soul of Waifu + ex-skill：主动分身 + 运行时逻辑 =====
 def generate_proactive_message(person_id: str, trigger_type: str = "long_time_no_contact") -> dict:
-    """主动消息（软件内提示，不实际发送）。"""
+    """主动消息（软件内提示，不实际发送）。
+
+    读取该对象真实的 SOUL.md / personality.json 生成贴合其人的话术：
+    从 SOUL.md 标题提取昵称、从 personality.attachment_style 选语气基线，
+    不再写死三条固定文案。档案缺失时回退到中性提示语并降低置信度。
+    """
     try:
-        msg_map = {
-            "long_time_no_contact": "好久没聊，TA可能会说：「最近在忙什么？」",
-            "special_date":         "纪念日/节日，TA可能会说：「今天是什么日子还记得吗？」",
-            "user_down":            "你情绪低落时，TA可能会说：「怎么了，跟我说说。」",
+        project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        person_dir = os.path.join(project_root, "data", "persons", person_id)
+
+        # 读真实 SOUL.md（失败保持空串，不影响主流程）
+        soul_txt = ""
+        try:
+            soul_path = os.path.join(person_dir, "SOUL.md")
+            if os.path.exists(soul_path):
+                with open(soul_path, "r", encoding="utf-8") as f:
+                    soul_txt = f.read()
+        except Exception:  # noqa: BLE001
+            soul_txt = ""
+
+        # 读真实 personality.json
+        pers: dict = {}
+        try:
+            pers_path = os.path.join(person_dir, "personality.json")
+            if os.path.exists(pers_path):
+                with open(pers_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    pers = data
+        except Exception:  # noqa: BLE001
+            pers = {}
+
+        # 从真实依恋风格推导语气基线（无档案时走中性）
+        attachment = str(pers.get("attachment_style", ""))
+        if "回避" in attachment or "疏离" in attachment:
+            tone = "短、淡、不追问"
+        elif "焦虑" in attachment:
+            tone = "带一点不安和试探"
+        else:
+            tone = "自然、随意"
+
+        # 从 SOUL.md 标题提取真实昵称（如 "# 小丽 的人格速写" → "小丽"）
+        who = "TA"
+        m = re.search(r"#\s*([^\s，。]+?)\s*的人格", soul_txt)
+        if m:
+            who = m.group(1)
+
+        templates = {
+            "long_time_no_contact": f"好久没聊，{who}可能会开口问：「最近在忙什么？」",
+            "special_date": f"纪念日/节日快到了，{who}可能会提一句：「今天是什么日子还记得吗？」",
+            "user_down": f"你情绪低落时，{who}可能会说：「怎么了，跟我说说。」",
         }
+        has_profile = bool(soul_txt or pers)
         return {"trigger": trigger_type,
-                "message": msg_map.get(trigger_type, "TA可能会主动联系你。"),
-                "confidence": 0.7,
+                "message": templates.get(trigger_type, f"{who}可能会主动联系你。"),
+                "tone_basis": tone,
+                "has_profile": has_profile,
+                "confidence": 0.7 if has_profile else 0.5,
                 "suggested_action": "参考回复"}
-    except Exception:
+    except Exception as e:  # noqa: BLE001
+        logger.warning("generate_proactive_message 失败: %s", e)
         return {}
 
 
 def predict_with_runtime_logic(message: str, persona_6layer: dict = None,
                                 memory: list = None, emotion_28: dict = None,
                                 neurohormone: dict = None) -> dict:
-    """运行时逻辑：Layer0 → 记忆 → 情绪 → 荷尔蒙 → Layer2 表达。"""
+    """运行时逻辑：Layer0 → 记忆 → 情绪 → 荷尔蒙 → Layer2 表达。
+
+    全部基于调用方注入的真实运行时数据（persona_6layer / memory /
+    emotion_28 / neurohormone）推导，任何缺失字段按"未知/默认"处理，
+    不再写死「生气就冷战 → 嗯。」这种演示分支。
+    """
     steps = []
     reply = "（默认回复）"
+    triggered = None
     try:
-        layer0 = (persona_6layer or {}).get("layers", {}).get(0, {}).get("rules", [])
-        triggered = None
-        if "生气就冷战" in (layer0 or []) and ("生气" in message or "烦" in message):
-            triggered = "冷战模式"
-            reply = "嗯。"
-        steps.append(f"Layer0 核心规则检查：{'触发' + triggered if triggered else '未触发'}")
-        steps.append("关系记忆检索完成")
-        steps.append("情绪状态：" + str((emotion_28 or {}).get("emotion", "平静")))
-        steps.append("荷尔蒙修饰：" + str((neurohormone or {}).get("verbosity", "normal")))
+        persona_6layer = persona_6layer or {}
+        emotion_28 = emotion_28 or {}
+        neurohormone = neurohormone or {}
+        memory = memory or []
+        msg = message or ""
+
+        # Layer0：遍历真实核心规则，规则文本里的 2 字关键词与消息命中即触发
+        layer0_rules = (
+            (persona_6layer.get("layers", {}).get(0, {}) or {}).get("rules", []) or []
+        )
+        msg_kws = set(re.findall(r"[\u4e00-\u9fa5]{2,}", msg))
+        for rule in layer0_rules:
+            rule_txt = str(rule)
+            rule_kws = re.findall(r"[\u4e00-\u9fa5]{2,}", rule_txt)
+            # 规则长句拆成 2 字滑窗做关键词命中（如"生气就冷战"→生气/冷战）
+            grams = {rule_kw[i:i + 2] for rule_kw in rule_kws
+                     for i in range(len(rule_kw) - 1)}
+            if grams and any(g in msg for g in grams):
+                triggered = rule_txt
+                break
+        steps.append(
+            f"Layer0 核心规则检查（{len(layer0_rules)} 条）："
+            + (f"命中「{triggered}」" if triggered else "未命中"))
+
+        # 记忆检索：从真实 memory 列表里挑与消息关键词相关的条目
+        mem_hits = 0
+        if msg:
+            msg_kws = re.findall(r"[\u4e00-\u9fa5]{2,}", msg)
+            if msg_kws:
+                mem_hits = sum(
+                    1 for m in memory
+                    if isinstance(m, dict) and any(kw in str(m) for kw in msg_kws)
+                )
+        steps.append(f"关系记忆检索完成：命中 {mem_hits} 条相关记忆")
+
+        emotion = str(emotion_28.get("emotion") or emotion_28.get("name") or "未知")
+        steps.append(f"情绪状态：{emotion}")
+
+        verbosity = str(neurohormone.get("verbosity") or "normal")
+        steps.append(f"荷尔蒙修饰：{verbosity}")
+
         steps.append("按 Layer2 表达风格输出")
+
+        # 表达层：由真实情绪 + 语速参数推导出回复长度/语气档（不再写死话术）
+        emotion_bias = {"生气": 0.3, "烦躁": 0.3, "回避": 0.4, "冷淡": 0.4,
+                        "开心": 1.0, "温柔": 1.0, "害羞": 0.8, "平静": 0.7}.get(emotion, 0.7)
+        if verbosity == "terse":
+            emotion_bias = min(emotion_bias, 0.4)
+        elif verbosity == "verbose":
+            emotion_bias = max(emotion_bias, 0.9)
+
+        if triggered:
+            reply = "嗯。" if emotion_bias <= 0.4 else "……你说的我知道了。"
+        elif emotion_bias <= 0.4:
+            reply = "哦。"
+        elif emotion_bias >= 0.9:
+            reply = "真的吗？那太好了，跟我多说说。"
+        else:
+            reply = "嗯，我大概明白了。"
+
         return {"predicted_reply": reply,
-                "emotion": (emotion_28 or {}).get("emotion", "平静"),
+                "emotion": emotion,
                 "layer0_triggered": triggered,
-                "confidence": 0.75,
+                "verbosity": verbosity,
+                "memory_hits": mem_hits,
+                "confidence": 0.75 if layer0_rules else 0.5,
                 "steps": steps}
-    except Exception:
-        return {"predicted_reply": reply, "steps": steps}
+    except Exception as e:  # noqa: BLE001
+        logger.warning("predict_with_runtime_logic 失败: %s", e)
+        return {"predicted_reply": reply, "steps": steps,
+                "layer0_triggered": triggered}

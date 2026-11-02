@@ -1,0 +1,40 @@
+=== WechatDBReader 19 处引用定位 ===
+F:\LoveAI_Portable\LoveAI-v2\services\collectors\pc\p1_sqlcipher.py:63
+F:\LoveAI_Portable\LoveAI-v2\services\collectors\pc\p1_sqlcipher.py:64
+F:\LoveAI_Portable\LoveAI-v2\services\wechat_auto_importer.py:243
+F:\LoveAI_Portable\LoveAI-v2\services\wechat_auto_importer.py:246
+F:\LoveAI_Portable\LoveAI-v2\services\wechat_db_reader.py:66
+F:\LoveAI_Portable\LoveAI-v2\services\wechat_db_reader.py:214
+F:\LoveAI_Portable\LoveAI-v2\services\wechat_db_reader.py:645
+F:\LoveAI_Portable\LoveAI-v2\services\wechat_db_reader.py:650
+F:\LoveAI_Portable\LoveAI-v2\services\wechat_db_reader.py:680
+F:\LoveAI_Portable\LoveAI-v2\services\wechat_importer.py:844
+F:\LoveAI_Portable\LoveAI-v2\services\wechat_oneclick.py:59
+F:\LoveAI_Portable\LoveAI-v2\services\wechat_oneclick.py:440
+F:\LoveAI_Portable\LoveAI-v2\services\wechat_oneclick.py:493
+F:\LoveAI_Portable\LoveAI-v2\services\wechat_oneclick.py:494
+F:\LoveAI_Portable\LoveAI-v2\services\wechat_oneclick.py:496
+F:\LoveAI_Portable\LoveAI-v2\services\wechat_oneclick.py:1297
+F:\LoveAI_Portable\LoveAI-v2\services\wechat_oneclick.py:1610
+F:\LoveAI_Portable\LoveAI-v2\tests\test_e2e_full_chain.py:60
+F:\LoveAI_Portable\LoveAI-v2\tests\test_wechat_multi_method.py:132
+F:\LoveAI_Portable\LoveAI-v2\tests\test_wechat_multi_method.py:133
+=== 裸 except 排除 vendor 后（主工程）===
+
+Name                  Count
+----                  -----
+wechat_importer.py        7
+probe_cherry.py           3
+proxy_service.py          2
+inspect_data.py           1
+merge_dedup.py            1
+test_cherry_studio.py     1
+train_v2.py               1
+train_v3.py               1
+train_v4_cont.py          1
+train_v4_cont2.py         1
+train_v4_rpe.py           1
+train_v4.py               1
+
+
+主工程裸except总数: 21

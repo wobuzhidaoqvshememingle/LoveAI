@@ -87,6 +87,8 @@ class WeChatService:
         self.listener_thread: Optional[threading.Thread] = None
         self.running: bool = False
         self.current_person: Optional[str] = None
+        # P1#11：昵称→person_id 解析回调（由 ServiceFacade 装配时注入）
+        self._person_id_resolver = None
 
         # 消息去重集合（元素为消息指纹 hex 串）
         self.last_msg_hash: set = set()
@@ -343,8 +345,19 @@ class WeChatService:
                 # 聊天对象切换
                 if person and person != self.current_person:
                     self.current_person = person
-                    self.signals.person_switched.emit({"wechat_nickname": person})
-                    logger.info("切换聊天对象：%s", person)
+                    # P1#11：切换时也用 resolver 解析 person_id 一并带上，
+                    # 让 main_window 能自动切到对应对象，而不是只收到昵称。
+                    _pid = None
+                    if self._person_id_resolver is not None:
+                        try:
+                            _pid = self._person_id_resolver(person)
+                        except Exception:
+                            _pid = None
+                    payload = {"wechat_nickname": person}
+                    if _pid:
+                        payload["person_id"] = _pid
+                    self.signals.person_switched.emit(payload)
+                    logger.info("切换聊天对象：%s (person_id=%s)", person, _pid)
 
                 # 拉取并推送新消息
                 new_msgs = self._get_new_messages()
@@ -1036,7 +1049,7 @@ class WeChatService:
     # ------------------------------------------------------------------ #
     # 自动填入
     # ------------------------------------------------------------------ #
-    def fill_text(self, text: str) -> bool:
+    def fill_text(self, text: str, target_nickname: str = "") -> bool:
         """将文本填入微信对话框（不自动发送）。
 
         流程：
@@ -1047,6 +1060,10 @@ class WeChatService:
 
         Args:
             text: 要填入的文本。
+            target_nickname: P0-4 可选，期望粘贴到哪个联系人的聊天窗口。
+                非空时，在 Ctrl+V 前会用 get_current_chat_person() 读取微信当前
+                实际打开的会话昵称并比对；不匹配则拒绝粘贴（文本留在剪贴板），
+                防止亲密话术粘错人。为空时跳过校验（向后兼容旧调用方）。
 
         Returns:
             成功填入（或至少复制到剪贴板）返回 True；剪贴板都不可用返回 False。
@@ -1104,6 +1121,12 @@ class WeChatService:
         if not self._bring_wechat_to_foreground():
             logger.error("P0#7：微信窗口未在前台或校验失败；文本已复制到剪贴板，"
                          "请手动打开与对方的微信聊天窗口后 Ctrl+V，不要盲发")
+            return False
+        # P0-4：真正 Ctrl+V 之前，再校验一次当前微信打开的聊天窗口是不是目标人。
+        # 不通过则文本只留在剪贴板，绝不盲发（防社死 + 减少无意义窗口操作）。
+        if not self._verify_target_chat(target_nickname):
+            logger.error("P0-4：聊天对象校验未通过；文本已留在剪贴板，"
+                         "请手动打开与目标对象的微信聊天窗口后 Ctrl+V")
             return False
         if self._simulate_ctrl_v():
             logger.info("已模拟 Ctrl+V 粘贴到微信输入框")
@@ -1169,6 +1192,18 @@ class WeChatService:
                              self._WECHAT_WND_CLASSES)
                 return False
 
+            # P0-4 保护：微信窗口无响应时（最小化后卡死/正在更新/正在导出）
+            # 绝不硬 ShowWindow + SetForegroundWindow，否则等于在它僵死时猛敲它，
+            # 是把 Qt 主进程敲崩的常见诱因。直接放弃本次粘贴。
+            try:
+                IsHung = getattr(user32, "IsHungAppWindow", None)
+                if IsHung and IsHung(hwnd):
+                    logger.error("P0-4 保护：微信窗口(hwnd=%s)无响应(IsHungAppWindow=True)，"
+                                 "放弃本次粘贴，避免强拉前台触发崩溃", hwnd)
+                    return False
+            except Exception as e_hung:
+                logger.debug("P0-4：IsHungAppWindow 检查异常（忽略）：%s", e_hung)
+
             # 还原最小化/隐藏
             SW_RESTORE = 9
             user32.ShowWindow(hwnd, SW_RESTORE)
@@ -1218,6 +1253,44 @@ class WeChatService:
         except Exception as e:
             logger.error("P0#7 校验微信窗口前置异常：%s", e)
             return False
+
+    def _verify_target_chat(self, target_nickname: str = "") -> bool:
+        """P0-4：Ctrl+V 之前校验当前微信打开的聊天对象就是 target_nickname。
+
+        背景：微信 4.x（Qt51514QWindowIcon）主窗标题恒为「微信」，不含当前会话名；
+        微信 3.x（WeChatMainWndForPC）标题也是「微信」。所以不能靠窗口标题判断
+        「现在打开的是哪个聊天」——必须通过 UIA / 适配器读当前实际会话昵称。
+
+        判定规则：
+        - target_nickname 为空：跳过校验（向后兼容旧调用方），直接放行；
+        - 读不到当前会话（degraded 模式无 UIA / 适配器未实现）：拒绝粘贴，
+          宁可漏贴不可错贴（亲密话术粘错人是社死级事故）；
+        - 读到的会话与 target_nickname 全等或互相包含：放行；
+        - 否则：拒绝，文本已在剪贴板，由用户手动切到正确聊天再 Ctrl+V。
+
+        Returns:
+            True 允许继续 Ctrl+V；False 必须放弃本次粘贴。
+        """
+        target = (target_nickname or "").strip()
+        if not target:
+            return True
+        try:
+            actual = (self.get_current_chat_person() or "").strip()
+        except Exception as e:
+            logger.warning("P0-4：读取当前聊天对象异常，拒绝粘贴：%s", e)
+            return False
+        if not actual:
+            logger.error(
+                "P0-4：读不到微信当前打开的会话（降级模式无UIA）；"
+                "为防社死拒绝粘贴。目标对象=%r，文本已在剪贴板", target)
+            return False
+        if target == actual or target in actual or actual in target:
+            logger.info("P0-4：聊天对象校验通过（目标=%r，当前=%r）", target, actual)
+            return True
+        logger.error(
+            "P0-4：聊天对象不匹配，拒绝粘贴！目标=%r，当前微信打开的是=%r；"
+            "文本已在剪贴板，请手动切到正确聊天后再粘贴", target, actual)
+        return False
 
     def _simulate_ctrl_v(self) -> bool:
         """通过 ctypes 在当前前台窗口模拟 Ctrl+V。

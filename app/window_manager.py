@@ -51,7 +51,17 @@ class WindowManager(QObject):
 
         # 窗口状态缓存 {name: {"x":..,"y":..,"width":..,"height":..,"visible":bool}}
         self._state: Dict[str, dict] = {}
-        self._state_path = self._config.get("window.state_path", "data/window_state.json")
+        _state_rel = self._config.get("window.state_path", "data/window_state.json")
+        # 相对路径一律解析到用户可写数据目录
+        if not os.path.isabs(_state_rel):
+            try:
+                from services import runtime_paths as _rp
+                self._state_path = os.path.join(_rp.writable_data_dir(),
+                                                os.path.basename(_state_rel))
+            except Exception:
+                self._state_path = _state_rel
+        else:
+            self._state_path = _state_rel
 
         # 延迟保存定时器，避免拖动时频繁写盘
         self._save_timer = QTimer(self)

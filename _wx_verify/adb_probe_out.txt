@@ -1,0 +1,22 @@
+================================================================
+LoveAI 微信 ADB 退路只读探测  (不 pull / 不备份 / 不改手机)
+================================================================
+[1] 定位 adb:
+    PATH 中未找到 adb
+    随包自带: F:\LoveAI_Portable\LoveAI-v2\tools\platform-tools\adb.exe
+
+[2] adb version: rc=0
+    Android Debug Bridge version 1.0.41
+    Version 37.0.1-15733141
+    Installed as F:\LoveAI_Portable\LoveAI-v2\tools\platform-tools\adb.exe
+
+[3] adb devices -l: rc=0
+    ----
+    List of devices attached
+    [stderr] * daemon not running; starting now at tcp:5037
+* daemon started successfully
+
+[结论] 当前没有任何 adb 设备。
+    请：手机设置 -> 关于手机 -> 连点版本号 7 次开启开发者选项；
+        开发者选项 -> 开启 USB 调试；USB 连接电脑后选择'文件传输(MTP)'模式，
+        手机弹窗勾选'始终允许此计算机'。然后重跑本脚本。

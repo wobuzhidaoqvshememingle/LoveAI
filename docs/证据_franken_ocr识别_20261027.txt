@@ -1,0 +1,161 @@
+==============================================================================
+证据_franken_ocr识别_20261027
+执行时间: 2026-10-28 (UTC+8)
+任务: 第四批任务单子任务1 — franken_ocr 权重校验/重组/真实识别/模板匹配对比
+执行体: 子代理 (o_000p2L6ceaT 调度)
+==============================================================================
+
+【0】红线遵守
+- F:\LoveAI_Portable\LoveAI-v2\models\loveai_gpt\weights_c_v4.bin 未碰
+- knowledge\ 冻结区未碰
+- 改文件前已备份: services\loveai_gpt\python\ocr_franken.py.bak_20261027 (内容与原文件一致)
+- 冻结区/权重均未改动；仅修改 ocr_franken.py（加 --model 显式加载 + FOCR_MODEL_PATH 注入，降级分支完整保留）
+
+【1】模型目录与文件清单
+模型目录: F:\LoveAI_Portable\LoveAI-v2\tools\franken_ocr\models\
+  unlimited-ocr.v0.7.0.int8.focrq.part00        1,957,046,720 B  (新下载校验版)
+  unlimited-ocr.v0.7.0.int8.focrq.part01        1,957,046,720 B  (新下载校验版)
+  unlimited-ocr.v0.7.0.int8.focrq.part02           243,355,343 B  (原有, 校验通过, 未重下)
+  unlimited-ocr.v0.7.0.int8.focrq              4,157,448,783 B  (重组产物)
+  tokenizer.json                                   9,979,544 B  (本次补下载)
+  unlimited-ocr.v0.7.0.int8.focrq.part00.bad_20261028  2,179,713,472 B  (原损坏分片, 留档)
+  unlimited-ocr.v0.7.0.int8.focrq.part01.bad_20261028  1,986,587,072 B  (原损坏分片, 留档)
+
+【2】官方预期来源
+- GitHub API: https://api.github.com/repos/Dicklesworthstone/franken_ocr/releases
+  (API 不返回 asset digest; 但 v0.9.1 的 focr exe 提供 .sha256 旁链)
+- HF 镜像仓库元数据: https://hf-mirror.com/api/models/Dicklesworthstone/franken_ocr-weights/tree/main
+  (LFS oid 即官方 SHA256)
+- 重组权重官方总大小: 4,157,448,783 B (v0.7.0 release 正文称 "4.16 GB conservative artifact";
+  且重组文件头 manifest 自报数据区末偏移 4,156,936,192 + JSON头块 512,591 = 4,157,448,783, 三者互洽)
+
+【3】三分片校验结论 (官方预期 vs 实测)
+part00:
+  官方 size (GitHub v0.7.0 & HF LFS): 1,957,046,720 B
+  官方 SHA256 (HF LFS oid): a45aa7674f38190974a2e61bdaeb8eca0d5039a6631406c1126f6614140ec7f6
+  实测(原盘文件): 2,179,713,472 B, SHA256=B1B24F44344C227A3DBFC596BAE2F2FBEF4FCA3C63C19D294F95168E924B445E
+  → 尺寸不符(大 222,666,752 B), 哈希不符 = 损坏 (判定: 上次 hf-mirror 续传异常, 文件尾部混入额外数据)
+  处置: 从 hf-mirror 全新下载 part00.new (1,957,046,720 B),
+        实测 SHA256=A45AA7674F38190974A2E61BDAEB8ECA0D5039A6631406C1126F6614140EC7F6
+        → 与官方 LFS oid 完全一致 = PASS; 旧文件改名 .bad_20261028 留档
+part01:
+  官方 size: 1,957,046,720 B
+  官方 SHA256 (HF LFS oid): 0081dbab8005f9bae0abae32fea6f85d20b507697ee55f2daff8d66137f9d5a8
+  实测(原盘文件): 1,986,587,072 B, SHA256=8ADE8B5AAD3AFA60DDF7285414F5FCB15BF5E5EAB8B2C9CF7FAFD5FBDA3D80C5
+  → 尺寸不符(大 29,540,352 B), 哈希不符 = 损坏
+  处置: 全新下载 part01.new, 实测 SHA256=0081DBAB8005F9BAE0ABAE32FEA6F85D20B507697EE55F2DAFF8D66137F9D5A8
+        → PASS; 旧文件改名 .bad_20261028 留档
+part02:
+  官方 size: 243,355,343 B
+  官方 SHA256 (HF LFS oid): 62d34bc6acb431e0b261e8d42c0834886f3b260083c3db2ba46fde5d0d6d2eec
+  实测: 243,355,343 B, SHA256=62D34BC6ACB431E0B261E8D42C0834886F3B260083C3DB2BA46FDE5D0D6D2EEC
+  → 尺寸与哈希均一致 = PASS (未重下)
+下载记录: curl.exe -L 从 https://hf-mirror.com/Dicklesworthstone/franken_ocr-weights/resolve/main/
+  unlimited-ocr.v0.7.0.int8.focrq.part00  (1.96GB, 约 77s, ~24MB/s)
+  unlimited-ocr.v0.7.0.int8.focrq.part01  (1.96GB, 约 83s, ~22MB/s)
+补下载: tokenizer.json (9,979,544 B, SHA256=A02F8FD5228C90256BB4F6554C34A579D48F909E5BEB232DC4AFAD870B55A8B4)
+结论: 三分片现已全部完整且与官方哈希一致。
+
+【4】重组
+方法: Python 流式合并 (8MB 分块读写, 不整体入内存) part00+part01+part02
+输出: F:\LoveAI_Portable\LoveAI-v2\tools\franken_ocr\models\unlimited-ocr.v0.7.0.int8.focrq
+合并后字节数: 4,157,448,783 (= 1,957,046,720*2 + 243,355,343, 与官方完全一致)
+重组文件 SHA256: 573340710167697891bf52dfa4cbb5d0a02a68f3011c01f8ef83fd34622fb592
+合并耗时: 60s
+文件头校验: FOCRQ 魔数正确, 内置 manifest 2710 个张量条目,
+  quant recipe=unlimited-ocr-ffn-int8-attn-bf16-lmhead-bf16-v1 (与 v0.9.1 模型注册表 pin 的 recipe 一致),
+  source_sha256=2bc48a7a110061ea58fff65d3169367eebe3aee371ca6968dc2219c1b2855fc6
+
+【5】focr.exe
+路径: F:\LoveAI_Portable\LoveAI-v2\tools\franken_ocr\focr.exe
+大小: 27,157,504 B (与官方 v0.9.1 Windows x86_64 asset 同尺寸)
+实测 SHA256: 1EA5CBE5F95B80F7C4F4AE884139AA4282FC15E5A93600F97791BF4C1B4511EE
+官方 SHA256 (v0.9.1 旁链 focr-x86_64-pc-windows-msvc.exe.sha256):
+  1ea5cbe5f95b80f7c4f4ae884139aa4282fc15e5a93600f97791bf4c1b4511ee
+→ 完全一致 = PASS (版本实为 v0.9.1, 向下兼容加载 v0.7.0 int8 权重)
+
+【6】输入截图
+F:\LoveAI_Portable\LoveAI-v2\tools\franken_ocr\test_wechat.png (27,834 B, 720x760)
+期望文字: 小美 / 晚上一起吃饭吗 / 我知道一家川菜馆不错 / 好啊，七点老地方见 / 顺便帮我带杯奶茶 / 好的，待会见
+
+【7】franken_ocr 真实识别输出 (原样, 命令行直接验证)
+命令: focr.exe ocr test_wechat.png --json --model <重组.focrq>
+(FOCR_MODEL_PATH 指向 models 目录以加载 tokenizer.json)
+原始 stdout:
+{"schema_version":1,"markdown":"小美\n晚上一起吃饭吗？\n我知道一家川菜馆不错\n好啊，七点老地方见\n顺便帮我把奶茶带上\n好的，待会见","layout":[{"label":"title","boxes":[[267,23,320,52]]},{"label":"text","boxes":[[48,111,232,141]]},{"label":"text","boxes":[[46,180,292,209]]},{"label":"text","boxes":[[216,261,438,291]]},{"label":"text","boxes":[[258,330,477,360]]},{"label":"footer","boxes":[[31,721,157,745]]}]}
+stderr 仅一行无关 telemetry: "[focr] run-store note (telemetry only, run unaffected): no HOME for the run store"
+识别文本:
+  小美
+  晚上一起吃饭吗？
+  我知道一家川菜馆不错
+  好啊，七点老地方见
+  顺便帮我把奶茶带上
+  好的，待会见
+人工比对: 6/6 行语义正确; 唯一措辞差异 "顺便帮我把奶茶带上" vs 期望 "顺便帮我带杯奶茶"
+(语义等价, 关键词 奶茶/七点/老地方 全部命中); 同时给出 6 个版面 bbox(title/text/footer)。
+
+【8】pet_ocr 模板匹配输出 (同一张 test_wechat.png)
+实现方式: 现有 pet_ocr_test.exe 只做屏幕截屏坐标采集, 不接受图片路径;
+  按 pet_ocr.c / pet_ocr_match.c / pet_ocr_segment.c 源码逻辑补了一个驱动
+  tools\franken_ocr\pet_ocr_png_driver.exe (gcc 编译, -lgdiplus),
+  流程: GDI+ 解码 PNG -> 亮度<128 二值化 -> 行扫描分行 -> 列扫描分词 ->
+  字符窗最近邻缩放到 32x32 -> 与 ocr_templates_generated.h 内 1000 个 32x32 模板逐像素比对取最高分。
+  (模板库覆盖: ASCII 字母数字标点 + 937 个常用汉字; 测试句中 晚/饭/吗/川/菜/馆/错/啊/顺/帮/待 共 11 字库内无模板)
+输出 (落盘 pet_ocr_template_output.txt, 进程退出码异常但输出完整, 已如实记录):
+  image: test_wechat.png  720x760
+  black density: 0.097 (52885/547200)
+  seg[0] box=(x0,y0,w720,h65) -> U+97AD 鞭 score=0.272
+  第二行(y114,h23): 候(0.631) f(0.854) ，(0.906) 计(0.632) 口(0.636) T(0.682) 刀(0.648) 军(0.663) 了(0.785)
+  后续大块被行列扫描合并成高 576px 的粘连段, 几乎全部被判为 "，" (0.95+)
+  高分拼接: "?" / "候f，计口T刀军了" / "，，，，，，，，："
+识别结果: 未能识别出 小美/奶茶/七点/老地方 中任何关键词;
+  玩具级模板匹配在真实截图上因行距粘连、字体差异、模板库缺字而完全失效。
+
+【9】对比结论
+| 维度 | franken_ocr (Unlimited-OCR int8) | pet_ocr 模板匹配 |
+|---|---|---|
+| 正确行 | 6/6 (仅一处措辞等价差异) | 0/6 关键词命中 |
+| 奶茶 | 命中 | 未命中(库内无模板+粘连) |
+| 七点/老地方 | 命中 | 未命中 |
+| 版面 bbox | 6 个 (title/text/footer) | 仅切分框, 无语义标签 |
+| 依赖 | 4.16GB int8 权重 + 4GB 内存, 首跑 CPU 推理约 2-13 分钟 | 无外部依赖, 内存占用极小 |
+结论: 深度学习 OCR 显著优于像素模板匹配; 微信聊天截图场景切换到 franken_ocr 是正确升级。
+
+【10】selftest 真实模式输出 (python ocr_franken.py)
+=== ocr_franken selftest ===
+  PASS: focr 检测逻辑可执行
+  INFO: focr=F:\LoveAI_Portable\LoveAI-v2\tools\franken_ocr\focr.exe 权重就绪（真实 OCR 模式）
+  PASS: 真实 OCR 输出非空（49 字符）
+  PASS: 真实 OCR 命中'奶茶'
+  PASS: 真实 OCR 命中'七点/老地方'
+=== selftest: 4 PASS, 0 FAIL ===
+selftest 进入真实 OCR 模式 (非 mock); PASS 数 = 4。
+对 ocr_franken.py 的改动(已备份 .bak_20261027):
+  (1) _find_model_file() 定位 .focrq 路径
+  (2) _run() 注入 FOCR_MODEL_PATH=<权重目录> 并在 ocr 命令附加 --model <focrq>
+      (原因: focr v0.9.1 解析器默认只认 safetensors 目录, 必须 --model 显式指向 focrq,
+       否则报 "model not found / not resolvable ... expected model-00001-of-000001.safetensors")
+  (3) 文本合并优先取 markdown 字段
+  不可用降级分支 (focr 缺失 / 权重未就绪 / 命令参数构造) 全部保留未删。
+
+【11】失败点与处置记录 (零假数据)
+1) 首次直接 `focr ocr img --json` (无 --model): rc=3,
+   "model not found / not resolvable: ... expected model-00001-of-000001.safetensors ... resolver lands in Phase 0/1"
+   → 改用 --model 显式指向 focrq 解决。
+2) 第二次带 --model: rc=3, "tokenizer.json at ...models\tokenizer.json: 系统找不到指定的文件 (os error 2)"
+   → 从同仓库补下载 tokenizer.json (9,979,544 B) 解决。
+3) 原盘 part00/part01 尺寸与哈希均不符官方 (见【3】) → 已全新下载校验替换, 原损坏文件 .bad_20261028 留档未删。
+4) pet_ocr_png_driver.exe 运行后退出码异常 (0xC0000374/0xC0000005, GDI+ 进程退出阶段; 输出在崩溃前已完整落盘)
+   → 不影响识别结果证据; 如需稳定退出可在 GdipDisposeImage 后显式 GdiplusShutdown(本次已在代码中用 _exit 跳过析构)。
+
+【12】产物落盘清单 (均在 F 盘)
+- F:\LoveAI_Portable\LoveAI-v2\tools\franken_ocr\models\unlimited-ocr.v0.7.0.int8.focrq   (重组权重)
+- F:\LoveAI_Portable\LoveAI-v2\tools\franken_ocr\models\tokenizer.json
+- F:\LoveAI_Portable\LoveAI-v2\tools\franken_ocr\focr_ocr_output.json                 (真实OCR原始输出)
+- F:\LoveAI_Portable\LoveAI-v2\tools\franken_ocr\selftest_output.txt                  (selftest输出)
+- F:\LoveAI_Portable\LoveAI-v2\tools\franken_ocr\pet_ocr_template_output.txt           (模板匹配输出)
+- F:\LoveAI_Portable\LoveAI-v2\tools\franken_ocr\pet_ocr_png_driver.c / .exe            (模板匹配驱动)
+- F:\LoveAI_Portable\LoveAI-v2\tools\franken_ocr\hash_local_20261028.txt               (原始分片哈希)
+- F:\LoveAI_Portable\LoveAI-v2\services\loveai_gpt\python\ocr_franken.py               (已打补丁)
+- F:\LoveAI_Portable\LoveAI-v2\services\loveai_gpt\python\ocr_franken.py.bak_20261027   (原文件备份)
+==============================================================================

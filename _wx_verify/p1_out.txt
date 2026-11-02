@@ -1,0 +1,43 @@
+==[1] available() ==
+adapter_id = P1_sqlcipher_direct | risk = none
+available  = True
+reason     = 发现本地加密库，需提供 32 字节 key（可由 P2/P3/P9 产出或手填）
+xwechat_roots() -> ('E:\\xwechat_files\\wxid_01ahr1ba97o722_90eb', 'E:\\xwechat_files\\wxid_mtsqbk5540bm22_1749')
+==[2] locate message dbs ==
+account_root = E:\xwechat_files\wxid_01ahr1ba97o722_90eb
+message_dbs  = ['message_0.db', 'message_1.db', 'message_2.db', 'message_3.db', 'message_4.db', 'message_5.db']
+==[3] key from cache (value never printed) ==
+per-db cache HIT: per-db cache (via global_cache+login_moment_wx_key_dll) | mask=0795...cc22 len=64hexchars
+==[4] collect(key, account_root) ==
+MESSAGE_COUNT = 1009204
+--- msg[0] ---
+  direction : received
+  msg_type  : app
+  timestamp : 1766665080
+  content_len: 2205 | preview: b'(\xb5/\xfd`O\x1e\x9dD\x00\xaaT\xa4\x11F\xf0\xb26\x07\xac\xa2#\r\xcd\xc03\xf0\x1cV@'
+  peer_id   : gh_4ed145384731 | speaker: gh_4ed145384731
+--- msg[1] ---
+  direction : received
+  msg_type  : app
+  timestamp : 1766666236
+  content_len: 2322 | preview: b'(\xb5/\xfd`\xd2\x1eEH\x00\xfa\\\xbc\x13E\xe0\xb4\xe6\x01\xf0c\xbb\x0b\x07c\x8c1\xc6\xe8\xfc'
+  peer_id   : gh_4ed145384731 | speaker: gh_4ed145384731
+--- msg[2] ---
+  direction : received
+  msg_type  : app
+  timestamp : 1766669219
+  content_len: 2243 | preview: b'(\xb5/\xfd`\x8a\x1e\xcdE\x00\xdaWl\x12G\xf0\x92V\x07\xac\x86=b\x9e\xc8&\xb2\t\t\xd5'
+  peer_id   : gh_4ed145384731 | speaker: gh_4ed145384731
+--- msg[3] ---
+  direction : received
+  msg_type  : app
+  timestamp : 1767177659
+  content_len: 2256 | preview: b'(\xb5/\xfd`\xf1\x1e5F\x00\xdaW\\\x12F\xd0T\xad\x0e\x10\xe2\xf1O\x03_<\xc0\x17\x0f\x8d'
+  peer_id   : gh_4ed145384731 | speaker: gh_4ed145384731
+--- msg[4] ---
+  direction : received
+  msg_type  : app
+  timestamp : 1767179829
+  content_len: 2276 | preview: b'(\xb5/\xfd`\xe5\x1e\xd5F\x00\nX\x94\x12G\xf0\xd0\xe6\x01L\xd9k+6\x91Md\xe3\xe8\xd0'
+  peer_id   : gh_4ed145384731 | speaker: gh_4ed145384731
+==[DONE] PASS-ish, count = 1009204

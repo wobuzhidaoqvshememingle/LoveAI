@@ -6,6 +6,17 @@ rem  出错时打印日志路径并暂停，不会一闪而过。
 rem ============================================================
 chcp 65001 >nul
 setlocal enableextensions
+
+rem ---- 0.5 提权（2026-11-02：wx_key 取密钥需管理员权限注入微信进程，非管理员会取不到 key）----
+net session >nul 2>&1
+if errorlevel 1 (
+    echo [提示] 当前非管理员权限，取微信密钥会被系统拒绝。
+    echo        正在请求管理员权限重新启动，请在 UAC 弹窗点"是" ...
+    powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
+    exit /b 0
+)
+echo [OK] 管理员权限已就绪
+
 cd /d "%~dp0"
 
 set "PY=.venv\Scripts\python.exe"

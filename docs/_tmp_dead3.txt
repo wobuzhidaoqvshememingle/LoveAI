@@ -1,0 +1,110 @@
+--- tests/test_data_pool_contracts.py ---
+# -*- coding: utf-8 -*-
+"""R3.3-57 contracts dataclass 序列化 / 反序列化测试。
+
+====================================================================
+【废弃说明 · 2026-10-13】本文件已整体 skip，不再运行，原因如下：
+  - 本文件原本 import ``services.data_pool.contracts``（Message/ModelResponse/
+    Evidence/StrategyOutput/TaskOutput 等 dataclass），期望存在一个
+    ``services/data_pool/`` 包结构；
+  - 现状：DAL 已重构为单文件 ``services/data_pool.py``（write/read/SCHEMA/
+    审计/双写告警），``services.data_pool`` 不再是包，``.contracts`` 子模块
+    不存在；这些 dataclass 的语义也未并入单文件 DAL；
+  - 因此原 import 必然 ``ModuleNotFoundError: 'services.data_pool' is not a
+    package``，该测试永远跑不过。
+  - 处置选择（三选一中的②）：DAL 定位即单文件，无法/不应为旧测试重建整个
+    contracts 子系统（否则是凭空捏造）。改为 module-level skip，保留用例历史
+    与备份，不遗留「永远 collect 失败」的文件。
+  - 真实 DAL 行为由 ``tests/test_data_pool.py``（17 例）覆盖；架构一致性由
+    ``tests/test_architecture_consistency.py``（7 例）覆盖。
+  - 备份：tests/test_data_pool_contracts.py.bak_skip_20261013_145422
+====================================================================
+--- tests/test_local_persona_pool.py ---
+# -*- coding: utf-8 -*-
+"""R3.3-57 LocalPersonaPool 门面测试：mock 各服务，验证返回结构 + 缺服务不抛。"""
+import os
+import sys
+import unittest
+
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, _PROJECT_ROOT)
+
+import pytest
+# 【废弃 · 2026-10-13】依赖的 services.data_pool.local_persona / .contracts 子模块
+# 已不存在（DAL 重构为单文件 services/data_pool.py，原 services/data_pool/ 包被移除）。
+# 为避免凭空重建已下线子系统，本文件整体 skip；备份见 *.bak_skip_20261013_145803。
+pytest.skip(
+    "services.data_pool.local_persona/.contracts 子模块已随 data_pool 包移除而不存在，"
+    "本 LocalPersonaPool 测试整体失效（DAL 现为单文件 services/data_pool.py）。",
+    allow_module_level=True,
+)
+
+--- tests/test_model_adapter_pool.py ---
+# -*- coding: utf-8 -*-
+"""R3.3-57 ModelAdapterPool 降级链测试。
+
+验证：
+- 第一个 adapter 抛异常时切到第二个
+- 全挂时走 rule_fallback，且不抛
+- 冷却期跳过
+- embed / classify 也能跑
+"""
+import os
+import sys
+import unittest
+
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, _PROJECT_ROOT)
+
+import pytest
+# 【废弃 · 2026-10-13】依赖的 services.data_pool.contracts/.model_adapter/.routing/.adapters
+# 子模块已不存在（DAL 重构为单文件 services/data_pool.py，原 services/data_pool/ 包被移除）。
+--- tests/test_standard_pipeline.py ---
+# -*- coding: utf-8 -*-
+"""R3.3-57 standard_pipeline 全链路测试（mock 所有层）。"""
+import os
+import sys
+import unittest
+
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, _PROJECT_ROOT)
+
+import pytest
+# 【废弃 · 2026-10-13】依赖的 services.data_pool.local_persona/.model_adapter/.pipeline/.adapters
+# 子模块已不存在（DAL 重构为单文件 services/data_pool.py，原 services/data_pool/ 包被移除）。
+# 为避免凭空重建已下线子系统，本文件整体 skip；备份见 *.bak_skip_20261013_145803。
+pytest.skip(
+    "services.data_pool.local_persona/.model_adapter/.pipeline/.adapters 子模块已随包移除而不存在，"
+    "本 standard_pipeline 测试整体失效（DAL 现为单文件 services/data_pool.py）。",
+    allow_module_level=True,
+)
+
+=== 硬编码盘符（主工程 排除vendor）总数: 98 ===
+wechat_db_export.py  7
+wechat_oneclick.py  4
+env.py  4
+a5_emulator.py  4
+honcho_user_profile.py  4
+ocr_franken.py  4
+vector_memory.py  4
+wechat_config_parser.py  3
+wechat_key_controller.py  3
+auto_compare.py  3
+_smoke_tok.py  3
+analyze_corpus.py  3
+teacher_generate.py  3
+wechat_cache_reader.py  2
+wechat_importer.py  2
+_test_sched.py  2
+validate_with_tokenizer.py  2
+batch_generate_select.py  2
+clean_legacy_chat.py  2
+deep_analysis.py  2
+llm_router.py  2
+skill_grown.py  2
+train_d512_l8_cont.py  2
+_verify_franken_fallback.py  2
+desktop_detect.py  2

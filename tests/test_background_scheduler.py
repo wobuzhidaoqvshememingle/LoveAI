@@ -47,6 +47,7 @@ class FakeMemory:
         self.consolidate_calls = []
         self.decay_calls = []
         self.extract_calls = []
+        self.offline_replay_calls = []
 
     def consolidate_memories(self, person_id):
         self.consolidate_calls.append(person_id)
@@ -54,6 +55,11 @@ class FakeMemory:
 
     def apply_decay(self, person_id):
         self.decay_calls.append(person_id)
+        return 0
+
+    def _offline_replay_consolidation(self, person_id):
+        # 离线重放巩固（真实 MemoryService 已实现；mock 仅记录调用）
+        self.offline_replay_calls.append(person_id)
         return 0
 
     def extract_from_chat(self, person_id, messages):

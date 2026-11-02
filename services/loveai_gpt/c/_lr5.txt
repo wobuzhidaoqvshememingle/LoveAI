@@ -1,0 +1,10 @@
+﻿=== 第六轮 8 个语言学/认知科学机制测试 ===
+
+[41] frame: 推荐=不这样做你会后悔
+[42] anchoring: 已做
+[43] cognitive_load('短'): ok=1
+[44] grice: maxim=质准则 implied=反话嘲讽
+[45] speech_act: 宣告 binding=1
+[46] pragmatics: （上下文:吵架后）嗯
+[47] confirmation: 你看我是不是还挺靠谱的
+[48] common_ground: 20/100

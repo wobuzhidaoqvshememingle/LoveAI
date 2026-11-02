@@ -1,0 +1,23 @@
+﻿=== 琅琊权谋 8 点测试 ===
+
+[1] consistency_check
+    ok=0 conflict=之前说加班，现在说在外面——可能露馅
+
+[2] KNOWLEDGE_FIRST.md 已写
+
+[3] prove_understanding
+    你的意思是「我感觉你最近很冷淡」，对吗？
+
+[4] implicit_route 已做（引导/反制/ex 自动切）
+
+[5] probe_detect
+    is_probe=1 type=确认试探
+
+[6] trust_gate
+    ox=20 counter: allowed=0 reason=信任<30不能用反制线，先建立基础信任
+    ox=50 counter: allowed=1
+
+[7] bayesian_state.c 已做（骨架待接线）
+
+[8] emotion_bank
+    balance=55/100

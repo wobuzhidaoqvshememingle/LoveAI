@@ -223,21 +223,16 @@ class P7AutoVisionAdapter(SourceAdapter):
 
     @staticmethod
     def _default_observe():
-        """只复用 WeChatOperator.observe（页面判断），绝不调用其发送方法。"""
-        try:
-            from services.wechat_operator import WeChatOperator
-            op = WeChatOperator()  # 未注入 click/send，observe 只截图判页
-            return op.observe()
-        except Exception as e:
-            logger.warning("P7 observe 失败：%s", e)
-            return None
+        """WeChatOperator.observe 已废弃（services/wechat_operator.py 归档至 backups/dead_services/）。
+        services/wechat_service.py 当前无等价的微信页面判断接口；返回 None 由 collect() 降级。
+        测试仍可通过 observer= 注入假后端。"""
+        logger.info("P7 observe 跳过：wechat_operator 已废弃，无替代 observe 接口")
+        return None
 
     @staticmethod
     def _default_scroll(direction: str, amount: int) -> None:
-        """只复用滚动（在聊天窗口内向上加载历史），绝不复用 send。"""
-        try:
-            from services.wechat_operator import WeChatOperator
-            op = WeChatOperator()
-            op.scroll_up_history(1)
-        except Exception as e:
-            logger.warning("P7 scroll 失败：%s", e)
+        """WeChatOperator.scroll_up_history 已废弃（services/wechat_operator.py 归档至 backups/dead_services/）。
+        services/wechat_service.py 当前无等价的聊天窗口内滚动接口；no-op 降级。
+        测试仍可通过 scroller= 注入假后端。"""
+        logger.info("P7 scroll 跳过：wechat_operator 已废弃，无替代 scroll 接口")
+        return None

@@ -1,0 +1,42 @@
+========================================================================
+权限演练 #22：Weixin.exe 内存 dump 读取权限逐步探测
+========================================================================
+
+[Step1] 枚举 Weixin.exe / WeChat.exe / WeChatAppEx.exe
+  命中 pid=4176   name=WeChatAppEx.exe  exe=F:\AppData_relocated\Roaming_Tencent\xwechat\XPlugin\Plugins\RadiumWMPF\25715\extracted\runtime\WeChatAppEx.exe
+  命中 pid=7964   name=Weixin.exe       exe=F:\Weixin\Weixin.exe
+  命中 pid=9884   name=Weixin.exe       exe=F:\Weixin\Weixin.exe
+  命中 pid=11728  name=WeChatAppEx.exe  exe=F:\AppData_relocated\Roaming_Tencent\xwechat\XPlugin\Plugins\RadiumWMPF\25715\extracted\runtime\WeChatAppEx.exe
+  命中 pid=15564  name=WeChatAppEx.exe  exe=F:\AppData_relocated\Roaming_Tencent\xwechat\XPlugin\Plugins\RadiumWMPF\25715\extracted\runtime\WeChatAppEx.exe
+  命中 pid=15804  name=WeChatAppEx.exe  exe=F:\AppData_relocated\Roaming_Tencent\xwechat\XPlugin\Plugins\RadiumWMPF\25715\extracted\runtime\WeChatAppEx.exe
+  命中 pid=16192  name=Weixin.exe       exe=F:\Weixin\Weixin.exe
+  命中 pid=17608  name=WeChatAppEx.exe  exe=F:\AppData_relocated\Roaming_Tencent\xwechat\XPlugin\Plugins\RadiumWMPF\25715\extracted\runtime\WeChatAppEx.exe
+  命中 pid=18940  name=WeChatAppEx.exe  exe=F:\AppData_relocated\Roaming_Tencent\xwechat\XPlugin\Plugins\RadiumWMPF\25715\extracted\runtime\WeChatAppEx.exe
+  命中 pid=19428  name=WeChatAppEx.exe  exe=F:\AppData_relocated\Roaming_Tencent\xwechat\XPlugin\Plugins\RadiumWMPF\25715\extracted\runtime\WeChatAppEx.exe
+  命中 pid=21312  name=WeChatAppEx.exe  exe=F:\AppData_relocated\Roaming_Tencent\xwechat\XPlugin\Plugins\RadiumWMPF\25715\extracted\runtime\WeChatAppEx.exe
+  命中 pid=21460  name=WeChatAppEx.exe  exe=F:\AppData_relocated\Roaming_Tencent\xwechat\XPlugin\Plugins\RadiumWMPF\25715\extracted\runtime\WeChatAppEx.exe
+  命中 pid=21468  name=WeChatAppEx.exe  exe=F:\AppData_relocated\Roaming_Tencent\xwechat\XPlugin\Plugins\RadiumWMPF\25715\extracted\runtime\WeChatAppEx.exe
+  命中 pid=22660  name=Weixin.exe       exe=F:\Weixin\Weixin.exe
+  命中 pid=23404  name=Weixin.exe       exe=F:\Weixin\Weixin.exe
+  命中 pid=23680  name=WeChatAppEx.exe  exe=F:\AppData_relocated\Roaming_Tencent\xwechat\XPlugin\Plugins\RadiumWMPF\25715\extracted\runtime\WeChatAppEx.exe
+  主进程(Weixin/WeChat.exe)数量 = 5
+
+[Step2] 选主窗口 PID（find_main_wechat_pid，只读枚举窗口）
+  find_main_wechat_pid() -> 7964
+  目标 PID = 7964
+
+[Step3] 当前进程权限画像
+  IsUserAnAdmin() = False
+  SeDebugPrivilege 已启用 = False
+
+[Step4] OpenProcess(PROCESS_VM_READ|PROCESS_QUERY_INFORMATION) pid=7964
+  >> OpenProcess 成功 handle=0x22c
+
+[Step5] EnumProcessModules（psapi）取主模块基址
+  >> EnumProcessModules 成功，模块数=68，主模块=Weixin.exe base=0x7ff7a7ee0000
+
+[Step6] ReadProcessMemory 从主模块基址读 64 字节
+  >> ReadProcessMemory 成功，读到 64 字节，前16字节=4d5a7800010000000400000000000000
+  >> 判定：具备只读读取微信进程内存的能力（不注入、不改写）。
+
+  已 CloseHandle(hProcess)。演练结束。

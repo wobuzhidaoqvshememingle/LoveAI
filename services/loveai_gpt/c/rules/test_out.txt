@@ -1,0 +1,84 @@
+﻿=== P0 规则自测 ===
+
+[规则1/2] FSM 意图分类+槽位
+  PASS: 识别 comfort 意图
+  PASS: 识别 plan 意图
+  PASS: 抽出时间槽 明天晚上
+  PASS: 抽出人名槽
+
+[规则3] oxytocin 绑定门控
+  PASS: 新用户 oxytocin=10 禁调情
+  PASS: 新用户禁专属昵称
+  PASS: oxytocin=70 允许调情
+  PASS: oxytocin=70 解锁昵称
+
+[规则4] 依恋类型推断+回复约束
+  PASS: 推断为焦虑型
+  PASS: 焦虑型拦截'你想多了'
+  PASS: 焦虑型允许正常回复
+  PASS: 推断为回避型
+  PASS: 回避型拦截长回复
+
+[规则5] ToM 三槽 + '没事'改写
+  PASS: '没事'+近3轮负面 → 触发改写
+  PASS: 改写为 INTENT_REASSURE
+  PASS: belief=UPSET
+
+[规则6/7/8] 情绪标签/强度/Gross阶段
+  PASS: 识别生气
+  PASS: 高强度>=7
+  PASS: 进入 PEAK 阶段
+  PASS: 命名模板含'生气'
+  PASS: PEAK 阶段禁止建议
+  PASS: 高强度允许长回复接住
+
+[规则9] 三需求诊断
+  PASS: 诊断自主需求(autonomy)
+
+[规则10] 惊喜度预算
+  PASS: 连续短回复降低 budget
+
+[规则11] 吵架断路器
+  PASS: 3次高分后断路器触发
+
+[规则12] TCP 慢启动
+  PASS: 新用户 cwnd=2 短句
+  PASS: cwnd=2 回复短
+
+[规则13] 互惠四态
+  PASS: 短回复识别为冷
+
+[规则14] 关系模式撩人权重
+  PASS: 长期模式撩人权重×0.3
+
+[规则15] 面子威胁
+  PASS: 焦虑型拦截否定
+
+[规则16] 测试行为识别
+  PASS: 识别测试行为
+
+[规则17] Gottman 四骑士硬约束
+  PASS: 拦截'你总是'
+  PASS: 拦截'你从来'
+  PASS: 允许正常回复
+
+[规则18] 情感账户
+  PASS: 记忆调用存款 +
+
+[规则19] 台阶检测
+  PASS: 吵架后'你吃了吗'识别为台阶
+  PASS: 台阶接住 bank+=5
+
+[规则20] 结尾器 + 首次会话保护
+  PASS: 首次会话前3轮禁调情
+  PASS: 检测'睡了'触发结尾
+  PASS: 结尾语含'等你回来'
+
+[规则21] 幂等去重
+  PASS: 重复回复被识别
+  PASS: 新回复不重复
+
+[收尾] LoveAIState 字节数: 256 bytes (目标 <2048)
+  PASS: 状态结构 <2KB
+
+=== 结果: 43 PASS, 0 FAIL ===

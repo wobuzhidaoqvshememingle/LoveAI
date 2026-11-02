@@ -192,8 +192,13 @@ def _touch_client(ws) -> None:
 
 async def _handle_incoming(ws, raw: Any) -> None:
     """解析桌宠上行消息并路由。任何异常只记 debug，绝不踢连接。"""
-    # 1) 大小有界（二进制帧直接忽略）
+    # 1) 大小有界（二进制帧不直接丢弃，留语音上行钩子）
     if isinstance(raw, (bytes, bytearray)):
+        # 修复：原来直接 return 丢弃二进制 PCM，导致语音上行通道断了
+        # 现在：刷新心跳 + 记日志 + 留处理钩子（后面接语音识别）
+        _touch_client(ws)
+        logger.debug("桌宠上行二进制帧 %dB（待接语音识别）", len(raw))
+        # TODO: 接语音识别服务，把 raw PCM 送进去
         return
     if not isinstance(raw, str):
         return
@@ -344,6 +349,7 @@ def _run_server_thread(host: str, port: int, ready_event: threading.Event) -> No
             _state["server"] = server
             # 启动心跳广播/失联清扫协程
             _state["heartbeat_task"] = asyncio.create_task(_heartbeat_loop())
+            _state["started"] = True
             ready_event.set()
             logger.info("桌宠 WS 服务端已启动: ws://%s:%d (main_version=%s)",
                         host, port, _state["main_version"])
@@ -353,6 +359,7 @@ def _run_server_thread(host: str, port: int, ready_event: threading.Event) -> No
         loop.run_until_complete(_start())
     except Exception as e:
         logger.error("桌宠 WS 服务端启动失败: %s", e)
+        _state["started"] = False
         # 即使失败也要 set ready，防止 start_server 卡死
         ready_event.set()
     finally:
@@ -382,7 +389,6 @@ def start_server(host: str = "127.0.0.1", port: int = 9876) -> None:
     )
     t.start()
     _state["thread"] = t
-    _state["started"] = True
     # 等 server 真正 listen 或失败（最多 3 秒，超时不阻塞 app 启动）
     ready.wait(timeout=3.0)
 

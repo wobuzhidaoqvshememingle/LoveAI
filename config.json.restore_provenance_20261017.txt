@@ -1,0 +1,20 @@
+LoveAI config.json 恢复记录（封包预检子任务）
+================================================
+恢复时间(本地)   : 2026-10-17 04:13:36
+恢复目标         : C:\Users\87433\Doubao\chats\2026-10-04\new-chat-28\LoveAI-v2\config.json
+来源文件         : C:\Users\87433\Doubao\chats\2026-10-04\new-chat-28\LoveAI-v2\backups\github_cleanup_20261016_v2\config.json
+来源说明         : 该文件为 2026-10-15 仓库清理(backups/github_cleanup_20261016_v2)时
+                   从仓库根 config.json 删除前的保存副本；_cleanup_step1.txt 记录了
+                   '  D config.json' 这一删除动作，BACKUP_DIR 即此目录。
+来源 sha256      : C5F3ADC4B1724AB4E9038E1AEC683EAB8C778707054E002040B253C31706BA64
+恢复后 sha256    : C5F3ADC4B1724AB4E9038E1AEC683EAB8C778707054E002040B253C31706BA64
+字节数           : 3804  (与来源一致: True)
+独立佐证         : 仓库根 _seccheck.txt 中 '=== config.json ===' 段落为该文件前 40 行转储，
+                   逐行比对完全一致（app.version=3.1.0 / pet.model=cybergf / wechat.monitor_enabled=false）。
+同目录既有备份   : config.json.bak (3801B, 2026-10-12 01:53, app.version=3.0.0, pet.model=haru)
+                   config.json.bak_v3ver_20261011 (3800B, 2026-10-10, app.version=2.0.0, pet.model=haru)
+                   三者扁平键集合均为 87，仅 3 个键不同：app.version / pet.model / wechat.monitor_enabled。
+                   本次选用最新且与安装器版本(LoveAI.iss AppVersion=3.1.0)一致的来源。
+脱敏审查         : 通过，未做任何字段脱敏。llm.api_key 与 llm.cloud.api_key 均为空串；
+                   无绝对路径、无设备指纹、无 token/email/UUID；仅含 OpenAI 默认占位 api_base。
+恢复方式         : 逐字节复制(Copy-Item)，保留原 CRLF 换行与 4 空格缩进。

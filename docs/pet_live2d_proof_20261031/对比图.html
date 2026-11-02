@@ -1,0 +1,33 @@
+<html style="margin:0;padding:0;background:#f5f6fa;">
+<title>桌宠动画模式对比：照片帧 vs Live2D 骨骼动画</title>
+<div style="font-family:system-ui,-apple-system,'Segoe UI',sans-serif;max-width:880px;margin:0 auto;padding:24px 20px;">
+  <h2 style="font-size:22px;margin:0 0 6px;color:#1f2329;">桌宠"会动"模式对比（帧间像素变化率）</h2>
+  <p style="font-size:13px;color:#646a73;margin:0 0 18px;">数据来源：dh_window_capture.py 间隔1.5s抓4帧，逐对计算变化像素占比；2026-10-31 实测。</p>
+  <div style="display:flex;gap:24px;align-items:flex-end;padding:12px 8px 0;">
+    <div style="flex:1;text-align:center;">
+      <div style="font-size:14px;font-weight:600;color:#2b2f36;margin-bottom:8px;">cybergf 照片帧（切照片）</div>
+      <div style="height:220px;display:flex;justify-content:center;align-items:flex-end;gap:10px;background:#fff;border:1px solid #e5e6eb;border-radius:8px;padding:12px;">
+        <div style="width:56px;background:#c9cdd4;border-radius:4px 4px 0 0;height:19px;position:relative;"><span style="position:absolute;top:-22px;left:0;right:0;font-size:12px;color:#4e5969;">2.30%</span></div>
+        <div style="width:56px;background:#c9cdd4;border-radius:4px 4px 0 0;height:1px;position:relative;"><span style="position:absolute;top:-22px;left:0;right:0;font-size:12px;color:#4e5969;">0.08%</span></div>
+        <div style="width:56px;background:#c9cdd4;border-radius:4px 4px 0 0;height:14px;position:relative;"><span style="position:absolute;top:-22px;left:0;right:0;font-size:12px;color:#4e5969;">1.73%</span></div>
+      </div>
+      <div style="font-size:11px;color:#86909c;margin-top:6px;">3次帧间变化 · 几乎静止<br/>平均 1.37%</div>
+    </div>
+    <div style="flex:1;text-align:center;">
+      <div style="font-size:14px;font-weight:600;color:#2b2f36;margin-bottom:8px;">ninghai Live2D（骨骼动画）</div>
+      <div style="height:220px;display:flex;justify-content:center;align-items:flex-end;gap:10px;background:#fff;border:1px solid #e5e6eb;border-radius:8px;padding:12px;">
+        <div style="width:56px;background:#3f7cff;border-radius:4px 4px 0 0;height:55px;position:relative;"><span style="position:absolute;top:-22px;left:0;right:0;font-size:12px;color:#4e5969;">6.56%</span></div>
+        <div style="width:56px;background:#3f7cff;border-radius:4px 4px 0 0;height:49px;position:relative;"><span style="position:absolute;top:-22px;left:0;right:0;font-size:12px;color:#4e5969;">5.84%</span></div>
+        <div style="width:56px;background:#3f7cff;border-radius:4px 4px 0 0;height:49px;position:relative;"><span style="position:absolute;top:-22px;left:0;right:0;font-size:12px;color:#4e5969;">5.90%</span></div>
+      </div>
+      <div style="font-size:11px;color:#86909c;margin-top:6px;">3次帧间变化 · 持续连贯<br/>平均 6.10%</div>
+    </div>
+  </div>
+  <div style="margin-top:16px;background:#fff;border:1px solid #e5e6eb;border-radius:8px;padding:14px 16px;font-size:13px;color:#1f2329;line-height:1.7;">
+    <b style="color:#165dff;">结论：</b>同一抓帧工具、同一窗口，Live2D 模式的帧间变化是照片帧模式的 <b>4.5 倍</b>，且每次都持续变化（5.8%~6.6%），正是"呼吸/肢体/表情"的连贯骨骼动画；照片帧模式三次里有一次接近 0（0.08%），是"切照片"后静止的典型特征。
+  </div>
+  <div style="margin-top:12px;background:#fff7e6;border:1px solid #ffd591;border-radius:8px;padding:14px 16px;font-size:13px;color:#613400;line-height:1.7;">
+    <b>注意：</b>ninghai 是桌宠内置的完整 Live2D 模型（全身、带 16 套动作）。cybergf 目前只有半身立绘且没有 Live2D 模型文件——这就是它只能"切照片"的根因，也是下一步要解决的核心。
+  </div>
+</div>
+</html>

@@ -50,7 +50,7 @@ class WechatAccessManager:
         for name in self.get_available_methods():
             try:
                 inst = self._methods[name]["instance"]
-                msgs = getattr(inst, "read_messages", lambda: [])() or []
+                msgs = getattr(inst, "import_chats", getattr(inst, "read_messages", lambda: []))() or []
                 all_msgs.extend(msgs)
             except Exception as e:
                 logger.debug("collect %s skip: %s", name, e)

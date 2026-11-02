@@ -1,0 +1,148 @@
+﻿===C:\LoveAI_models 顶层===
+qwen36_i4_gs64 | 1 | 2026/10/28 3:21:10
+copy.log | 1146 | 2026/10/28 3:01:13
+===qwen36_i4_gs64 全部文件(按时间)===
+README.md | 2912 | 2026/10/27 23:22:57
+config.hf.json | 3686 | 2026/10/27 23:22:57
+.gitattributes | 1570 | 2026/10/27 23:22:57
+config.json | 2081 | 2026/10/27 23:22:58
+model-00002.safetensors | 527831896 | 2026/10/27 23:25:40
+model-00000.safetensors | 527831896 | 2026/10/27 23:25:55
+model-00003.safetensors | 514921584 | 2026/10/27 23:26:05
+model-00004.safetensors | 527831896 | 2026/10/27 23:26:50
+model-00001.safetensors | 527831896 | 2026/10/27 23:27:32
+model-00005.safetensors | 527831896 | 2026/10/27 23:27:35
+model-00006.safetensors | 527831896 | 2026/10/27 23:28:05
+model-00007.safetensors | 514921584 | 2026/10/27 23:28:10
+model-00009.safetensors | 527831896 | 2026/10/27 23:31:08
+model-00008.safetensors | 527831896 | 2026/10/27 23:31:09
+model-00011.safetensors | 514922112 | 2026/10/27 23:39:23
+model-00017.safetensors | 527832424 | 2026/10/27 23:40:23
+model-00013.safetensors | 527832424 | 2026/10/27 23:40:28
+model-00012.safetensors | 527832424 | 2026/10/27 23:40:43
+model-00015.safetensors | 514922112 | 2026/10/27 23:40:48
+model-00010.safetensors | 527832424 | 2026/10/27 23:40:54
+model-00016.safetensors | 527832424 | 2026/10/27 23:41:12
+model-00014.safetensors | 527832424 | 2026/10/27 23:41:19
+.repo_api.json | 2724 | 2026/10/28 1:34:18
+.tree_api.json | 13429 | 2026/10/28 1:34:37
+.download_c4.ps1 | 2174 | 2026/10/28 1:35:14
+qwen36_meta.json | 1702 | 2026/10/28 1:35:21
+tokenizer.json | 12807982 | 2026/10/28 1:35:23
+model-globals.safetensors | 2034241832 | 2026/10/28 1:37:31
+model-00018.safetensors | 527832424 | 2026/10/28 1:37:45
+model-00019.safetensors | 514922112 | 2026/10/28 1:38:25
+model-00020.safetensors | 527832424 | 2026/10/28 1:39:08
+model-00021.safetensors | 527832424 | 2026/10/28 1:39:26
+model-00022.safetensors | 527832424 | 2026/10/28 1:39:45
+model-00023.safetensors | 514922112 | 2026/10/28 1:40:09
+model-00024.safetensors | 527832424 | 2026/10/28 1:40:32
+model-00025.safetensors | 527832424 | 2026/10/28 1:41:01
+model-00026.safetensors | 527832424 | 2026/10/28 1:41:14
+model-00027.safetensors | 514922112 | 2026/10/28 1:41:43
+model-00028.safetensors | 527832424 | 2026/10/28 1:42:28
+model-00029.safetensors | 527832424 | 2026/10/28 1:42:57
+model-00030.safetensors | 527832424 | 2026/10/28 1:45:07
+model-00031.safetensors | 514922112 | 2026/10/28 1:45:55
+model-00032.safetensors | 527832424 | 2026/10/28 1:46:36
+model-00033.safetensors | 527832424 | 2026/10/28 1:47:12
+model-00034.safetensors | 527832424 | 2026/10/28 1:47:23
+model-00035.safetensors | 514922112 | 2026/10/28 1:47:45
+model-00036.safetensors | 527832424 | 2026/10/28 1:47:57
+model-00037.safetensors | 527832424 | 2026/10/28 1:48:08
+model-00038.safetensors | 527832424 | 2026/10/28 1:48:24
+model-00039.safetensors | 514922112 | 2026/10/28 1:49:31
+.download_c4.log | 6102 | 2026/10/28 1:49:31
+.verify_c4.ps1 | 939 | 2026/10/28 1:51:16
+.coli_analysis.json | 83256 | 2026/10/28 2:11:23
+.coli_usage | 27805 | 2026/10/28 3:21:10
+===robocopy 日志===
+===.ps1 脚本===
+PS1: C:\LoveAI_models\qwen36_i4_gs64\.download_c4.ps1 | 2174 | 10/28/2026 01:35:14
+  $ErrorActionPreference = 'Continue'
+  $dir = 'F:\LoveAI_Portable\LoveAI-v2\models\qwen36_i4_gs64'
+  $base = 'https://hf-mirror.com/Kreuzzelg/qwen36-35b-a3b-colibri-i4-gs64/resolve/main'
+  $log = Join-Path $dir '.download_c4.log'
+  "" | Out-File $log -Encoding utf8
+  function Log($msg) { $line = "[{0}] {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $msg; Add-Content -Path $log -Value $line -Encoding utf8 }
+  
+  $expected = [ordered]@{}
+  $expected['qwen36_meta.json'] = 1702
+  $expected['tokenizer.json'] = 12807982
+  $expected['model-globals.safetensors'] = 2034241832
+  for ($i=18; $i -le 39; $i++) {
+    if ($i -in @(19,23,27,31,35,39)) { $expected["model-{0:d5}.safetensors" -f $i] = 514922112 }
+    else { $expected["model-{0:d5}.safetensors" -f $i] = 527832424 }
+  }
+  
+  function Get-File($name, $expSize) {
+    $url = "$base/$name"
+    $out = Join-Path $dir $name
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    Log "START $name expected=$expSize"
+    $curlOut = & curl.exe -L -sS -C - --retry 8 --retry-delay 5 --connect-timeout 30 -o $out $url 2>&1 | Out-String
+    $code = $LASTEXITCODE
+    $sw.Stop()
+    if (Test-Path $out) { $len = (Get-Item $out).Length } else { $len = -1 }
+    $ok = ($len -eq $expSize)
+    if ($curlOut.Trim().Length -gt 0) { Log "  curl-stderr: $($curlOut.Trim())" }
+    Log "DONE $name exit=$code size=$len expected=$expSize match=$ok elapsedSec=$([int]$sw.Elapsed.TotalSeconds)"
+    return $ok
+  }
+  
+  $results = [ordered]@{}
+  foreach ($name in $expected.Keys) {
+    $exp = $expected[$name]
+    if ((Test-Path (Join-Path $dir $name)) -and ((Get-Item (Join-Path $dir $name)).Length -eq $exp)) {
+      Log "SKIP $name already complete size=$exp"
+      $results[$name] = 'skip-complete'
+      continue
+    }
+    $ok = Get-File $name $exp
+    if (-not $ok) {
+      # retry once more after 10s pause
+      Log "RETRY $name after 10s"
+      Start-Sleep -Seconds 10
+      $ok = Get-File $name $exp
+    }
+    $results[$name] = if ($ok) { 'OK' } else { 'FAIL' }
+  }
+  
+  Log "==== SUMMARY ===="
+  foreach ($k in $results.Keys) { Log ("{0} {1}" -f $k, $results[$k]) }
+  $total = (Get-ChildItem $dir -Filter *.safetensors | Measure-Object -Property Length -Sum).Sum
+  Log "TOTAL safetensors bytes now = $total"
+  Log "DOWNLOAD SCRIPT FINISHED"
+PS1: C:\LoveAI_models\qwen36_i4_gs64\.verify_c4.ps1 | 939 | 10/28/2026 01:51:16
+  $dir = 'F:\LoveAI_Portable\LoveAI-v2\models\qwen36_i4_gs64'
+  $tree = Get-Content (Join-Path $dir '.cache\huggingface\trees\c619aa594ad1e70af82168fb6b4878427896e21c.json') -Raw -Encoding utf8 | ConvertFrom-Json
+  $files = $tree.files
+  $fail = 0; $ok = 0; $missing = @()
+  foreach ($prop in $files.PSObject.Properties) {
+    $name = $prop.Name
+    $exp = [int64]$prop.Value.size
+    $p = Join-Path $dir $name
+    if (-not (Test-Path $p)) { Write-Output "MISSING: $name"; $missing += $name; $fail++; continue }
+    $len = (Get-Item $p).Length
+    if ($len -ne $exp) { Write-Output "SIZE-MISMATCH: $name local=$len expected=$exp"; $fail++ }
+    else { $ok++ }
+  }
+  $sum = (Get-ChildItem $dir -Filter *.safetensors | Measure-Object Length -Sum).Sum
+  Write-Output "OK=$ok FAIL=$fail"
+  Write-Output ("safetensors total bytes = {0}" -f $sum)
+  Write-Output ("file count = {0} (expected {1})" -f (Get-ChildItem $dir -File).Count, ($files.PSObject.Properties.Name.Count + 2))
+===其他json/痕迹===
+JSON: C:\LoveAI_models\qwen36_i4_gs64\.coli_analysis.json | 83256 | 10/28/2026 02:11:23
+JSON: C:\LoveAI_models\qwen36_i4_gs64\.repo_api.json | 2724 | 10/28/2026 01:34:18
+JSON: C:\LoveAI_models\qwen36_i4_gs64\.tree_api.json | 13429 | 10/28/2026 01:34:37
+JSON: C:\LoveAI_models\qwen36_i4_gs64\config.hf.json | 3686 | 10/27/2026 23:22:57
+JSON: C:\LoveAI_models\qwen36_i4_gs64\config.json | 2081 | 10/27/2026 23:22:58
+JSON: C:\LoveAI_models\qwen36_i4_gs64\qwen36_meta.json | 1702 | 10/28/2026 01:35:21
+JSON: C:\LoveAI_models\qwen36_i4_gs64\tokenizer.json | 12807982 | 10/28/2026 01:35:23
+JSON: C:\LoveAI_models\qwen36_i4_gs64\.cache\huggingface\trees\c619aa594ad1e70af82168fb6b4878427896e21c.json | 13827 | 10/27/2026 23:22:56
+JSON: C:\LoveAI_models\qwen36_i4_gs64\.serve\bench_baseline_cpu.json | 244 | 10/28/2026 02:15:31
+JSON: C:\LoveAI_models\qwen36_i4_gs64\.serve\bench_ssd_cap48.json | 238 | 10/28/2026 03:14:25
+JSON: C:\LoveAI_models\qwen36_i4_gs64\.serve\bench_vk_chain4.json | 239 | 10/28/2026 03:21:10
+JSON: C:\LoveAI_models\qwen36_i4_gs64\.serve\chat_result.json | 367 | 10/28/2026 02:06:33
+JSON: C:\LoveAI_models\qwen36_i4_gs64\.serve\chat_result_cold.json | 352 | 10/28/2026 02:05:39
+JSON: C:\LoveAI_models\qwen36_i4_gs64\.serve\decision.json | 80 | 10/28/2026 01:58:15

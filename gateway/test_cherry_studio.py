@@ -35,7 +35,7 @@ try:
         try:
             if win.ClassName == "Chrome_WidgetWin_1" and win.Name:
                 windows.append(win.Name)
-        except:
+        except Exception:
             pass
     print(f"  找到{len(windows)}个Chrome窗口:")
     for w in windows[:10]:

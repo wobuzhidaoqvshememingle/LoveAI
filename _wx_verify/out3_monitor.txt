@@ -1,0 +1,12 @@
+import_ok module=services.wechat_realtime_monitor cls=WeChatRealtimeMonitor
+[PASS] ctor_polling 
+[PASS] polling_running_after_2.5s mode=polling
+[PASS] polling_stopped_after_stop 
+[PASS] watchdog_empty_running mode=watchdog
+[PASS] watchdog_empty_stopped 
+watch_file=E:\xwechat_files\wxid_01ahr1ba97o722_90eb\db_storage\message\message_0.db
+[PASS] watchdog_rodb_running 
+[PASS] watchdog_rodb_stopped 
+[PASS] watchdog_rodb_untouched size_before=73400320 size_after=73400320
+SUMMARY total=8 fail=0 failed=[]
+DONE

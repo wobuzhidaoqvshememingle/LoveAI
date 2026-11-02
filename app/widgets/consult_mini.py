@@ -10,7 +10,7 @@ import os
 import logging
 
 from PySide6.QtCore import Qt, QPoint, QThread, Signal
-from PySide6.QtGui import QMouseEvent
+from PySide6.QtGui import QMouseEvent, QTextCursor
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QComboBox, QTextEdit,
@@ -62,6 +62,7 @@ class ConsultMini(QWidget):
         self._signals = get_signals()
         self._drag_pos: QPoint | None = None
         self._thread: _ConsultThread | None = None
+        self._thinking_start: int = -1   # B-32: "思考中…"占位块的起始位置
 
         self.setWindowFlags(
             Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
@@ -175,17 +176,49 @@ class ConsultMini(QWidget):
             self._history.append("<p style='color:#ef5350'>（上一条还在思考中…）</p>")
             return
 
+        # B-32: 立刻 append 一条"AI 思考中…"占位，done 到达时替换
+        cursor = self._history.textCursor()
+        cursor.movePosition(QTextCursor.End)
+        self._thinking_start = cursor.position()
+        self._history.append(
+            "<p style='color:#b0b0c0'><b>AI:</b> <i>思考中…</i></p>"
+        )
+        self._history.verticalScrollBar().setValue(
+            self._history.verticalScrollBar().maximum()
+        )
+
         self._thread = _ConsultThread(self._facade, text, mode, self)
         self._thread.finished.connect(self._on_consult_done)
         self._thread.start()
 
     def _on_consult_done(self, result: dict) -> None:
+        # B-32: 先把"思考中…"占位块删掉，再 append 真正回复
+        self._remove_thinking_placeholder()
         if result.get("ok"):
             data = result.get("data") or {}
             answer = data.get("answer") or data.get("reply") or str(data)
             self._history.append(f"<p style='color:#a0d0a0'><b>AI:</b> {answer}</p>")
         else:
             self._history.append(f"<p style='color:#ef5350'><b>错误:</b> {result.get('error','')}</p>")
+        self._history.verticalScrollBar().setValue(
+            self._history.verticalScrollBar().maximum()
+        )
+
+    def _remove_thinking_placeholder(self) -> None:
+        """B-32: 删除"AI 思考中…"占位块。"""
+        if self._thinking_start < 0:
+            return
+        try:
+            cursor = self._history.textCursor()
+            doc_len = self._history.document().characterCount()
+            start = max(0, min(self._thinking_start, doc_len))
+            cursor.setPosition(start)
+            cursor.movePosition(QTextCursor.End, QTextCursor.KeepAnchor)
+            cursor.removeSelectedText()
+        except Exception:
+            logger.debug("删除思考中占位失败", exc_info=True)
+        finally:
+            self._thinking_start = -1
 
     # ------------------------------------------------------------------ #
     # 整窗拖拽

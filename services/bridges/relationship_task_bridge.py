@@ -53,6 +53,8 @@ class RelationshipTaskBridge(Bridge):
             ev.NPC_STANCE_CHANGED,
             ev.NPC_FACTION_UPDATED,
             ev.FAMILY_CONTEXT_UPDATED,
+            # R3.3-79 深化补充：NPC 重要事件 → 派生软任务（事件驱动整张网联动）
+            "NPC_EVENT_OCCURRED",
         ]
 
     def translate_in(self, data: dict):
@@ -73,6 +75,9 @@ class RelationshipTaskBridge(Bridge):
             return {"dir": "npc_meta", "person_id": pid, "kind": "factions", "data": data}
         if et == ev.FAMILY_CONTEXT_UPDATED:
             return {"dir": "npc_meta", "person_id": pid, "kind": "family", "data": data}
+        # R3.3-79 深化补充：NPC 重要事件 → 事件驱动派生子任务
+        if et == "NPC_EVENT_OCCURRED":
+            return {"dir": "event_to_task", "person_id": pid, "event": data}
         return None
 
     def constrain(self, translated):
@@ -223,6 +228,38 @@ class RelationshipTaskBridge(Bridge):
 
             return acted or len(influential) > 0  # 有影响即算一次联动（去重返回 None 也认）
 
+        # ---- R3.3-79 深化补充：事件驱动 → 派生软任务 ----
+        if t["dir"] == "event_to_task":
+            evt = t.get("event") or {}
+            etype = evt.get("event_type", "")
+            etitle_raw = evt.get("title", "")
+            # 事件类型 → 中性策略提示模板（与 graph 层一致）
+            _EVENT_TASK_MAP = {
+                "friend_breakup": "闺蜜刚分手：她注意力被分走，回复慢是正常的，别频繁约，等她忙完这阵",
+                "ex_exposure": "前任仍在纠缠：保持边界，不纠缠不降质，稳住自身节奏",
+                "parents_pressure": "她家人催婚升级：不冒进，不替她做决定，做稳定的存在",
+                "emotion_crisis": "她近期情绪低落：多倾听少建议，给空间不施压",
+            }
+            title = _EVENT_TASK_MAP.get(etype)
+            if not title:
+                # 其他事件类型：用事件标题做中性提示
+                if etitle_raw:
+                    title = "近期事件：" + etitle_raw + "——关注动态，调整节奏，不冒进"
+                else:
+                    return False
+            npc_name = evt.get("npc_name") or ""
+            nid = self._nid_by_name(npc_name)
+            acted = self._soft_task(pid, title, f"bridge_event_{etype}", 2.0,
+                                    npc_name=npc_name or None, nid=nid)
+            # 记录最近事件到观测
+            if not hasattr(self, "_recent_events"):
+                self._recent_events = []
+            self._recent_events.append({
+                "event_type": etype, "title": etitle_raw,
+                "npc_name": npc_name, "timestamp": evt.get("timestamp", 0),
+            })
+            return acted or bool(title)
+
         # 方向 B：任务完成 → 回写星图（中心对象节点亲密度上涨）
         try:
             # ---- R3.3-79：按 title 匹配方向 A 创建的任务 → 回写对应 NPC 立场 ----
@@ -272,10 +309,11 @@ class RelationshipTaskBridge(Bridge):
 
     # ------------------------------------------------------------------ #
     def network_summary(self) -> dict:
-        """可观测：本桥最近一次 NPC 影响、已派生任务数、立场变化与最新派系。"""
+        """可观测：本桥最近一次 NPC 影响、已派生任务数、立场变化、最新派系与最近事件。"""
         return {
             "last_influence": self.last_influence,
             "created_tasks": len(self._created),
             "last_stance_changes": list(self._last_stance_changes),
             "last_factions": self._last_factions,
+            "recent_events": list(getattr(self, "_recent_events", [])),
         }

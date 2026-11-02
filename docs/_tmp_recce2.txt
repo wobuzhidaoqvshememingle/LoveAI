@@ -1,0 +1,105 @@
+=== persona 文件时间与头部 ===
+services\persona_analyzer.py | 10-23 19:32 | 257651B
+"""
+人物心理画像分析器
+从头到尾分析聊天记录，结合心理学框架生成人物画像。
+
+口径约定（P1，2026-10-13）：
+  - 撤回消息（chat_messages.is_withdrawn=1，微信 <sysmsg type="revokemsg"> 系统通知）：
+    不携带对话语义，不参与任何情感/关键词/冲突/修复分析；message_count 仍保留全量入库数，
+    情感分析走非撤回子集，撤回消息单独计为 withdrawn_count。
+  - 关键指标口径文档化：profile.metric_definitions 为 relationship_satisfaction 与
+    conflict_repair 各挂 definition/basis/confidence/note，不留裸奔数字。
+  - 冲突修复率窗口：repair_window_days 默认 3 天（可配置），冲突词表/修复词表可注入。
+"""
+import re
+import logging
+from typing import Optional
+---
+services\personality_strategy.py | 10-13 01:39 | 37912B
+# -*- coding: utf-8 -*-
+"""
+LoveAI v2.0 - 人格倾向识别与策略适配（14 种）
+
+把"人格类型"从硬编码标签升级为"基于画像特征自动推断的倾向评分"：
+  - 从 21 维画像中抽取可观测信号（依恋三维 / CBT 认知扭曲 / 防御性沟通 /
+    黑暗三角 / 情绪模式 / 冲突风格 / 边界 / 自我分化 / 信任度 / pua_score）；
+  - 每种人格倾向是一组"加权特征签名"，命中越多、分越高；
+  - 输出是"表现出 XX 倾向"，不是医学诊断。
+
+覆盖（与 knowledge/disciplines/psychology/personality_types.md 对齐）：
+  A 簇：偏执 PPD / 分裂样 schizoid / 分裂型 schizotypal
+  B 簇：反社会 ASPD / 边缘 BPD / 表演 HPD / 自恋 NPD
+  C 簇：回避 AvPD / 依赖 DPD / 强迫 OCPD
+  常见特质：抑郁 depressive / 被动攻击 passive_aggressive / 高敏感 hsp / 述情障碍 alexithymia
+---
+services\six_layer_persona.py | 10-10 06:34 | 13922B
+# -*- coding: utf-8 -*-
+"""LoveAI v2.0 - 六层人格画像结构（R3.3-45）。
+
+设计：
+  - 从表层到深层六层：表层印象 / 行为模式 / 情绪模式 / 依恋类型 / 价值观与底线 / 核心自我。
+  - 越表层越易变、证据来得快；越深层越难改、证据要攒。
+  - 与 persona_analyzer.py 对接：不重写它，只加 `to_six_layer(persona_result)` 转换函数，
+    把 persona_analyzer 的 17 维输出重新挂到六层上。
+  - writable_to_memory：L4/L5/L6 进 world_info（长期、稳定、要写进记忆），
+    L1/L2/L3 进 vector（短期、易变、做语义检索）。
+"""
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass, field
+---
+services\loveai_gpt\python\llm_router.py | 10-27 22:31 | 11838B
+# -*- coding: utf-8 -*-
+"""
+llm_router.py — MoneyPrinterTurbo 借鉴模块3：Provider 统一路由
+
+统一入口：根据 providers.toml 注册的 provider，按健康状态选最优调用。
+与现有 free_model_router 的关系：free_model_router 是免费池路由，
+本模块是完整 provider 网关（含本地 GGUF / Ollama / 云端）。
+"""
+import json
+import os
+from pathlib import Path
+from dataclasses import dataclass, field
+try:
+    import tomllib
+except ImportError:  # py3.10 及以下
+---
+services\loveai_gpt\python\honcho_user_profile.py | 10-27 22:13 | 5220B
+# -*- coding: utf-8 -*-
+"""
+honcho_user_profile.py — Hermes 借鉴模块2：Honcho 用户建模闭环
+
+重要互动后（吵架/表白/约会/冲突）自动更新用户画像。
+画像字段：情绪基线、回避/焦虑倾向、雷区清单、偏好话术、互动频率统计。
+新对话开始时 top-k 召回相关历史画像注入 prompt。
+
+产物：
+- data/honcho_profile.json（用户画像主文件）
+- data/honcho_memory_index.jsonl（互动事件索引）
+"""
+import json
+from dataclasses import dataclass, field, asdict
+from pathlib import Path
+---
+=== 顶层 services 新文件（10/28）===
+
+Name                                  t           Length
+----                                  -           ------
+hf_ssh_channel.py                     10-28 14:31   8061
+direction_compass.py                  10-28 14:34  33143
+deception_detector.py                 10-28 14:39  72901
+identity_state.py                     10-28 15:52   8170
+memory_service.py                     10-28 15:59  65667
+affect_definer.py                     10-28 16:02  15671
+safety_filter.py.bak_20261028         10-28 16:42  19119
+chat_style_enhancer.py                10-28 16:46  10463
+safety_filter.py.bak_20261028_evasion 10-28 16:46  19729
+safety_filter.py                      10-28 17:49  23214
+game_system.py                        10-28 17:56   7430
+llm_gateway.py                        10-28 17:58  82374
+chat_assist.py                        10-28 19:32   3780
+
+

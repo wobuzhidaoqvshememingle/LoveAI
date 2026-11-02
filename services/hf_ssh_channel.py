@@ -20,6 +20,8 @@ LoveAI v2 - R3.3-42 HuggingFace 公开 SSH 聊天通道（占位/已探测不可
 结论：**当前网络下这两个域名根本没有开放的 SSH 聊天入口**（HuggingFace 官方
 未公开提供 ssh 到 chat 的服务；``huggingface.co`` 主站 HTTP 也在 6s 内超时）。
 
+2026-10-28 核实：ssh chat.hf.co 实测 exit 255，通道不可用，保持占位禁用。
+
 因此本模块按需求写成 **disabled 占位实现**：
     * 类 :class:`HFSSHChannel` 对外保留 ``chat()`` 接口；
     * ``chat()`` 在 disabled 状态下直接 :class:`RuntimeError`，不静默假答；

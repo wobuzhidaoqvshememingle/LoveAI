@@ -1,0 +1,26 @@
+../../bin/pipmaster.exe,sha256=YnsN5Nca82uGmvdZqM5x-IVO1Za1mMLlPgQzC3cyFe8,120597
+C:/Users/87433/AppData/Local/Doubao/User Data/sandbox_runtime/.cache/python/pyc-cache/Temp/pip-target-b9ytsspc/lib/python/pipmaster/__init__.cpython-313.pyc,,
+C:/Users/87433/AppData/Local/Doubao/User Data/sandbox_runtime/.cache/python/pyc-cache/Temp/pip-target-b9ytsspc/lib/python/pipmaster/async_package_manager.cpython-313.pyc,,
+C:/Users/87433/AppData/Local/Doubao/User Data/sandbox_runtime/.cache/python/pyc-cache/Temp/pip-target-b9ytsspc/lib/python/pipmaster/backends.cpython-313.pyc,,
+C:/Users/87433/AppData/Local/Doubao/User Data/sandbox_runtime/.cache/python/pyc-cache/Temp/pip-target-b9ytsspc/lib/python/pipmaster/cli/__init__.cpython-313.pyc,,
+C:/Users/87433/AppData/Local/Doubao/User Data/sandbox_runtime/.cache/python/pyc-cache/Temp/pip-target-b9ytsspc/lib/python/pipmaster/cli/main.cpython-313.pyc,,
+C:/Users/87433/AppData/Local/Doubao/User Data/sandbox_runtime/.cache/python/pyc-cache/Temp/pip-target-b9ytsspc/lib/python/pipmaster/convenience.cpython-313.pyc,,
+C:/Users/87433/AppData/Local/Doubao/User Data/sandbox_runtime/.cache/python/pyc-cache/Temp/pip-target-b9ytsspc/lib/python/pipmaster/core.cpython-313.pyc,,
+C:/Users/87433/AppData/Local/Doubao/User Data/sandbox_runtime/.cache/python/pyc-cache/Temp/pip-target-b9ytsspc/lib/python/pipmaster/factories.cpython-313.pyc,,
+C:/Users/87433/AppData/Local/Doubao/User Data/sandbox_runtime/.cache/python/pyc-cache/Temp/pip-target-b9ytsspc/lib/python/pipmaster/portable_python.cpython-313.pyc,,
+pipmaster-1.2.2.dist-info/INSTALLER,sha256=zuuue4knoyJ-UwPPXg8fezS7VCrXJQrAP7zeNuwvFQg,4
+pipmaster-1.2.2.dist-info/METADATA,sha256=OeRYso5oJX9acA5__NqwVmWNz9YQ3y_Wg_hdPb38sfc,13838
+pipmaster-1.2.2.dist-info/RECORD,,
+pipmaster-1.2.2.dist-info/WHEEL,sha256=mOdXR9C3wMVov7cSY8PY-XCzo3SmmWCHvGQr5csJoao,91
+pipmaster-1.2.2.dist-info/entry_points.txt,sha256=uP2OVaMKbZ14z-l_o9nuAX80jRoL_KwhZvbWEaboYho,54
+pipmaster-1.2.2.dist-info/licenses/LICENSE,sha256=HrhfyXIkWY2tGFK11kg7vPCqhgh5DcxleloqdhrpyMY,11558
+pipmaster-1.2.2.dist-info/top_level.txt,sha256=zhMNQKOEMOKmfWczp5Sd-ISQ1egSg1l8AUjXwrrcIDU,10
+pipmaster/__init__.py,sha256=Jy3KICoSknt6P28paQAIkLZ9hzVBVZFKmdiYUCLO3F8,3266
+pipmaster/async_package_manager.py,sha256=U_CqjwlsQKrPMZy5SsxA4huAGtODfPBK3q4n1cA5Mno,22783
+pipmaster/backends.py,sha256=vINkRWZ0Pckz-mEg1gmGcdsJhgoC7YARSBOgGSDJdA0,7645
+pipmaster/cli/__init__.py,sha256=SCIcTdOvfEkrZd1doOtOnvCj8PmdRuXu18YYJQxfFrs,24
+pipmaster/cli/main.py,sha256=4axiynm_rjcQBvZ4tTCqiiCZrZF_wn9RnyTA3KJCoyM,21225
+pipmaster/convenience.py,sha256=YrDwZsdO_jm8lUMb5F0H_o-d0iqfi6eu3JG-5OHmsPY,11551
+pipmaster/core.py,sha256=l1WHdwIJxfLyc2pJffeZHgEh72eZ9dTJZt7uoZkiRy8,40279
+pipmaster/factories.py,sha256=aQwj_nUhn6S49Rq2ZOsI4PEZiN9b0mXLQdbM0AxkujY,5051
+pipmaster/portable_python.py,sha256=d9b4FM3gflFMrKWDob4pW8WL1XZr1pbx2CNqlqXkJHA,9654

@@ -4,25 +4,25 @@
     <meta charset="UTF-8">
     <title>LoveAI 代聊</title>
     <style>
-        /* 方案B Raycast 毛玻璃：珊瑚红强调 + 半透明深底 + backdrop blur */
+        /* 方案B Raycast 毛玻璃：暖琥珀强调 + 半透明暖棕灰底 + backdrop blur */
         :root {
-            --bg-primary: rgba(18, 16, 14, 0.55);
-            --bg-secondary: rgba(26, 23, 20, 0.55);
-            --bg-card: rgba(34, 29, 24, 0.55);
-            --bg-hover: rgba(42, 36, 29, 0.6);
-            --text-primary: #e8dcc4;
-            --text-secondary: #a89880;
-            --text-muted: #6b5f4d;
-            --gold-primary: #ff6363;
-            --gold-light: #ff8a8a;
-            --gold-dark: #d64545;
+            --bg-primary: rgba(24, 20, 16, 0.55);
+            --bg-secondary: rgba(32, 27, 21, 0.55);
+            --bg-card: rgba(42, 35, 28, 0.55);
+            --bg-hover: rgba(54, 45, 35, 0.6);
+            --text-primary: #e8d5b0;
+            --text-secondary: #b8a284;
+            --text-muted: #8a7a60;
+            --gold-primary: #c8893f;
+            --gold-light: #d4a05a;
+            --gold-dark: #b87333;
             --border-color: rgba(255, 255, 255, 0.08);
-            --border-gold: rgba(255, 99, 99, 0.2);
+            --border-gold: rgba(200, 137, 63, 0.25);
             --emotion-positive: #4ade80;
             --emotion-neutral: #fbbf24;
             --emotion-negative: #f87171;
-            --emotion-implied: #c084fc;
-            --gradient-gold: linear-gradient(135deg, #ff8a8a 0%, #ff6363 50%, #d64545 100%);
+            --emotion-implied: #d4a05a;
+            --gradient-gold: linear-gradient(135deg, #d4a05a 0%, #c8893f 50%, #b87333 100%);
         }
         * { margin: 0; padding: 0; box-sizing: border-box; }
         html, body {
@@ -223,18 +223,18 @@
                 candidates.slice(0, 3).forEach(function (text, idx) {
                     var card = document.createElement('div');
                     card.style.cssText = (
-                        'flex:1;min-width:0;background:rgba(18,16,14,0.55);border-left:2px solid #ff6363;'
+                        'flex:1;min-width:0;background:rgba(24,20,16,0.55);border-left:2px solid #c8893f;'
                         + 'border-radius:6px;padding:4px;display:flex;flex-direction:column;gap:2px;'
                     );
                     var head = document.createElement('div');
-                    head.style.cssText = 'font-size:10px;color:#ff6363;font-weight:600;';
+                    head.style.cssText = 'font-size:10px;color:#c8893f;font-weight:600;';
                     head.textContent = '候选' + (idx + 1);
                     var body = document.createElement('div');
-                    body.style.cssText = 'font-size:11px;line-height:1.4;color:#e8dcc4;white-space:pre-wrap;word-break:break-word;flex:1;';
+                    body.style.cssText = 'font-size:11px;line-height:1.4;color:#e8d5b0;white-space:pre-wrap;word-break:break-word;flex:1;';
                     body.textContent = text;
                     var btn = document.createElement('button');
                     btn.textContent = '用这条';
-                    btn.style.cssText = 'padding:2px;border:none;border-radius:6px;cursor:pointer;background:rgba(42,36,29,0.6);color:#ff8a8a;font-size:10px;';
+                    btn.style.cssText = 'padding:2px;border:none;border-radius:6px;cursor:pointer;background:rgba(54,45,35,0.6);color:#d4a05a;font-size:10px;';
                     btn.onclick = function () { window._reply = text; addDanmaku('已选中候选' + (idx + 1), 'info'); };
                     card.appendChild(head);
                     card.appendChild(body);

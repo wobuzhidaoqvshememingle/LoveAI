@@ -52,6 +52,15 @@ let driverLogStream = null;
 let gpuInfo = null;           // 启动时检测结果 {gpu,vram_mb,tier,hint}
 let driverState = 'idle';     // idle|starting|ready|error|exited
 
+// B-17：驱动异常退出指数退避重试
+//   运行期退出（非主动 stopLocalDriver）按 5s / 15s / 30s 重试 3 次；
+//   3 次都失败才放弃并 broadcastDriverState('error')。
+let driverStopping = false;   // 主动退出标志（before-quit / 切 off），true 时 exit 不重试
+let driverRetryCount = 0;
+let driverRetryTimer = null;
+const DRIVER_RETRY_DELAYS_MS = [5000, 15000, 30000];
+const DRIVER_HEALTHY_AFTER_MS = 15000; // spawn 后 15s 没崩 = 健康，下次异常重新计数
+
 /* ==================== 路径解析 ==================== */
 
 /** 把 config 里的相对路径解析成绝对路径（相对 LoveAI-v2 项目根） */
@@ -147,6 +156,9 @@ function startLocalDriver() {
   const cfg = readConfig();
   if (cfg.mode !== 'local') return;
 
+  // B-17：进入启动流程视为非主动退出
+  driverStopping = false;
+
   const py = resolveDhRel(cfg.local && cfg.local.python);
   const driver = resolveDhRel(cfg.local && cfg.local.driver);
   const photo = resolveDhRel(cfg.local && cfg.local.photo);
@@ -169,9 +181,12 @@ function startLocalDriver() {
   console.log('[dh] spawn 本地驱动:', py, args.join(' '));
   broadcastDriverState('starting', { port });
 
+  // B-03：打包态 DH_DIR 在 app.asar 虚拟目录，cwd 必须用 toRealPath 解包后的真实路径，
+  // 否则 spawn 直接 ENOENT。
+  const realCwd = toRealPath(DH_DIR);
   try {
     driverChild = spawn(py, args, {
-      cwd: DH_DIR,
+      cwd: realCwd,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -180,6 +195,11 @@ function startLocalDriver() {
     broadcastDriverState('error', { reason: 'spawn 失败: ' + e.message });
     return;
   }
+
+  // B-17：启动后观察 15s，没崩视为健康；下次异常退出重新从第 1 次退避开始计数
+  setTimeout(() => {
+    if (driverChild) driverRetryCount = 0;
+  }, DRIVER_HEALTHY_AFTER_MS);
 
   // 日志落盘：打包态 DH_DIR 在 app.asar 内写不进，统一落用户数据目录
   try {
@@ -203,15 +223,41 @@ function startLocalDriver() {
   });
 
   driverChild.on('exit', (code, signal) => {
-    console.warn('[dh] 驱动进程退出 code=%s signal=%s（应用运行期 = 异常，回落 2D）', code, signal);
+    console.warn('[dh] 驱动进程退出 code=%s signal=%s（应用运行期 = 异常）', code, signal);
     driverChild = null;
     if (driverLogStream) { try { driverLogStream.end(); } catch (e) {} driverLogStream = null; }
-    broadcastDriverState('exited', { code, signal });
+
+    // B-17：主动退出（before-quit / 切 off）不重试
+    if (driverStopping) {
+      broadcastDriverState('exited', { code, signal, intentional: true });
+      return;
+    }
+
+    // B-17：指数退避重试 3 次（5s / 15s / 30s），3 次都失败才放弃
+    if (driverRetryCount < DRIVER_RETRY_DELAYS_MS.length) {
+      const delay = DRIVER_RETRY_DELAYS_MS[driverRetryCount];
+      driverRetryCount++;
+      console.warn('[dh] 驱动异常退出，%dms 后第 %d/%d 次重试', delay, driverRetryCount, DRIVER_RETRY_DELAYS_MS.length);
+      broadcastDriverState('retrying', { attempt: driverRetryCount, delayMs: delay, code, signal });
+      if (driverRetryTimer) clearTimeout(driverRetryTimer);
+      driverRetryTimer = setTimeout(() => {
+        driverRetryTimer = null;
+        startLocalDriver();
+      }, delay);
+    } else {
+      console.error('[dh] 驱动连续 %d 次退出，放弃重试，保持 2D', DRIVER_RETRY_DELAYS_MS.length);
+      broadcastDriverState('error', { reason: '驱动连续异常退出，已放弃重试', code, signal });
+    }
   });
 }
 
 /** 杀掉驱动子进程（退出/切 off 时调），保证无孤儿进程 */
 function stopLocalDriver() {
+  // B-17：主动停止，禁止 exit 回调里重试
+  driverStopping = true;
+  if (driverRetryTimer) { clearTimeout(driverRetryTimer); driverRetryTimer = null; }
+  driverRetryCount = 0;
+
   if (driverChild) {
     try {
       // Windows 下 spawn 出来的 python 子进程，kill 父进程不一定带走子进程树；
@@ -249,7 +295,8 @@ async function cloudGenerate(audioUrl) {
     const args = ['cloud/client.py', 'verify', '--video', product];
     let child;
     try {
-      child = spawn(py, args, { cwd: DH_DIR, windowsHide: true });
+      // B-03：cwd 用 toRealPath 解包后的真实路径，避免打包态 asar 虚拟目录 ENOENT
+      child = spawn(py, args, { cwd: toRealPath(DH_DIR), windowsHide: true });
     } catch (e) {
       resolve({ ok: false, reason: 'spawn client 失败: ' + e.message });
       return;

@@ -1,0 +1,10 @@
+﻿=== 第五轮 8 个神经科学/进化机制测试 ===
+
+[33] dopamine: 92秒延迟
+[34] entropy: 衰减=14点
+[35] mirror: 同步=短句
+[36] habituation(goodness=90): 波动
+[37] gender: 通用策略
+[38] positive_loop: in=0 trend=1
+[39] growth: 我们一起走过来了
+[40] deinhibition: 能跟你吵架说明我信任你

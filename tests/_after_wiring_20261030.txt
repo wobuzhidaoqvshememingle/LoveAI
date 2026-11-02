@@ -1,0 +1,95 @@
+........................................................................ [  3%]
+...............................................F........................ [  6%]
+........................................................................ [  9%]
+........................................................................ [ 12%]
+........................................................................ [ 15%]
+........................................................................ [ 18%]
+.........................................................F.FF........... [ 22%]
+........................................................................ [ 25%]
+........................................................................ [ 28%]
+........................................................................ [ 31%]
+.....F.................................................................. [ 34%]
+........................................................................ [ 37%]
+...............F.............................................F [ 40%]
+FFFFF..............F..........F.....FF.....F.FFFFFFF.F..F............... [ 43%]
+.........F....F..F.............F........................................ [ 47%]
+....................................................................F... [ 50%]
+........................................................................ [ 53%]
+........................................................................ [ 56%]
+........................................................................ [ 59%]
+..............................................F......................... [ 62%]
+........................................................................ [ 66%]
+........................................................................ [ 69%]
+........................................................................ [ 72%]
+........................................................................ [ 75%]
+.................................................F............. [ 78%]
+.....F........................................... [ 80%]
+........................................................................ [ 83%]
+.................................................................. [ 86%]
+........................................................................ [ 89%]
+........................................................................ [ 92%]
+........................................................................ [ 96%]
+........................................................................ [ 99%]
+..................                                                       [100%]
+============================== warnings summary ===============================
+tests/test_affection_engine.py: 61 warnings
+tests/test_affection_reasoning.py: 6 warnings
+tests/test_benchmark_smoke.py: 1 warning
+tests/test_bridges.py: 12 warnings
+tests/test_loyalty_engine.py: 18 warnings
+tests/test_r3379_npc_bridge.py: 2 warnings
+tests/test_r3379_prod_shape.py: 2 warnings
+  F:\LoveAI_Portable\LoveAI-v2\services\affection_engine.py:430: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    days = (datetime.utcnow() - first_dt).days
+
+tests/test_affection_engine.py::TestAffectionEngineV3::test_18_decay_only_above_50
+tests/test_loyalty_engine.py::TestLoyaltyStorage::test_10_loyalty_independent_decay
+tests/test_loyalty_engine.py::TestLoyaltyStorage::test_11_low_loyalty_no_auto_recover
+  F:\LoveAI_Portable\LoveAI-v2\services\affection_engine.py:1167: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    days_silent = (datetime.utcnow() - last_dt).days
+
+tests/test_portrait_generator.py::TestPortraitGenerator::test_hash_of_generated_image
+  F:\LoveAI_Portable\LoveAI-v2\services\portrait_generator.py:76: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+    pixels = list(small.getdata())
+
+tests/test_snapshot_valve.py::TestSnapshotValve::test_loss_index_validation
+  F:\LoveAI_Portable\LoveAI-v2\.venv\Lib\site-packages\chromadb\telemetry\opentelemetry\__init__.py:128: DeprecationWarning: 'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16; use inspect.iscoroutinefunction() instead
+    if asyncio.iscoroutinefunction(f):
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/test_architecture_consistency.py::test_deception_risk_aligned_with_suspicion_chain
+FAILED tests/test_cooldown_table.py::TestRouterCooldownWiring::test_429_uses_backoff_not_cooldown
+FAILED tests/test_cooldown_table.py::TestRouterCooldownWiring::test_cooled_model_skipped
+FAILED tests/test_cooldown_table.py::TestRouterCooldownWiring::test_success_clears_cooling
+FAILED tests/test_e2e_full_chain.py::TestE2EFullChain::test_full_chain - Asse...
+FAILED tests/test_free_key_channels.py::TestKeyWithWhitelistEntersPool::test_whitelisted_candidate_is_really_called
+FAILED tests/test_free_model_router_resilience.py::TestResilience::test_401_permanently_disables
+FAILED tests/test_free_model_router_resilience.py::TestResilience::test_429_exponential_backoff
+FAILED tests/test_free_model_router_resilience.py::TestResilience::test_5xx_enters_cooldown
+FAILED tests/test_free_model_router_resilience.py::TestResilience::test_cooldown_expires_then_selectable
+FAILED tests/test_free_model_router_resilience.py::TestResilience::test_probe_all_dead_not_selected
+FAILED tests/test_free_model_router_resilience.py::TestResilience::test_success_clears_cooldown
+FAILED tests/test_free_router_kernel.py::TestPenaltyTable::test_429_penalty_sinks_channel_then_decays_back
+FAILED tests/test_free_router_kernel.py::TestFourDimLimit::test_rpm_cap_skips_whole_provider_and_falls_through
+FAILED tests/test_free_router_kernel.py::TestCooldown429Escalation::test_router_escalates_after_backoff_exhausted
+FAILED tests/test_free_router_kernel.py::TestCooldown429Escalation::test_second_429_escalates_to_10min
+FAILED tests/test_free_router_kernel.py::TestStickySession::test_single_turn_never_creates_sticky
+FAILED tests/test_free_router_kernel.py::TestStickySession::test_sticky_prefers_previous_model_but_not_enforced
+FAILED tests/test_free_router_kernel.py::TestSkipSetAndRetryBudget::test_401_not_retried_and_permanently_disabled
+FAILED tests/test_free_router_kernel.py::TestSkipSetAndRetryBudget::test_403_also_not_retried
+FAILED tests/test_free_router_kernel.py::TestSkipSetAndRetryBudget::test_429_retries_same_model_before_switching
+FAILED tests/test_free_router_kernel.py::TestSkipSetAndRetryBudget::test_chain_retry_budget_is_20_attempts
+FAILED tests/test_free_router_kernel.py::TestSkipSetAndRetryBudget::test_failed_model_is_not_retried_within_same_call
+FAILED tests/test_free_router_kernel.py::TestSkipSetAndRetryBudget::test_network_error_switches_candidate
+FAILED tests/test_free_router_kernel.py::TestSkipSetAndRetryBudget::test_timeout_switches_candidate
+FAILED tests/test_free_router_kernel.py::TestSnapshotAndFailClosed::test_routed_via_matches_provider_and_model
+FAILED tests/test_free_router_price_gate.py::TestNvidiaBranch::test_whitelist_admits_the_same_candidate_and_it_is_really_called
+FAILED tests/test_free_router_price_gate.py::TestCustomBranch::test_whitelist_admits_the_same_candidate_and_it_is_really_called
+FAILED tests/test_free_router_price_gate.py::TestConfigurableLocalEndpointLeak::test_whitelist_admits_a_remote_based_builtin_source
+FAILED tests/test_free_router_price_gate.py::TestSnapshotExposesWhitelist::test_mode_whitelist_reflects_a_single_trusted_channel_in_channels
+FAILED tests/test_llm_gateway_sticky_passthrough.py::TestPassthroughAndSticky::test_second_call_with_same_history_prefers_same_channel
+FAILED tests/test_numeric_honesty.py::TestUiWording::test_no_success_rate_in_ui_sources
+FAILED tests/test_runtime_paths_frozen.py::test_frozen_paths_resolve_to_writable_install_dir
+FAILED tests/test_safety_filter.py::TestChatWithSafety::test_cloud_accepted
+34 failed, 2240 passed, 107 warnings, 48 subtests passed in 437.51s (0:07:17)

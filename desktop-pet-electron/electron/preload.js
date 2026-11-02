@@ -40,17 +40,15 @@ contextBridge.exposeInMainWorld('petAPI', {
   /** 设置/取消置顶 */
   setAlwaysOnTop: (on) => ipcRenderer.send('window:setAlwaysOnTop', on),
 
-  /** 设置窗口整体透明度 0.1 ~ 1.0 */
+  /** 设置窗口整体透明度 0.1 ~ 1.0（P1-6：已弃用，不推荐调用，保留向后兼容） */
   setOpacity: (opacity) => ipcRenderer.send('window:setOpacity', opacity),
 
-  /** 切换沉浸式模式（全屏暗色 vs 角落小窗） */
-  setImmersive: (on) => ipcRenderer.send('window:setImmersive', on),
+  /** P0-1：开关鼠标穿透。enabled=true 时全窗口穿透（可点穿到桌面图标），
+   *  renderer 检测到鼠标落在角色像素上时传 false 切回可交互。 */
+  setClickThrough: (enabled) => ipcRenderer.send('window:setClickThrough', !!enabled),
 
-  /** 监听沉浸式模式切换 */
-  onImmersiveChanged: (callback) => {
-    if (typeof callback !== 'function') return;
-    ipcRenderer.on('immersive:changed', (_event, on) => callback(on));
-  },
+  /** P0-5：在指定屏幕坐标 (x, y) 弹出桌宠右键菜单 */
+  showContextMenu: (x, y) => ipcRenderer.send('window:showContextMenu', x, y),
 
   // ==================== 托盘命令 ====================
   /**
@@ -89,5 +87,14 @@ contextBridge.exposeInMainWorld('petAPI', {
   onDhDriverState: (callback) => {
     if (typeof callback !== 'function') return;
     ipcRenderer.on('dh:driverState', (_event, info) => callback(info));
-  }
+  },
+
+  /** B-16：数字人模式切换后由渲染端 confirm 触发主进程 relaunch + exit */
+  relaunchApp: () => ipcRenderer.invoke('app:relaunch'),
+
+  /** B-34：主进程首次放行麦克风权限时弹一次 toast */
+  onMicToast: (callback) => {
+    if (typeof callback !== 'function') return;
+    ipcRenderer.on('mic-toast', (_event, info) => callback(info));
+  },
 });

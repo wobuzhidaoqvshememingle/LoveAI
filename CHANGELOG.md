@@ -577,7 +577,7 @@
 - 自动降级链：L3→L2→L1→规则兜底；复杂度自动判断(问候短句→L1/日常→L2/复杂长文→L3)
 - LoRA适配器管理：list/select/get_current，支持 loveai-core/v2/v2-new/finetuned 四套切换
 - 训练数据收集：mark_good_reply→training_data表，get_training_stats，export_training_data导出JSONL
-- 模型文件从 D:\LoveAI\models 迁移：smollm2 ONNX+tokenizer、Qwen2.5 safetensors(953MB)、4套LoRA适配器
+- 模型文件从 <D盘>\LoveAI\models 迁移：smollm2 ONNX+tokenizer、Qwen2.5 safetensors(953MB)、4套LoRA适配器
 - Bridge新增5 Slot：get_model_status/list_lora_adapters/select_lora_adapter/mark_good_reply/get_training_stats
 - 兼容层：保留 _call_cloud/_call_local/local_loaded/local_available 别名，safety_filter等老调用方不受影响
 
@@ -628,7 +628,7 @@
 - 学科分布：general 15049/psychology 3441/biology 40/game_theory 18/economics 16/communication 16/sociology 14/law 13
 
 ### 五、其他
-- 删除初代版本（D:\LoveAI）开机自启快捷方式
+- 删除初代版本（<D盘>\LoveAI）开机自启快捷方式
 - 修复OCR单元测试用例（正确模拟OCR引擎不可用场景）
 - 全量单元测试通过
 

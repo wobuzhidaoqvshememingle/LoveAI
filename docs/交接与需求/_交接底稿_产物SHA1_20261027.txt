@@ -1,0 +1,80 @@
+docs\bugfix_report_C1C18_20261027.md	6152	43D06C55B030934D2697CE6CFA44F1434E00CA70
+services\loveai_gpt\python\vision_collector.py	19006	0BA828E9D7013F37A8BAB6296A468ECF3483EC87
+services\loveai_gpt\python\ui_tree.py	1507	A3B2A9727E0D5E23B506103B360A322A84F28B62
+services\loveai_gpt\python\screen_read.py	2881	C429C5D0C49D997D41C36D85056ED711F48D974C
+services\loveai_gpt\python\wechat_db_export.py	8944	F492366ED81740DE92A052345A9910A6453AD50E (E盘升级，最新；改前备份 .bak_20261028_edrive=656A04ED)
+services\loveai_gpt\python\real_data_smoke.py	4846	7F4DF6E9DE0961F912E39AD4C72B2BF8631E0F5D
+logs\real_data_smoke_out.txt	437	158204BD9C0EF88CFC62AD01ACF150D006D2E490
+data\training\all_training_cleaned.jsonl	6039192	F67B4C3C3E1C82C4FAAA3836F77657C6A9F64602
+data\data_clean_report_20261027.md	5906	7360A07D4E7129CFCA67D5A8F37D3D426467CB04
+services\loveai_gpt\c\test_gpt_c_cfg.c	12767	EE2DE4983E2640332E3D820CABA05D3CF0F5FCA8
+services\loveai_gpt\c\test_gpt_c_cfg.exe	76828	1C09550AA02D7740201D6DF3923575962781B9CE
+services\loveai_gpt\python\export_weights_v4_cfg.py	3600	B4B6B5C27C0B797CC78E5E1D3C6B643C62281206
+models\loveai_gpt\weights_c_d512_l8.bin	110719402	EAA9280B36171541D0A94C2381792A5C8EE713D2 (step10000)
+services\adversarial_engine.py	25360	5E56E5EB1302687E598AA3F1D0755F4AB93CBF76
+scripts\demo_adversarial_engine.py	7018	F894268626ED15E23B195E5E391ECE38967F950C
+logs\adversarial_engine_demo_20261027.txt	13960	4C01DF0434CE2D3C428275F38B4A7C60FE749DE5
+services\codex_adaptation.py	58819	8425019FF7689271BBC4D8F64DB27A12645E6FA8
+services\loveai_gpt\python\reed_solomon.py	5436	B75FB686EB5E3D664888F9F8B51158475603E449
+services\loveai_gpt\python\inspect_data.py	2047	73AA878AD36979DCC99F6CE4F41D90F56322B19B
+scripts\morning_verify.ps1	~10.7K	D272F02E0C77DBA3BF4EB347AC8479915D27EBBA (37/37 ALL PASS，最新)
+docs\通宵自证清单_20261027.md	10648	4CFE52388D927CF4D11D6397BC4F87DB7AADE6FC
+docs\交接与需求\通宵工作记录_20261027.md	~104K	C7E1C33479309CF72402842A5E2D5F97E34B3972 (58 条，最新)
+models\loveai_gpt\weights_c_v4.bin	49969482	4EA9E82CD2823EA193AF327D0C8F49959FE5BB09
+services\boost_glide_planner.py	39058	40A22D81AA87F71CFF7BBEB89C764CEE55EA66C9（SHA1；SHA256=EF5BF32D95915382E041F11EE2E9D21A62FBF9D9ED1A63A8F80CF45147DB8EA9；2026-10-23 19:43，非本会话改动）
+
+
+=== 红线核验（2026-10-27 巡盘实测）===
+weights_c_v4.bin   = 4EA9E82CD2823EA193AF327D0C8F49959FE5BB09（未变 ✓）
+boost_glide_planner.py 正式文件 SHA256 = EF5BF32D95915382E041F11EE2E9D21A62FBF9D9ED1A63A8F80CF45147DB8EA9（2026-10-23 19:43，39058B）
+  ⚠️ 红线登记值 3BBE363E... 对应 _c2f_merge_20261026\conflict_from_c\services\boost_glide_planner.py（2026-10-10 副本，38508B）
+  本通宵会话未触碰；留待主账号判定（详见工作记录"红线差异发现"段）
+morning_verify.ps1 最新 = 964E96FFC588F19ADF47D04588FD433D85E288B6（36/36 ALL PASS；历史版本 7640967F→31/31、BD272739→25/25 已过时，以最新为准）
+
+=== 子代理 P1-6/7/8/12 四任务产物（2026-10-27 05:42 汇总，真实验证）===
+[P1-7 关系时间线/危机预警/性别自动切 UI]
+app\widgets\common\crisis_gender_panel.py        A89EECB4038F74A3635CB277BF76373619E0D2B1  (新建)
+app\service_facade.py                            FE315A67BFD3758D1A92E9C934E2714D59F162E1  (备份 .bak_167812_20261027)
+app\widgets\main_window.py                       425F5DB2938BDBB831FBF9A9E1E6E60CCF60FA19  (备份 .bak_167812_20261027)
+验证：crisis_alert{neg70,trust4,freq60,noreply3}→红/8分；auto_detect_gender 读真实 17442 字→女→未误切换；offscreen PNG 布局正确
+[P1-8 livekit 本体]
+纯评估交付（无生产改动）；.venv livekit 1.1.20 + agents 1.8.5；adapter livekit_available=True；无凭证 connect→fail-closed 真实抛出
+证据脚本 docs\交接与需求\_evidence_167812\verify_taskB_final.py  47C97E48774BCA12A79903699CB5B1818D8ACF9E
+阻塞=server 端点 wss://host:7880 + API key/secret（最小验证路径见工作记录 B 段）
+[P1-12 记忆连续性+BreezeTTS2]
+desktop-pet-electron\renderer\js\app.js              394634E736A1013A33072C997A314EEDDE6D025C  (备份 .bak_167812_20261027)
+desktop-pet-electron\renderer\js\tts.js              90E9B414F20C6B3C874E52D845F48697DB91350A  (备份 .bak_167812_20261027)
+desktop-pet-electron\renderer\js\memory_continuity.js 868DC02751DB7C02BDD057A228350A4CF9494FDA (从 _c2f_merge 副本恢复)
+修复：merge 回归丢失 tts/memory 接线已补回；tts.js breezeSay→真实 POST 9880/tts fail-soft(2s)
+阻塞=BreezeTTS2 引擎需 GB 级模型下载；现行真 TTS=edge-tts
+[P1-6 LivePortrait 叠加层]
+desktop-pet-electron\digital-human\config.json + %APPDATA%\loveai-desktop-pet\digital-human\config.json  双副本 SHA1 770E31E043EFB62AA099FA0CBC81435E5A953A52 (mode=local)
+证据 docs\交接与需求\_evidence_167812\lp_frame_out.png  5C0611EF00F9276A359EC4E8ACA97B8ED9392E95 (440KB 真实渲染)
+CPU 单帧 7.27s/0.14fps 不可实时；发现 wrapper 忽略 driver device 真 bug（记录未改生产，driver.py:100 vs wrapper:32-41）
+docs\交接与需求\_待拍板清单_20261027.md  (主账号明早必读，8 项拍板项)
+
+
+=== 第四批任务单产物（2026-10-28 03:2x 补充登记，真实 SHA1）===
+tools\franken_ocr\models\unlimited-ocr.v0.7.0.int8.focrq	4157448783	DFB60FED584D5362BF88A4335DD9DFF3A9935A19
+services\loveai_gpt\python\ocr_franken.py	8434	EB1D9956220897EC108245130C369F6C5407A9D1
+docs\证据_franken_ocr识别_20261027.txt	11384	4131685D0D47F1D0BF6B898DB856136682810D33
+docs\第四批落库_剩余任务_20261027.md	~40K	A73049FBFDA5E80E92788636EF5AC5F2156B38B4 (424 行含监工追责核查登记，最新)
+docs\第三批落库_ColibriMoE_20261027.md	13501	CACD1526AA1BC42001AE6E0845837AF103501184
+docs\交接与需求\通宵交接总览_20261028.md	~9.6K	E93CD53C27358CC7B7F45923F0260023FA08027F (最终版含微信证据修正，最新)
+tools\franken_ocr\models\unlimited-ocr.v0.7.0.int8.focrq	4157448783	SHA256=573340710167697891BF52DFA4CBB5D0A02A68F3011C01F8EF83FD34622FB592
+docs\交接与需求\_待拍板清单_20261027.md	~9.6K	EF2463B3232032188A0E371CBDCF9057341BAA73 (微信项已更新：登录证据确凿+SQLCipher 解密选型)
+
+
+=== 第五批对账产物（2026-10-28 06:4x 补充登记，真实 SHA1）===
+docs\需求日志对账缺口_20261028.md	19467	079AC46400A477C442812A682E5E553D090A371E  (199 项对账：178 实现/14 缺口/3 偏弱/~26 更正/150+ 遗漏候选；含 C22 消费证据+缺口14 git 结论)
+docs\交接与需求\_对账_分片A.md	12036	F11695139F08B3B968E70150892DB0E214764611
+docs\交接与需求\_对账_分片B.md	20332	6C926C8C6B017273B799C34128F3F383D664A242
+docs\交接与需求\_对账_分片C.md	15271	6D4EB90C08B8F25AB8E4546FC1DF129751D960EA
+docs\交接与需求\_对账_分片D.md	22480	A997C2BF1B58B54A445B48B4AB9A2163045E5BEF
+tools\installer\打包说明.md	6367	711E5C6F892750687B659EDC994130C4AC29C312  (新增封包前必查清单 8 条，B2 缺口落地)
+tools\installer\打包说明.md.bak_20261028	4315	FEC69AF371C04B6086004A53E4EF6086824C5738  (改前备份，重建版)
+docs\交接与需求\通宵工作记录_20261027.md	~104K	C7E1C33479309CF72402842A5E2D5F97E34B3972 (58 条，最新)
+docs\交接与需求\通宵交接总览_20261028.md	~9.6K	E93CD53C27358CC7B7F45923F0260023FA08027F (最终版含微信证据修正)
+docs\对账缺口处理方案_20261028.md	18357	33E4FBC2CAC5F3A4A3D07059151C3A4CFE6550FB  (156 行只读评估：U4/L8/L7/M2/26处行号+8口径/git 10批次，可执行预案)
+docs\交接与需求\通宵交接总览_20261028.md	~9.6K	E93CD53C27358CC7B7F45923F0260023FA08027F (最终版含微信证据修正，最新)
+docs\交接与需求\_待拍板清单_20261027.md	~9.6K	EF2463B3232032188A0E371CBDCF9057341BAA73 (微信项已更新：登录证据确凿+SQLCipher 解密选型)

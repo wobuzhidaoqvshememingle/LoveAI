@@ -7,16 +7,8 @@
   <title>LoveAI 桌宠</title>
   <link rel="stylesheet" href="css/style.css" />
 </head>
-<body class="corner-mode">
-  <!-- 沉浸式全屏暗色背景 -->
-  <div id="immersive-bg"></div>
-
-  <!-- 沉浸式：右侧真人立绘（序列帧动画） -->
-  <div id="immersive-portrait" class="immersive-portrait hidden">
-    <img id="portrait-img" src="../assets/models/cybergf/character.png" alt="girl" />
-  </div>
-
-  <!-- 角色渲染画布（角落模式用，沉浸式隐藏） -->
+<body>
+  <!-- 角色渲染画布（铺满小窗，透明区域由渲染层命中测试决定是否穿透到桌面） -->
   <div id="stage"></div>
 
   <!-- 实时数字人（local 模式接管画面时显示，默认隐藏） -->
@@ -28,16 +20,13 @@
   <!-- 关系阶段标签 -->
   <div id="relationship-tag" class="relationship-tag hidden"></div>
 
-  <!-- 对话气泡（角落模式用） -->
+  <!-- 对话气泡（动态挂在角色头顶） -->
   <div id="bubble" class="bubble hidden">
     <div class="bubble-text"></div>
     <div class="bubble-tail"></div>
   </div>
 
-  <!-- 沉浸式：左上角状态文字 -->
-  <div id="immersive-status" class="immersive-status hidden">正在聆听...</div>
-
-  <!-- 沉浸式：语音球（中间偏左，蓝色发光） -->
+  <!-- 语音球（录音状态指示灯，默认 hidden；voice-input 流程引用，录音入口为长按画布 500ms） -->
   <div id="voice-ball" class="voice-ball hidden">
     <div class="voice-ball-side side-left">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z" fill="rgba(255,255,255,0.7)"/><path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z" fill="rgba(255,255,255,0.7)"/></svg>
@@ -52,14 +41,6 @@
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" fill="rgba(255,255,255,0.7)"/></svg>
     </div>
   </div>
-
-  <!-- 沉浸式：底部字幕条 -->
-  <div id="subtitle-bar" class="subtitle-bar hidden">
-    <div id="subtitle-text"></div>
-  </div>
-
-  <!-- 沉浸式：退出按钮 -->
-  <div id="exit-immersive" class="exit-immersive hidden">✕ 退出</div>
 
   <!-- 设置面板挂载点 -->
   <div id="settings-mount"></div>

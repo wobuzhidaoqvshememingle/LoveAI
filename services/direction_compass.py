@@ -97,8 +97,36 @@ class DirectionCompass:
         # 1. 成功指标
         raw_metrics = snap.get("metrics", {}) or {}
         metrics = {k: _clamp01(raw_metrics.get(k)) for k in SUCCESS_DIMENSIONS}
+        # 维度置信度（可选）：低置信证据降权，不再与高置信证据平权
+        conf_map = snap.get("metric_confidence", {}) or {}
         present = [v for v in metrics.values() if v is not None]
-        alignment_score = round(sum(present) / len(present), 3) if present else None
+
+        # --- 贝叶斯收缩（2026-10-30 深挖）---
+        # 旧逻辑：缺失维度直接剔除，只对 present 求平均 —— 证据少时均值方差大、
+        # 单维 ±0.05 扰动就把均值拽走 1/n。现改为经验贝叶斯收缩：
+        #   shrunk = (Σ w_i·x_i + prior·K) / (Σ w_i + K)
+        # prior=0.5（关系指标的中性先验），K=2（先验强度，约等于"2 个中性观测"）。
+        # 效果：证据越少越向 0.5 收缩；单维扰动被 ÷(n+K) 摊薄 → 罗盘更钝、更稳。
+        PRIOR = 0.5
+        PRIOR_STRENGTH = 2
+        weighted_sum = 0.0
+        weight_total = 0.0
+        for k, v in metrics.items():
+            if v is None:
+                continue
+            try:
+                c = float(conf_map.get(k, 1.0))
+            except (TypeError, ValueError):
+                c = 1.0
+            c = max(0.0, min(1.0, c))
+            w = 0.5 + 0.5 * c          # 低置信度维度权重减半，高置信=1
+            weighted_sum += w * v
+            weight_total += w
+        if weight_total > 0:
+            alignment_score = round(
+                (weighted_sum + PRIOR * PRIOR_STRENGTH) / (weight_total + PRIOR_STRENGTH), 3)
+        else:
+            alignment_score = None
         # R3.3-23 数字诚实：对外暴露的 alignment_score（预测有效度）走 confidence_cap 封顶，
         # 永不回 1.0；内部闸门判断仍用未封顶值，保持原有逻辑不变。
         alignment_score_raw = alignment_score
@@ -129,7 +157,9 @@ class DirectionCompass:
             and match_gate["level"] != "fail"
             and truth_gate["level"] != "fail"
             and drift["drift"] is not True
-            and (alignment_score is None or alignment_score >= 0.45)
+            # 内部闸门按模块设计注释（R3.3-23）用未封顶值：封顶只用于对外展示，
+            # 否则证据数 <5 时展示封顶 0.30 会把 raw≥0.45 的对齐误判为不对齐。
+            and (alignment_score_raw is None or alignment_score_raw >= 0.45)
         )
 
         verdict = self._verdict(aligned, gates, drift, alignment_score)
@@ -607,12 +637,18 @@ class DirectionCompass:
     # ------------------------------------------------------------------ #
     def _backward_gaps(self, metrics: dict) -> list[dict]:
         gaps = []
+        # 最小显著性门槛（2026-10-30 深挖）：旧逻辑 v<0.5 全列，0.49 的微小波动
+        # 也会挤进 high-priority 名单，制造噪声指令。现要求缺口 ≥ 0.08（即 v≤0.42）
+        # 才上榜，避免"差一点点就达标"的维度占用倒推预算。
+        MIN_GAP = 0.08
         for key, name in SUCCESS_DIMENSIONS.items():
             v = metrics.get(key)
             if v is None:
                 continue
-            if v < 0.5:
+            gap = 0.5 - v
+            if gap >= MIN_GAP:
                 gaps.append({"dimension": key, "name": name, "current": v,
+                             "gap_size": round(gap, 3),
                              "priority": "high" if v < 0.35 else "mid"})
         gaps.sort(key=lambda g: g["current"])
         return gaps

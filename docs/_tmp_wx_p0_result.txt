@@ -1,0 +1,25 @@
+消息库数量: 14
+  E:\xwechat_files\wxid_01ahr1ba97o722_90eb\db_storage\message\message_0.db (73400320 B)
+  E:\xwechat_files\wxid_01ahr1ba97o722_90eb\db_storage\message\message_1.db (188743680 B)
+  E:\xwechat_files\wxid_01ahr1ba97o722_90eb\db_storage\message\message_2.db (209715200 B)
+  E:\xwechat_files\wxid_01ahr1ba97o722_90eb\db_storage\message\message_3.db (136314880 B)
+  E:\xwechat_files\wxid_01ahr1ba97o722_90eb\db_storage\message\message_4.db (20971520 B)
+  E:\xwechat_files\wxid_01ahr1ba97o722_90eb\db_storage\message\message_5.db (10485760 B)
+
+=== extract_key_auto 提取密钥（enable_high_risk=False 默认零注入）===
+ok: True
+method: cache+global_cache+login_moment_wx_key_dll
+  {"method": "cache", "ok": true, "via": "global_cache+login_moment_wx_key_dll"}
+
+=== verify_key_sqlcipher4 显式复核（不打印key）===
+verify: True
+
+=== WeChatDBReader 只读 5 条消息 ===
+  消息1 [gh_4ed145384731] app: b'(\xb5/\xfd`O\x1e\x9dD\x00\xaaT\xa4\x11F\xf0\xb26\x07\xac\xa2#\r\xcd\xc03\xf0\x1cV@h\xa8\xc2\x7f\x13\x92\x05A\x84N\x0bw31\xbe\xbb\xbb\x11\xd1\xea'
+  消息2 [gh_4ed145384731] app: b'(\xb5/\xfd`\xd2\x1eEH\x00\xfa\\\xbc\x13E\xe0\xb4\xe6\x01\xf0c\xbb\x0b\x07c\x8c1\xc6\xe8\xfc\x9fp\x15\xe4\xc5Ki.\xdc\x9d\x8a\xc4\xae4\x1b\x82\x02\xb1\xdd;'
+  消息3 [gh_4ed145384731] app: b'(\xb5/\xfd`\x8a\x1e\xcdE\x00\xdaWl\x12G\xf0\x92V\x07\xac\x86=b\x9e\xc8&\xb2\t\t\xd5\x17w\xa9\xbbTD\x84\x01\xf0\xd3\xdd\x19\xe2Y\x01\x00\xe2\xc7\xb7O'
+  消息4 [gh_4ed145384731] app: b"(\xb5/\xfd`\xf1\x1e5F\x00\xdaW\\\x12F\xd0T\xad\x0e\x10\xe2\xf1O\x03_<\xc0\x17\x0f\x8d1\xeeUO\r\xa8\x87\xb8^\x9a[i1\\\x19\xf50\xfd'D"
+  消息5 [gh_4ed145384731] app: b'(\xb5/\xfd`\xe5\x1e\xd5F\x00\nX\x94\x12G\xf0\xd0\xe6\x01L\xd9k+6\x91Md\xe3\xe8\xd0\xb5\x16\x15\xbb,H:\x17E\x97\x16\xf8\xda\xfeH\xff\xad\xd6V\xbb'
+已读取前 5 条（总迭代到第 5 条为止）
+
+RESULT: SUCCESS (提取->校验->读取 全闭环)

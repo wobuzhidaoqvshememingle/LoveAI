@@ -51,6 +51,28 @@ class MemoryService:
     #: 长期记忆表名
     memory_table = "long_term_memory"
 
+    # ---- 遗忘衰减（连续指数曲线，融合《会忘事的大脑》双速率遗忘机制）----
+    #: fact / lesson 的衰减时间常数 τ（天）——琐事二十天不提就淡
+    DECAY_FACT_TAU_DAYS = 30.0
+    #: conclusion 的衰减时间常数 τ（天）——大道理能撑四个月
+    DECAY_CONCLUSION_TAU_DAYS = 120.0
+    #: 高情绪记忆（affect_intensity >= 7）半衰期倍率：τ × 该值，她记得更久
+    DECAY_HIGH_AFFECT_TAU_MULT = 2.0
+    #: 核心记忆阈值：importance >= 该值的记忆豁免自动软删（只许人手动 forget）
+    DECAY_PINNED_IMPORTANCE = 0.8
+
+    # ---- 检索再巩固（reconsolidation，Tulving 测试效应）----
+    #: 命中检索时的边际提亮幅度：importance += BOOST * (1 - importance)
+    RECONSOLIDATION_BOOST = 0.05
+    #: 提亮上限：importance 封顶该值，反复召回也不会膨胀成神
+    RECONSOLIDATION_MAX_IMPORTANCE = 1.0
+
+    # ---- 离线重放巩固（睡眠巩固映射）----
+    #: 参与离线重放的高情绪强度门槛
+    OFFLINE_REPLAY_AFFECT_THRESHOLD = 7.0
+    #: 离线重放的轻量提亮幅度（显著小于主动检索的 0.05，模拟睡眠弱于清醒复习）
+    OFFLINE_REPLAY_BOOST = 0.02
+
     def __init__(
         self,
         db: "Database",
@@ -581,11 +603,15 @@ class MemoryService:
 
         if rows:
             ids = [r["id"] for r in rows if r.get("id") is not None]
-            self._touch_access(ids)
+            self._touch_browse(ids)
         return rows
 
-    def _touch_access(self, ids: list) -> None:
-        """批量更新访问次数与最近访问时间（检索后调用）。"""
+    def _touch_browse(self, ids: list) -> None:
+        """批量刷新浏览痕迹：只刷 access_count / last_accessed，**不**提亮 importance。
+
+        供 get_memories 全表浏览调用——"打开记忆面板扫一眼"不算复习，
+        修复原 _touch_access 被全表复用导致"整表记忆同步涨 importance"的 bug。
+        """
         if not ids:
             return
         try:
@@ -603,6 +629,36 @@ class MemoryService:
             )
         except Exception as e:  # noqa: BLE001
             logger.warning("更新访问计数失败: %s", e)
+
+    def _touch_recall(self, ids: list) -> None:
+        """检索命中再巩固（reconsolidation）：刷时间戳 + 边际提亮 importance。
+
+        供 search_memories 真实命中调用——"提一句亮回来"（Tulving 检索增强 /
+        测试效应）。仅对 is_active=1 且 importance < RECONSOLIDATION_MAX_IMPORTANCE
+        的行生效：
+            importance = min(MAX, importance + BOOST * (1 - importance))
+        提亮边际递减、封顶 1.0：一条记忆被反复召回只会缓慢涨到顶，不会膨胀成神。
+        """
+        if not ids:
+            return
+        try:
+            now = self._now()
+            placeholders = ",".join(f":id_{i}" for i in range(len(ids)))
+            params: dict = {"now": now}
+            for i, mid in enumerate(ids):
+                params[f"id_{i}"] = mid
+            self.db.execute(
+                f"UPDATE {self.memory_table} SET "
+                f" access_count = access_count + 1, "
+                f" last_accessed=:now, "
+                f" importance = MIN({self.RECONSOLIDATION_MAX_IMPORTANCE}, "
+                f"   importance + {self.RECONSOLIDATION_BOOST} * (1 - importance)) "
+                f"WHERE id IN ({placeholders}) AND is_active=1 "
+                f"AND importance < {self.RECONSOLIDATION_MAX_IMPORTANCE}",
+                params,
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.warning("再巩固提亮失败: %s", e)
 
     def search_memories(self, person_id: str, query: str, top_k: int = 10) -> list:
         """语义/关键词搜索记忆。
@@ -658,7 +714,7 @@ class MemoryService:
             return []
 
         if rows:
-            self._touch_access([r["id"] for r in rows if r.get("id") is not None])
+            self._touch_recall([r["id"] for r in rows if r.get("id") is not None])
         return rows
 
     # ------------------------------------------------------------------ #
@@ -828,6 +884,43 @@ class MemoryService:
                                            anchor["id"], other["id"], e)
         logger.info("记忆整合完成 pid=%s 合并=%s", person_id, result["consolidated"])
         return result
+
+    def _offline_replay_consolidation(self, person_id: str) -> int:
+        """离线重放巩固（睡眠巩固映射）：高情绪记忆在后台轻量提亮。
+
+        模拟睡眠期间海马体重放——对该对象所有 is_active=1 且
+        affect_intensity >= OFFLINE_REPLAY_AFFECT_THRESHOLD 的 vector 记忆做一次
+        轻量再巩固：
+            importance = min(1.0, importance + OFFLINE_REPLAY_BOOST * (1 - importance))
+        同时刷新 last_accessed。提亮幅度（0.02）显著小于主动检索（0.05），
+        即"睡眠巩固弱于清醒复习"；只作用于 vector 层，与 apply_decay 同口径。
+
+        Args:
+            person_id: 绑定对象 ID。
+
+        Returns:
+            int: 被重放提亮的记忆条数；异常时返回 0。
+        """
+        try:
+            r = self.db.execute(
+                f"UPDATE {self.memory_table} SET "
+                f" importance = MIN(1.0, "
+                f"   importance + {self.OFFLINE_REPLAY_BOOST} * (1 - importance)), "
+                f" last_accessed=:now, "
+                f" updated_at = datetime('now') "
+                f"WHERE person_id=:pid AND is_active=1 "
+                f"AND COALESCE(layer,'vector')='vector' "
+                f"AND COALESCE(affect_intensity, 0) >= "
+                f"{self.OFFLINE_REPLAY_AFFECT_THRESHOLD}",
+                {"pid": person_id, "now": self._now()},
+            )
+            affected = getattr(r, "rowcount", 0) or 0
+        except Exception as e:  # noqa: BLE001
+            logger.exception("_offline_replay_consolidation 失败: %s", e)
+            return 0
+        if affected:
+            logger.info("离线重放巩固完成 pid=%s 条数=%s", person_id, affected)
+        return affected
 
     @staticmethod
     def _merge_texts(a: str, b: str) -> str:
@@ -1553,16 +1646,18 @@ class MemoryService:
     # 遗忘衰减
     # ------------------------------------------------------------------ #
     def apply_decay(self, person_id: Optional[str] = None) -> int:
-        """记忆衰减：降低长期未访问记忆的重要性，模拟自然遗忘。
+        """记忆衰减：连续指数曲线降低长期未访问记忆的重要性，模拟自然遗忘。
 
-        规则（感受反应链加权遗忘，SQL CASE 按行选乘数）：
-        - 普通 vector 记忆（原规则）：
-            90 天未访问 importance *= 0.7；30~90 天 *= 0.9；
-        - affect_intensity >= 7（高情绪记忆，衰减幅度减半）：
-            90 天 *= 0.85；30~90 天 *= 0.95 —— 她会记更久；
-        - 且属于负面标签 {angry, sad, disappointed, anxious}（衰减幅度再乘 0.7）：
-            90 天 *= 0.895；30~90 天 *= 0.965 —— 负面疙瘩最难消。
-        - 衰减后 importance < 0.1：置 is_active=0（彻底遗忘，语义不变）。
+        新机制（融合《会忘事的大脑》双速率遗忘曲线，替换原分段常数台阶）：
+        - 公式：importance *= exp(-Δt / τ)，Δt = 距上次访问的天数（julianday）；
+        - τ 按记忆类型分级：fact / lesson τ=DECAY_FACT_TAU_DAYS（30 天，琐事淡得快）；
+          conclusion τ=DECAY_CONCLUSION_TAU_DAYS（120 天，大道理撑得久）；
+        - 高情绪记忆（affect_intensity >= 7）τ ×= DECAY_HIGH_AFFECT_TAU_MULT(2.0)——
+          半衰期翻倍，她会记更久；
+        - 核心记忆豁免：importance >= DECAY_PINNED_IMPORTANCE(0.8) 的行永不自动
+          软删（只允许人手动 forget_memory）；
+        - 衰减后 importance < 0.1：置 is_active=0（彻底遗忘，语义不变，行保留）；
+        - R3.3-07：仅衰减向量召回层；world_info/authors_note/summary 为长期设定不衰减。
 
         Args:
             person_id: 可选；为 None 时衰减全部对象。
@@ -1573,51 +1668,36 @@ class MemoryService:
         pid_clause = "AND person_id=:pid" if person_id else ""
         params: dict = {"pid": person_id} if person_id else {}
 
-        def _mult_case(fast: float, slow: float, slow_neg: float) -> str:
-            """构造一行一策的衰减乘数 CASE 表达式。
-
-            fast     普通记忆乘数；
-            slow     affect_intensity>=7 乘数（衰减幅度已减半）；
-            slow_neg 高情绪且负面标签乘数（衰减幅度再乘 0.7）。
-            """
-            return (
-                "CASE "
-                "WHEN COALESCE(affect_intensity, 0) >= 7 "
-                " AND affect_tag IN ('angry','sad','disappointed','anxious') "
-                f"THEN {slow_neg} "
-                f"WHEN COALESCE(affect_intensity, 0) >= 7 THEN {slow} "
-                f"ELSE {fast} END"
-            )
+        # 按行计算时间常数 τ：conclusion 慢，fact/lesson 快；高情绪再 ×2。
+        tau_expr = (
+            "(CASE WHEN memory_type='conclusion' "
+            f"THEN {self.DECAY_CONCLUSION_TAU_DAYS} "
+            f"ELSE {self.DECAY_FACT_TAU_DAYS} END)"
+            " * (CASE WHEN COALESCE(affect_intensity, 0) >= 7 "
+            f"THEN {self.DECAY_HIGH_AFFECT_TAU_MULT} ELSE 1.0 END)"
+        )
+        # importance *= exp(-Δt/τ)（τ 必须整体加括号，否则 SQLite 左结合会把
+        # /30*2 解析成 (X/30)*2，高情绪 τ 被错误减半）
+        decay_expr = (
+            f"exp(-(julianday('now') - julianday(last_accessed)) / ({tau_expr}))"
+        )
 
         affected = 0
         try:
-            # 90 天以上：普通 *0.7 / 高情绪 *0.85 / 高情绪且负面 *0.895
-            # R3.3-07：仅衰减向量召回层；world_info/authors_note/summary 为长期设定不衰减。
-            mult90 = _mult_case(0.7, 0.85, 0.895)
             r1 = self.db.execute(
                 f"UPDATE {self.memory_table} SET "
-                f" importance = importance * {mult90}, "
-                f" is_active = CASE WHEN importance * {mult90} < 0.1 THEN 0 ELSE is_active END, "
+                f" importance = importance * {decay_expr}, "
+                # 核心记忆（>=0.8）豁免自动软删；其余衰减后 <0.1 置 is_active=0
+                f" is_active = CASE "
+                f"   WHEN importance >= {self.DECAY_PINNED_IMPORTANCE} THEN is_active "
+                f"   WHEN importance * {decay_expr} < 0.1 THEN 0 "
+                f"   ELSE is_active END, "
                 f" updated_at = datetime('now') "
                 f"WHERE is_active=1 AND COALESCE(layer,'vector')='vector' {pid_clause} "
-                f"AND (julianday('now') - julianday(last_accessed)) >= 90",
+                f"AND (julianday('now') - julianday(last_accessed)) > 0",
                 params,
             )
             affected += getattr(r1, "rowcount", 0) or 0
-
-            # 30~90 天：普通 *0.9 / 高情绪 *0.95 / 高情绪且负面 *0.965
-            mult30 = _mult_case(0.9, 0.95, 0.965)
-            r2 = self.db.execute(
-                f"UPDATE {self.memory_table} SET "
-                f" importance = importance * {mult30}, "
-                f" is_active = CASE WHEN importance * {mult30} < 0.1 THEN 0 ELSE is_active END, "
-                f" updated_at = datetime('now') "
-                f"WHERE is_active=1 AND COALESCE(layer,'vector')='vector' {pid_clause} "
-                f"AND (julianday('now') - julianday(last_accessed)) >= 30 "
-                f"AND (julianday('now') - julianday(last_accessed)) < 90",
-                params,
-            )
-            affected += getattr(r2, "rowcount", 0) or 0
         except Exception as e:  # noqa: BLE001
             logger.exception("apply_decay 失败: %s", e)
         if affected:

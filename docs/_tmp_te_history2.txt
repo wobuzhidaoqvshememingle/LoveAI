@@ -1,0 +1,72 @@
+=== git status 看 _test_engine.py 跟踪状态 ===
+?? services/_test_engine.py
+?? services/_test_sched.py
+=== C12 修复记录（check_c1c18_status.py 相关段）===
+    ok11 = "pool_all = self.ranked()" in d11 and "R3.8 性能修复" in d11
+    reg("C11", "已修" if ok11 else "仍存在",
+        "free_model_router.py L1600-1602：pool_all=self.ranked() 在 while 外一次（注释：R3.8 修复原每轮重排）")
+
+    # C12: get_personal_growth 硬编码占位 → 真实 _stats
+    d12 = read(PROJ / "services" / "training_engine.py")
+    ok12 = "不再返回写死占位数据" in d12
+    reg("C12", "已修" if ok12 else "仍存在",
+        "training_engine.py L151 注释 v3.1 修复：真实 _stats/_logs/_weights/data_collector 聚合")
+
+    # C13: 桌宠 config _MEIPASS 快照 → 用户目录优先
+    d13 = read(PROJ / "app" / "pet_config.py")
+    ok13 = "优先用户数据目录" in d13
+    reg("C13", "已修" if ok13 else "仍存在",
+        "pet_config.py L66 主 config 优先用户数据目录回退包内模板；pet_launcher.py L77 同")
+
+    # C14: reload_profile 每次读三磁盘 → mtime 缓存
+    d14 = read(PROJ / "services" / "digital_twin.py")
+    ok14 = "_refresh_profile_if_changed" in d14 and "_profile_mtimes" in d14
+    reg("C14", "已修" if ok14 else "仍存在",
+=== training_engine.py 最后修改时间 ===
+
+Name          : training_engine.py
+Length        : 38353
+LastWriteTime : 2026/10/26 16:53:05
+
+
+=== tests/test_training_feedback.py 头部 40 行 ===
+# -*- coding: utf-8 -*-
+"""
+LoveAI v3.0 - 本地 AI 反哺训练系统单元测试
+
+覆盖：
+  - TrainingDataCollector：收集交互 / 去重 / 导出 alpaca / 导出 sharegpt / 统计 / 清空
+  - TrainingEngine：训练状态管理 / 参数默认值 / 资源与依赖预检（无 GPU 优雅降级）/
+                    自动触发阈值检查 / 取消训练 / 风格相似度评估 / 旧方法向后兼容
+  - ModelVersionManager：版本创建 / 列表 / 回滚 / 删除保护 / 热加载 / 版本对比
+
+所有测试均不依赖真实 GPU 与真实模型；torch/peft 未安装时走优雅降级分支，
+需要真实训练线程的用例通过 monkeypatch _preflight / _fit_lora 模拟。
+"""
+import os
+import sys
+import time
+import json
+import shutil
+import tempfile
+import unittest
+
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, _PROJECT_ROOT)
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from services.training_data_collector import (  # noqa: E402
+    TrainingDataCollector, FEEDBACK_USED, FEEDBACK_MODIFIED,
+    FEEDBACK_REJECTED, FEEDBACK_CORRECTED, VALID_FEEDBACKS,
+)
+from services.model_version_manager import ModelVersionManager  # noqa: E402
+from services.training_engine import (  # noqa: E402
+    TrainingEngine, STATE_IDLE, STATE_RUNNING, STATE_COMPLETED, STATE_FAILED,
+    _TRAIN_DEPS_AVAILABLE,
+)
+
+
+class _TmpDirMixin:
+    """每个用例一个临时目录，避免污染项目真实 data/ models/。"""

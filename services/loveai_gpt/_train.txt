@@ -1,0 +1,4 @@
+﻿[START]
+[MODEL INIT OK]
+no vocab file: models/loveai_gpt/vocab.txt
+[DATA] 0 lines

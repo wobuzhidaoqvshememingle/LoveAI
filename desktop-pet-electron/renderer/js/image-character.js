@@ -58,7 +58,16 @@ export class ImageCharacter extends PIXI.Container {
 
   _buildFrameSprites() {
     // 两张同尺寸精灵堆叠，交叉淡化
-    const firstImg = this._animator.imgA || this._animator.images['base'];
+    // 首帧优先级：animator.imgA（已update过）> manifest.base（去掉.png后缀）> idleLoop[0] > 'base'
+    const manifest = this._animator.manifest || {};
+    let baseName = (manifest.base || 'base').replace(/\.png$/, '');
+    if (!this._animator.images[baseName]) {
+      // v3 manifest base=idle_030.png，但images里键是idle_030；兜底找idleLoop首帧
+      if (Array.isArray(manifest.idleLoop) && manifest.idleLoop.length > 0) {
+        baseName = manifest.idleLoop[0];
+      }
+    }
+    const firstImg = this._animator.imgA || this._animator.images[baseName] || this._animator.images['base'];
     this._spriteA = new PIXI.Sprite(this._tex(firstImg));
     this._spriteB = new PIXI.Sprite(this._tex(firstImg));
     this._spriteA.anchor.set(0.5, 0.5);

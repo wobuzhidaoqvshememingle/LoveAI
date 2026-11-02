@@ -213,9 +213,9 @@ class LoveAIApplication(QObject):
         from PySide6.QtCore import QTimer
 
         cfg = self.services.get("config")
-        enabled = True
-        keep_per_person = 500
-        max_age_days = 180
+        enabled = False
+        keep_per_person = 0
+        max_age_days = 0
         interval_hours = 6
         if cfg is not None:
             try:
@@ -1256,9 +1256,15 @@ class LoveAIApplication(QObject):
                     logger.warning("启动探活明细已写入 %s", path)
                     self._startup_probe_log = path
                 # 收集降级/失败项明细，用于状态栏提示
-                items = report.get("items") or report.get("services") or {}
-                bad = [k for k, v in items.items()
-                       if isinstance(v, dict) and v.get("status") in ("degraded", "fail")]
+                # startup_probe.py 中 report["items"] 是 list[dict]，每项含 name/status；
+                # 旧代码按 dict 调 .items() 会抛 AttributeError 被外层吞掉，导致列不出降级项。
+                items = report.get("items") or report.get("services") or []
+                bad = []
+                for it in items:
+                    if isinstance(it, dict) and it.get("status") in ("degraded", "fail"):
+                        nm = it.get("name")
+                        if nm:
+                            bad.append(nm)
                 self._startup_probe_bad = bad
         except Exception as e:  # 探活本身绝不能拖垮启动
             logger.warning("启动探活跳过: %s", e)

@@ -15,9 +15,9 @@ const path = require('path');
 // ====================== 默认设置 ======================
 const DEFAULT_SETTINGS = {
   window: {
-    width: 400,
-    height: 600,
-    opacity: 1.0,
+    width: 280,
+    height: 380,
+    opacity: 0.95,         // 渲染层 CSS canvas opacity 用；窗口级 setOpacity 已钉死 1.0 防黑边
     alwaysOnTop: true,
     x: null,
     y: null
@@ -103,6 +103,16 @@ function init() {
     userSettings = {};
   }
   settings = deepMerge(DEFAULT_SETTINGS, userSettings);
+
+  // P0-2：一次性迁移——旧版默认窗口 400x600 是硬编码大窗，与"漂浮小窗"定位冲突。
+  // 仅当 userSettings 里 width/height 恰好是旧默认 400x600（说明用户没自定义过尺寸）
+  // 时，覆盖为新默认 280x380；用户自定义过的其他尺寸一律不动。
+  if (userSettings && userSettings.window
+      && userSettings.window.width === 400 && userSettings.window.height === 600) {
+    settings.window.width = 280;
+    settings.window.height = 380;
+    console.log('[settings-store] 已迁移旧默认窗口尺寸 400x600 → 280x380');
+  }
 
   // R3.3-76：主程序共享配置（data/pet_shared.json，由 LOVEAI_PET_SHARED 注入）
   // 主程序 config.json 的 pet 段是单一事实源，启动时覆盖本地设置，实现双端一致。

@@ -59,8 +59,47 @@ def _http_status(exc: BaseException) -> Optional[int]:
         return None
 
 
+# ErrorTranslator 懒加载单例：import 失败 / translate 报错都退回原始 f-string，
+# 绝不影响 classify_fault 的关键词匹配与 P0/P1 重试行为。
+_translator = None
+_translator_tried = False
+
+
+def _get_translator():
+    global _translator, _translator_tried
+    if _translator_tried:
+        return _translator
+    _translator_tried = True
+    try:
+        try:
+            from services.error_translator import ErrorTranslator
+        except ImportError:  # 直接以脚本方式运行时退化为相对包内导入
+            from .error_translator import ErrorTranslator
+        _translator = ErrorTranslator()
+    except Exception as e:  # pragma: no cover - 降级路径
+        logger.warning("ErrorTranslator 不可用，_err_text 退回原始格式: %s", e)
+        _translator = None
+    return _translator
+
+
 def _err_text(exc: BaseException) -> str:
-    return f"{type(exc).__name__}: {exc}"
+    # 原始一行必须原样保留在最前：classify_fault 第 90/108 行用
+    # _err_text(exc).lower() 做 "locked" / "context window exceeded" 等关键词匹配，
+    # 升级只在 raw 之后追加"原因+下一步"人类可读文案，不改动 raw 本身。
+    raw = f"{type(exc).__name__}: {exc}"
+    translator = _get_translator()
+    if translator is None:
+        return raw
+    try:
+        info = translator.translate(exc)
+    except Exception:
+        return raw
+    reason = (info or {}).get("short_reason") or ""
+    cause = (info or {}).get("likely_cause") or ""
+    step = (info or {}).get("suggested_next_step") or ""
+    if not (reason or cause or step):
+        return raw
+    return f"{raw} ｜原因：{reason}；{cause} ｜下一步：{step}"
 
 
 # --------------------------------------------------------------------------- #

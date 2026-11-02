@@ -28,6 +28,7 @@ from app.providers.openai_compat import OpenAICompatibleProvider
 from app.providers.ssh_chat import SSHChatProvider
 from app.providers.web_to_api import HuggingChatWebProvider, WebToApiProvider
 from app.providers.cherry_studio import CherryStudioProvider
+from app.providers.colibri import ColibriProvider  # 第三批：本地 MoE（Colibri 推理引擎）
 
 
 # --------------------------------------------------------------------------- #
@@ -96,6 +97,8 @@ BUILDERS: dict[str, Type[BaseProvider]] = {
     "browser": WebToApiProvider,
     # 桌面端 RPA (Windows, 模拟操作本机桌面软件)
     "desktop_cherry": CherryStudioProvider,
+    # 本地 MoE 推理（Colibri 引擎，第三批落库；内存≥16GB+开关+服务探活才可用）
+    "colibri": ColibriProvider,
 }
 for _alias in _OAI_COMPAT_ALIASES:
     BUILDERS[_alias] = OpenAICompatibleProvider

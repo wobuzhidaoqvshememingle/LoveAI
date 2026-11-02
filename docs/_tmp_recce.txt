@@ -1,0 +1,176 @@
+=== 需求日志 L2055-2085 ===
+#### 二、闯关等级系统（11个阶段）
+- [ ] 相识
+- [ ] 相知
+- [ ] 好友
+- [ ] 密友
+- [ ] 暧昧
+- [ ] 对象
+- [ ] 未婚夫妻
+- [ ] 夫妻
+- [ ] 伴侣
+- [ ] 孩子父母
+- [ ] 终身伴侣
+
+#### 三、任务系统
+- [ ] 实时任务系统（多维度更新）
+- [ ] 限时任务（检测到升级/达成目标自动发布）
+- [ ] 阶段性等级任务
+- [ ] 主线任务
+
+#### 四、好感度系统
+- [ ] 十八维度加权打分
+- [ ] 实时更新
+
+#### 五、对话核心功能
+- [ ] 对话分析功能
+- [ ] 代聊功能
+- [ ] 攻略功能
+- [ ] 预测下一步行为功能（AI模拟对方人设对抗，输出可行性百分率）
+
+#### 六、代聊功能细节
+- [ ] 生成3条不同风格回复
+=== 需求日志 L2155-2178 ===
+- 我回复之后的后果概率（好的可能/坏的可能）
+- 现在是什么局面（当前阶段/对方情绪/关系状态）
+- 需要做什么
+- 做了以后会怎么样
+- 为了达成任务目标，具体怎么操作（教程）
+- 这种情况该怎么办（因事制宜的攻略）
+
+本质就是：**一个恋爱游戏系统，教用户怎么谈恋爱**。
+
+### 情感咨询页面（两个模块）
+**模块一：对象视角咨询（私教模式）**
+- 站在对方（任务对象）的角度，分析你现在该怎么做
+- 比如："如果我这么做，她会怎么想？"
+- 相当于一个懂她的私教老师
+
+**模块二：自我成长咨询**
+- 内置用户档案（你的性格/优点/雷区）
+- 告诉你自己该怎么改变、怎么提升
+- 详细教程：你这种情况容易踩什么坑，该怎么改
+- 想不明白的事可以直接问
+
+### 人物档案页面
+- 基本信息（生日/职业/喜好/雷点）
+- 18维度好感度雷达图
+=== services\loveai_gpt\python 目录 ===
+
+Name                                     Length LastWriteTime
+----                                     ------ -------------
+_selftest_consensus_rs_20261028.py         3447 2026/10/28 14:42:25
+_selftest_deception_detector_20261028.py   3492 2026/10/28 14:39:38
+_selftest_direction_compass_20261028.py    3329 2026/10/28 14:34:36
+_selftest_rs_20261028.py                   2088 2026/10/28 14:29:17
+_verify_franken_fallback.py                2508 2026/10/28 3:03:55
+ALGORITHMS_REPORT_20261027.md              8237 2026/10/27 17:18:58
+ALGORITHMS_TEST_REPORT_20261027.md         4462 2026/10/27 17:25:32
+analyze_corpus.py                          3358 2026/10/26 19:48:15
+analyze_ocr_template.py                     917 2026/10/25 12:26:49
+analyze_ocr_template2.py                   1009 2026/10/25 12:27:07
+batch_generate_select.py                   3935 2026/10/27 1:37:44
+clean_legacy_chat.py                       1729 2026/10/26 19:35:23
+clip_dispatcher.py                         2434 2026/10/27 1:37:50
+cloud_gateway.py                           2432 2026/10/24 9:06:28
+daily_review.py                             795 2026/10/25 0:37:01
+deep_analysis.py                           3805 2026/10/26 21:58:37
+draft_killer.py                            6758 2026/10/27 17:16:46
+dreams.jsonl                                134 2026/10/27 23:26:11
+dual_ai_evolution.py                       2907 2026/10/24 13:31:03
+experience_log.py                           686 2026/10/25 1:28:39
+export_tokenizer_char.py                    601 2026/10/26 9:55:53
+export_weights_v4_cfg.py                   3600 2026/10/27 2:34:04
+export_weights_v4.py                       2856 2026/10/26 16:56:01
+export_weights.py                           774 2026/10/24 21:09:31
+four_color_signal_density.py               6286 2026/10/27 17:13:44
+four_layer_bridge.py                       6983 2026/10/27 23:09:07
+free_token_router.py                       2591 2026/10/24 13:32:33
+full_chain_smoke.py                        4750 2026/10/27 23:29:19
+honcho_user_profile.py                     5220 2026/10/27 22:13:45
+image_b_channel.py                         7240 2026/10/24 13:36:18
+infer_v3.py                                3241 2026/10/26 3:13:17
+input_pipeline.py                          1798 2026/10/24 13:31:46
+inspect_data.py                            2258 2026/10/27 12:51:16
+ioi_iod_detector.py                        7756 2026/10/27 17:13:01
+llm_router.py                             11838 2026/10/27 22:31:09
+local_rdp_client.py                         842 2026/10/25 1:20:58
+local_rdp_pipe_client.py                   1759 2026/10/25 12:21:40
+local_rdp_pipe_selftest.py                 3519 2026/10/25 12:21:55
+local_rdp_pipe_server.py                   2915 2026/10/25 12:21:33
+local_rdp_server.py                        1553 2026/10/25 1:20:55
+merge_dedup.py                             2697 2026/10/24 11:11:40
+merge_distill.py                           2276 2026/10/26 18:44:38
+named_pipe_verify.log                       488 2026/10/25 12:25:48
+no_contact_timer.py                        6617 2026/10/27 17:14:57
+ocr_franken.py                             8434 2026/10/28 2:13:54
+online_learning.py                         2506 2026/10/24 14:27:48
+race_gateway.py                            2578 2026/10/24 13:32:20
+rdp_client.py                              1625 2026/10/24 12:03:52
+rdp_server.py                              1868 2026/10/24 12:03:42
+real_data_smoke.py                         4846 2026/10/27 2:23:20
+reed_solomon.py                            5450 2026/10/28 3:18:19
+relation_graph.py                          7743 2026/10/27 23:17:04
+reply_quality_scorer.py                    7314 2026/10/27 17:17:36
+reverse_check.py                           1175 2026/10/25 1:32:27
+run_all_tests.py                           1872 2026/10/27 17:25:01
+safe_operation.py                          2693 2026/10/24 13:32:03
+safe_wechat_listener.py                    4995 2026/10/24 11:58:29
+sampler_rpe.py                             3312 2026/10/26 23:03:58
+screen_distill.py                          2307 2026/10/24 13:31:31
+screen_mirror.py                           2536 2026/10/24 12:00:46
+screen_read.py                             2881 2026/10/27 3:17:44
+self_improve.py                           12924 2026/10/27 23:20:13
+skill_3d_generate.py                       1570 2026/10/25 18:40:56
+skill_auto_distill.py                      2165 2026/10/24 13:31:14
+skill_grown.py                             3372 2026/10/27 22:13:47
+teacher_generate.py                        3928 2026/10/27 0:25:43
+test_draft_killer.py                       2752 2026/10/27 17:24:39
+test_four_color_signal_density.py          2614 2026/10/27 17:24:06
+test_ioi_iod_detector.py                   3989 2026/10/27 17:23:53
+test_no_contact_timer.py                   2759 2026/10/27 17:24:25
+test_reply_quality_scorer.py               2635 2026/10/27 17:24:49
+trace_log.py                               1330 2026/10/25 9:49:37
+train_continue.py                           489 2026/10/24 22:13:39
+train_d512_l8_cont.py                      5462 2026/10/27 2:51:59
+train_v2.py                                4390 2026/10/24 22:49:55
+train_v3.py                                6095 2026/10/25 23:10:07
+train_v4_cont.py                           5508 2026/10/26 12:05:37
+train_v4_cont2.py                          5112 2026/10/26 18:30:34
+train_v4_rpe.py                            5250 2026/10/26 21:59:40
+train_v4.py                                6624 2026/10/26 9:42:59
+ui_tree.py                                 1507 2026/10/27 3:07:27
+vector_memory.py                           8966 2026/10/27 23:08:43
+verify_named_pipe.py                       3447 2026/10/25 12:25:35
+vision_collector.py                       19006 2026/10/28 2:39:34
+wave4_assessment.md                        1322 2026/10/26 20:36:30
+wechat_db_export.py                       11843 2026/10/28 8:38:34
+wechat_ocr_reader.py                       6310 2026/10/24 12:04:40
+
+
+=== persona/模拟相关文件 ===
+
+FullName                                                                                                            Leng
+                                                                                                                      th
+--------                                                                                                            ----
+F:\LoveAI_Portable\LoveAI-v2\services\batch6_personalize.py                                                         2572
+F:\LoveAI_Portable\LoveAI-v2\services\persona_analyzer.py                                                           …651
+F:\LoveAI_Portable\LoveAI-v2\services\personality_strategy.py                                                       …912
+F:\LoveAI_Portable\LoveAI-v2\services\six_layer_persona.py                                                          …922
+F:\LoveAI_Portable\LoveAI-v2\services\loveai_gpt\c\persona\persona.h                                                 353
+F:\LoveAI_Portable\LoveAI-v2\services\loveai_gpt\c\pet\pet_persona.c                                                1570
+F:\LoveAI_Portable\LoveAI-v2\services\loveai_gpt\c\pet\pet_persona.h                                                 957
+F:\LoveAI_Portable\LoveAI-v2\services\loveai_gpt\config\core\character_profile.md                                    230
+F:\LoveAI_Portable\LoveAI-v2\services\loveai_gpt\python\honcho_user_profile.py                                      5220
+F:\LoveAI_Portable\LoveAI-v2\services\loveai_gpt\python\vendor\httpcore2\_backends\mock.py                          4079
+F:\LoveAI_Portable\LoveAI-v2\services\loveai_gpt\python\vendor\httpx2\_transports\mock.py                           1209
+F:\LoveAI_Portable\LoveAI-v2\services\loveai_gpt\python\vendor\onnxruntime\transformers\profile_result_processor.py …940
+F:\LoveAI_Portable\LoveAI-v2\services\loveai_gpt\python\vendor\onnxruntime\transformers\profiler.py                 …736
+F:\LoveAI_Portable\LoveAI-v2\services\loveai_gpt\python\vendor_lightrag\google\auth\impersonated_credentials.py     …780
+F:\LoveAI_Portable\LoveAI-v2\services\loveai_gpt\python\vendor_lightrag\httpcore\_backends\mock.py                  4077
+F:\LoveAI_Portable\LoveAI-v2\services\loveai_gpt\python\vendor_lightrag\httpx\_transports\mock.py                   1232
+F:\LoveAI_Portable\LoveAI-v2\services\loveai_gpt\python\vendor_lightrag\lightrag\llm_roles.py                       …394
+F:\LoveAI_Portable\LoveAI-v2\services\loveai_gpt\python\vendor_lightrag\pydantic\_internal\_mock_val_ser.py         9432
+F:\LoveAI_Portable\LoveAI-v2\services\mini_love_model\persona_clf.py                                                9407
+
+

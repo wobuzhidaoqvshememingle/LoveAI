@@ -161,7 +161,7 @@ SIGMA_MULTIPLIER: float = 2.0
 
 # 持续时长阈值（天）
 WARM_SUSTAIN_DAYS: int = 3      # 突然变好需持续 > 3 天才计入风险
-COLD_SUSTAIN_DAYS: int = 14     # 突然变差需持续 > 14 天才计入风险
+COLD_SUSTAIN_DAYS: int = 14     # 突然变差基准阈值；实际判定在 :647 用 COLD_SUSTAIN_DAYS-3=11 天作为缓冲
 MODE_SHIFT_DAYS: int = 14       # 超过该时长无合理理由 = 模式转变
 
 # 风险等级阈值
@@ -1123,7 +1123,7 @@ class DeceptionDetector:
         times = [self._parse_dt(self._msg_time(m)) for m in recv]
         valid = [(m, t) for m, t in zip(recv, times) if t is not None]
         if len(valid) < 3:
-            return self._unwrapped_default()
+            return self._unwarranted_default()
         t_min = min(t for _, t in valid)
 
         promise_events: list[tuple[datetime, str]] = []
@@ -1288,6 +1288,46 @@ class DeceptionDetector:
         # 2. 异常偏离检测
         anomalies = self.detect_anomalies(person_id, recent_msgs, baseline)
 
+        # 2.5 修复H4：CUSUM过程控制接入主流程
+        # 原来：CUSUM函数写了但analyze()零调用，线上跑的是mean±2σ单点阈值
+        # 现在：对异常维度做CUSUM累加，持续漂移（不是单点跳变）的异常加权
+        cusum_alarms = []
+        # baseline 真实键为 reply_lag.{mean_min,std_min}（build_baseline 产出），
+        # 原先误读 response_time_mean/response_time_std（不存在→默认 0/1），
+        # 且把模块内已定义的 individual_zscore 误写成未定义的 _zscore，
+        # 导致 baseline 可用且近期>=3条时 analyze() 直接 NameError 炸穿。
+        baseline_lag = baseline.get("reply_lag", {}) or {}
+        baseline_mean = baseline_lag.get("mean_min", 0) or 0
+        baseline_std = baseline_lag.get("std_min", 1) or 1
+        if baseline_std > 0 and recent_msgs:
+            s_hi, s_lo = 0.0, 0.0
+            # 对近期每条消息的回复时间做CUSUM累加
+            recent_times = [self._parse_dt(self._msg_time(m)) for m in recent_msgs]
+            valid_recent = [t for t in recent_times if t is not None]
+            if len(valid_recent) >= 3:
+                for i in range(1, len(valid_recent)):
+                    gap = (valid_recent[i] - valid_recent[i-1]).total_seconds() / 60.0  # 分钟
+                    z = individual_zscore(gap, baseline_mean, baseline_std)
+                    s_hi, s_lo = cusum_update(s_hi, s_lo, z, target=0.0)
+                alarm = cusum_alarm(s_hi, s_lo)
+                if alarm:
+                    cusum_alarms.append({
+                        "type": "cusum_drift",
+                        "dimension": "回复间隔",
+                        "direction": alarm,
+                        "s_hi": round(s_hi, 2),
+                        "s_lo": round(s_lo, 2),
+                        "description": f"回复间隔持续{'变长' if alarm=='up' else '变短'}（CUSUM漂移报警）",
+                        "severity": "medium",
+                    })
+                    # 加权：持续漂移比单点跳变更可信
+                    for a in anomalies:
+                        if a.get("type") == "response_time":
+                            a["severity"] = "high"
+                            a["cusum_confirmed"] = True
+
+        anomalies.extend(cusum_alarms)
+
         # 3. 露馅事件识别
         events = self.detect_slip_events(msgs)
 
@@ -1393,17 +1433,71 @@ def cusum_update(s_hi: float, s_lo: float, value: float,
 
 def cusum_alarm(s_hi: float, s_lo: float,
                 upper: float = CUSUM_UPPER,
-                lower: float = CUSUM_LOWER) -> Optional[str]:
+                lower: float = CUSUM_LOWER,
+                std: Optional[float] = None) -> Optional[str]:
     """CUSUM 是否报警。
+
+    Args:
+        std: 可选，当前 baseline 标准差。给出且 >0 时，报警阈值按
+            baseline 方差标准化（upper*std / lower*std），避免固定阈值
+            在不同量纲/不同噪声强度下误报或漏报；None = 旧的固定阈值行为。
 
     Returns:
         "up" / "down" / None。报警后调用方应自行重置对应侧累积。
     """
-    if s_hi > upper:
+    u = upper
+    lo = lower
+    if std is not None and std > 0:
+        u = upper * std
+        lo = lower * std
+    if s_hi > u:
         return "up"
-    if s_lo < lower:
+    if s_lo < lo:
         return "down"
     return None
+
+
+class AdaptiveBaseline:
+    """滚动窗口 EWMA 自适应基线（2026-10-30 新增，纯增量、无外部依赖）。
+
+    老问题：build_baseline 是一次性静态均值/标准差，行为基线随时间缓慢漂移
+    （作息、工作周期、关系阶段）时，固定 target 会被正常漂移当成"异常"，
+    而真正的均值突变又被静态 std 稀释。本类在线维护：
+      * mean:  EWMA 均值（α 越大越跟手）；
+      * var:   EWMA 方差（Delta 法在线更新，避免存全量窗口）；
+      * ready: 采样数 >= warmup 才认为基线可信，之前不参与报警（防早期漏报/误报）。
+    """
+
+    def __init__(self, alpha: float = 0.05, warmup: int = 30) -> None:
+        self.alpha = float(alpha)
+        self.warmup = int(warmup)
+        self.mean: float = 0.0
+        self.var: float = 0.0
+        self.n: int = 0
+
+    def update(self, x: float) -> dict:
+        """喂入一个新观测，返回当前 {mean, std, n, ready}。"""
+        x = float(x)
+        if self.n == 0:
+            self.mean = x
+            self.var = 0.0
+        else:
+            diff = x - self.mean
+            self.mean += self.alpha * diff
+            # EWMA 方差：var <- (1-a)*var + a*(x-new_mean)^2（Robbins-Monro）
+            self.var = (1.0 - self.alpha) * self.var \
+                + self.alpha * (x - self.mean) ** 2
+        self.n += 1
+        std = max(1e-6, self.var ** 0.5)
+        return {"mean": self.mean, "std": std, "n": self.n,
+                "ready": self.n >= self.warmup}
+
+    def standardized(self, x: float) -> float:
+        """把 x 标准化为 (x-mean)/std；基线未建立时返回 0。"""
+        if self.n < 2:
+            return 0.0
+        std = max(1e-6, self.var ** 0.5)
+        return (float(x) - self.mean) / std
 
 
 def confound_cluster_key(signal: dict) -> tuple:
@@ -1437,7 +1531,8 @@ def dedupe_confounded_signals(signals: list[dict]) -> list[dict]:
 
 
 def evidence_independence_gate(signals: list[dict],
-                                min_dirs: int = MIN_INDEPENDENT_SITUATIONS
+                                min_dirs: int = MIN_INDEPENDENT_SITUATIONS,
+                                min_total: int = 0,
                                 ) -> dict:
     """稳定倾向的证据独立性门控。
 
@@ -1445,13 +1540,18 @@ def evidence_independence_gate(signals: list[dict],
     只有 ≥ min_dirs 个方向一致指向"不一致/伪装"，才允许上升为稳定倾向；
     否则只能报"单/少数线索观察"，不得定性。
 
+    2026-10-30 新增：min_total 最小样本数门槛——去重前的原始信号总数若
+    不足 min_total，即使方向数够也不放行（防"每个方向只凑 1 条"的空转）；
+    默认 0 = 旧行为（只看方向数）。返回 dict 的 key 结构保持不变。
+
     Returns:
         dict: {cluster_count, distinct_dirs, directions, passes, blocked}。
     """
+    raw_count = len(signals or [])
     deduped = dedupe_confounded_signals(signals)
     dirs = {str(s.get("direction", "")) for s in deduped
             if s.get("direction")}
-    passes = len(dirs) >= min_dirs
+    passes = (len(dirs) >= min_dirs) and (raw_count >= min_total)
     return {
         "cluster_count": len(deduped),
         "distinct_dirs": len(dirs),
@@ -1544,8 +1644,14 @@ class HypothesisPool:
 
 def limit_posterior_step(current: float, proposed: float,
                          baseline_std: float,
-                         k: float = POSTERIOR_STEP_K) -> dict:
+                         k: float = POSTERIOR_STEP_K,
+                         deadband: float = 0.0) -> dict:
     """更新步长受限：单次更新最多移动 k 个后验标准差，防反复横跳。
+
+    2026-10-30 新增：deadband 死区——|proposed-current| 不足
+    deadband*baseline_std 时直接不移动（applied=current），防止基线附近
+    的微小噪声导致后验来回震荡；默认 0.0 = 旧行为（仅限幅不死区）。
+    返回 dict 的 key 结构保持不变。
 
     Returns:
         dict: {current, proposed_uncapped, applied, moved_sigma, clamped}。
@@ -1556,6 +1662,10 @@ def limit_posterior_step(current: float, proposed: float,
                 "applied": current, "moved_sigma": 0.0, "clamped": False}
     max_move = k * baseline_std
     delta = proposed - current
+    # 死区：低于 deadband*std 的微调一律忽略（防震荡）
+    if deadband > 0.0 and abs(delta) < deadband * baseline_std:
+        return {"current": current, "proposed_uncapped": proposed,
+                "applied": current, "moved_sigma": 0.0, "clamped": False}
     clamped = abs(delta) > max_move
     applied = current + max(-max_move, min(max_move, delta))
     return {"current": current, "proposed_uncapped": proposed,

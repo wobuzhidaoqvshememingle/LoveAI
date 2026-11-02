@@ -1,0 +1,21 @@
+config monitor_enabled = True
+CHECK1 配置开关生效: PASS
+import 成功 9/9: wechat_importer, wechat_auto_importer, wechat_db_decryptor, wechat_db_reader, wechat_key_extractor, wechat_realtime_monitor, wechat_key_controller, wechat_oneclick, wechat_config_parser
+CHECK2 装配服务 import: PASS
+
+消息库: 14 个
+extract_key_auto ok: True (method=cache+global_cache+login_moment_wx_key_dll)
+CHECK3 密钥提取: PASS
+
+读取消息（跳过 app 类型，展示 text 类）...
+  #2544 [brandprivatemsg@hardcode] text: 感谢您的关注和支持，资源整合地址：vlink.cc/aaw888，定期更新游戏、动漫、漫画、小说等各种实用软件
+  #2545 [brandprivatemsg@hardcode] text: 链接：https://pan.xunlei.com/s/VOP-6YnM1uIGNBJn5Z3eBE5UA1?pwd=n
+  #2546 [brandprivatemsg@hardcode] text: (�/�`g]FUO7@GUﬔ)ҎaO���2��8�P�UiYҴ}���1�q&��"�_�C$�
+  #2547 [brandprivatemsg@hardcode] image: (�/�`��
+�@`g�3��U�}m/h�
+A ���+BY�%��`<41dy	K�<�
+  #2560 [gh_1b1ad427233c] text: (�/�`��%�> �l:��my]@����݅���7O�oQ3)��Ϭ��!$p'��Y� 
+扫描 2560 条，展示 5 条 text 类消息
+CHECK4 text 消息读取: PASS
+
+RESULT: ALL PASS

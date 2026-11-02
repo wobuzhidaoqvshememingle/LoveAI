@@ -1,0 +1,18 @@
+{
+  "master.png": {
+    "size": [
+      1740,
+      2410
+    ],
+    "mode": "RGB",
+    "bytes": 529872
+  },
+  "master_greenscreen.png": {
+    "size": [
+      1740,
+      2410
+    ],
+    "mode": "RGB",
+    "bytes": 489715
+  }
+}

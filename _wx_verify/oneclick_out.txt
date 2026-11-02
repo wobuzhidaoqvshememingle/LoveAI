@@ -1,0 +1,65 @@
+==[0] contract header (R1/R2/R3 from source) ==
+  R1. 微信库文件（E:\\xwechat_files 等）**全程只读**。
+  R2. 密钥**不明文落盘**。全部复用 `services/wechat_key_extractor` 既有的
+  R3. 注入类动作（wx_key.dll / frida / chatlog_alpha）在**没有显式
+  R4. 抓取收尾的如实口径：正常结束会调用 CleanupHook 干净卸载，**不需要重启微信**；
+instantiated WechatOneClick ok; work_root = data/wechat_decrypted
+==[1] discover() ==
+ok = True | total_db = 52 | roots = [('E:\\xwechat_files', True, '4.x'), ('C:\\Users\\87433\\Documents\\xwechat_files', True, 'unknown'), ('C:\\Users\\87433\\Documents\\WeChat Files', False, 'unknown'), ('C:\\Users\\87433\\AppData\\Roaming\\Tencent\\xwechat_files', False, 'unknown')]
+  account=wxid_01ahr1ba97o722_90eb layout=db_storage version=4.1.15.13 family=4.x db_count=26 msg_db_count=8 key_state=cached importable=True
+  account=wxid_mtsqbk5540bm22_1749 layout=db_storage version=4.1.15.13 family=4.x db_count=24 msg_db_count=6 key_state=none importable=True
+==[2] run(consent_high_risk=False, acquire_key_if_missing=False) ==
+明文副本不可用（副本早于加密源（可能缺最新消息，需重解）），将覆盖重解：F:\LoveAI_Portable\LoveAI-v2\data\wechat_decrypted\4.x\db_storage\contact\contact.db
+明文副本不可用（副本早于加密源（可能缺最新消息，需重解）），将覆盖重解：F:\LoveAI_Portable\LoveAI-v2\data\wechat_decrypted\4.x\db_storage\contact\contact_fts.db
+明文副本不可用（副本早于加密源（可能缺最新消息，需重解）），将覆盖重解：F:\LoveAI_Portable\LoveAI-v2\data\wechat_decrypted\4.x\db_storage\emoticon\emoticon.db
+明文副本不可用（副本早于加密源（可能缺最新消息，需重解）），将覆盖重解：F:\LoveAI_Portable\LoveAI-v2\data\wechat_decrypted\4.x\db_storage\favorite\favorite.db
+明文副本不可用（副本早于加密源（可能缺最新消息，需重解）），将覆盖重解：F:\LoveAI_Portable\LoveAI-v2\data\wechat_decrypted\4.x\db_storage\favorite\favorite_fts.db
+明文副本不可用（副本早于加密源（可能缺最新消息，需重解）），将覆盖重解：F:\LoveAI_Portable\LoveAI-v2\data\wechat_decrypted\4.x\db_storage\general\general.db
+明文副本不可用（副本早于加密源（可能缺最新消息，需重解）），将覆盖重解：F:\LoveAI_Portable\LoveAI-v2\data\wechat_decrypted\4.x\db_storage\hardlink\hardlink.db
+明文副本不可用（副本早于加密源（可能缺最新消息，需重解）），将覆盖重解：F:\LoveAI_Portable\LoveAI-v2\data\wechat_decrypted\4.x\db_storage\head_image\head_image.db
+明文副本不可用（副本早于加密源（可能缺最新消息，需重解）），将覆盖重解：F:\LoveAI_Portable\LoveAI-v2\data\wechat_decrypted\4.x\db_storage\message\biz_message_0.db
+明文副本不可用（副本早于加密源（可能缺最新消息，需重解）），将覆盖重解：F:\LoveAI_Portable\LoveAI-v2\data\wechat_decrypted\4.x\db_storage\message\media_0.db
+明文副本不可用（副本早于加密源（可能缺最新消息，需重解）），将覆盖重解：F:\LoveAI_Portable\LoveAI-v2\data\wechat_decrypted\4.x\db_storage\message\message_0.db
+明文副本不可用（副本早于加密源（可能缺最新消息，需重解）），将覆盖重解：F:\LoveAI_Portable\LoveAI-v2\data\wechat_decrypted\4.x\db_storage\message\message_1.db
+明文副本不可用（副本早于加密源（可能缺最新消息，需重解）），将覆盖重解：F:\LoveAI_Portable\LoveAI-v2\data\wechat_decrypted\4.x\db_storage\message\message_fts.db
+明文副本不可用（副本早于加密源（可能缺最新消息，需重解）），将覆盖重解：F:\LoveAI_Portable\LoveAI-v2\data\wechat_decrypted\4.x\db_storage\message\message_resource.db
+明文副本不可用（副本早于加密源（可能缺最新消息，需重解）），将覆盖重解：F:\LoveAI_Portable\LoveAI-v2\data\wechat_decrypted\4.x\db_storage\session\session.db
+明文副本不可用（副本早于加密源（可能缺最新消息，需重解）），将覆盖重解：F:\LoveAI_Portable\LoveAI-v2\data\wechat_decrypted\4.x\db_storage\sns\sns.db
+run ok = True | total_messages = 622345
+  per_account: {"account_id": "wxid_01ahr1ba97o722_90eb", "version_family": "4.x", "key_method": "per_db_cache+global_cache+login_moment_wx_key_dll", "key_source": "per_db_cache+global_cache+login_moment_wx_key_dll", "dbs_total": 26, "dbs_ok": 20, "dbs_failed": 6, "messages": 622345, "decrypt_notes": ["db_storage\\contact\\contact.db：副本早于加密源（可能缺最新消息，需重解）（已覆盖重解）", "db_storage\\contact\\contact_fts.db：副本早于加密源（可能缺最新消息，需重解）（已覆盖重解）", "db_storage\\emoticon\\emoticon.db：副本早于加密源（可能缺最新消息，需重解）（已覆盖重解）", "db_storage\\favorite\\favorite.db：副本早于加密源（可能缺最新消息，需重解）（已覆盖重解）", "db_storage\\favorite\\favorite_fts.db：副本早于加密源（可能缺最新消息，需重解）（已覆盖重解）", "db_storage\\general\\general.db：副本早于加密源（可能缺最新消息，需重解）（已覆盖重解）", "db_storage\\hardlink\\hardlink.db：副本早于加密源（可能缺最新消息，需重解）（已覆盖重解）", "db_storage\\head_image\\head_image.db：副本早于加密源（可能缺最新消息，需重解）（已覆盖重解）", "db_storage\\session\\session.db：副本早于加密源（可能缺最新消息，需重解）（已覆盖重解）", "db_storage\\sns\\sns.db：副本早于加密源（可能缺最新消息，需重解）（已覆盖重解）"]}
+used = [{'method': 'per_db_cache+global_cache+login_moment_wx_key_dll', 'count': 622345}]
+errors = [{"account_id": "wxid_01ahr1ba97o722_90eb", "step": "decrypt", "reason": "db_storage\\message\\biz_message_0.db：解密产物未通过副本校验：头部不自洽：page_count x page_size = 16441344 不等于文件大小 20971520", "next_action": "该库可跳过；若为消息库缺失，请确认微信已完整登录过该账号"}, {"account_id": "wxid_01ahr1ba97o722_90eb", "step": "decrypt", "reason": "db_storage\\message\\media_0.db：解密产物未通过副本校验：头部不自洽：page_count x page_size = 238804992 不等于文件大小 241172480", "next_action": "该库可跳过；若为消息库缺失，请确认微信已完整登录过该账号"}, {"account_id": "wxid_01ahr1ba97o722_90eb", "step": "decrypt", "reason": "db_storage\\message\\message_0.db：解密产物未通过副本校验：头部不自洽：page_count x page_size = 67284992 不等于文件大小 73400320", "next_action": "该库可跳过；若为消息库缺失，请确认微信已完整登录过该账号"}, {"account_id": "wxid_01ahr1ba97o722_90eb", "step": "decrypt", "reason": "db_storage\\message\\message_1.db：解密产物未通过副本校验：头部不自洽：page_count x page_size = 182587392 不等于文件大小 188743680", "next_action": "该库可跳过；若为消息库缺失，请确认微信已完整登录过该账号"}, {"account_id": "wxid_01ahr1ba97o722_90eb", "step": "decrypt", "reason": "db_storage\\message\\message_fts.db：解密产物未通过副本校验：头部不自洽：page_count x page_size = 257216512 不等于文件大小 262144000", "next_action": "该库可跳过；若为消息库缺失，请确认微信已完整登录过该账号"}, {"account_id": "wxid_01ahr1ba97o722_90eb", "step": "decrypt", "reason": "db_storage\\message\\message_resource.db：解密产物未通过副本校验：头部不自洽：page_count x page_size = 119619584 不等于文件大小 136314880", "next_action": "该库可跳过；若为消息库缺失，请确认微信已完整登录过该账号"}]
+progress = {'stage': 'done', 'stage_name': '完成', 'percentage': 100, 'account_id': 'wxid_01ahr1ba97o722_90eb', 'db_index': 26, 'db_total': 26, 'message_count': 622345, 'running': False}
+---- last_log (stage trail) ----
+  [root] E:\xwechat_files exists=True kind=4.x
+  [root] C:\Users\87433\Documents\xwechat_files exists=True kind=unknown
+  [root] C:\Users\87433\Documents\WeChat Files exists=False kind=unknown
+  [root] C:\Users\87433\AppData\Roaming\Tencent\xwechat_files exists=False kind=unknown
+  [skip] E:\xwechat_files\all_users：不含 db_storage/Msg 布局，非账号目录
+  [skip] C:\Users\87433\Documents\xwechat_files\all_users：不含 db_storage/Msg 布局，非账号目录
+  [run] 待处理账号 1 个：['wxid_01ahr1ba97o722_90eb']（consent_high_risk=False）
+  [account:wxid_01ahr1ba97o722_90eb] 账号 26 个库，探针库=E:\xwechat_files\wxid_01ahr1ba97o722_90eb\db_storage\message\message_0.db，版本族=4.x
+  [key][per_db_cache] 命中并通过校验（method=global_cache+login_moment_wx_key_dll）
+  [account:wxid_01ahr1ba97o722_90eb] 密钥就绪：method=per_db_cache+global_cache+login_moment_wx_key_dll source=per_db_cache+global_cache+login_moment_wx_key_dll
+  [decrypt][note] db_storage\contact\contact.db：副本早于加密源（可能缺最新消息，需重解）（已覆盖重解）
+  [decrypt][note] db_storage\contact\contact_fts.db：副本早于加密源（可能缺最新消息，需重解）（已覆盖重解）
+  [decrypt][note] db_storage\emoticon\emoticon.db：副本早于加密源（可能缺最新消息，需重解）（已覆盖重解）
+  [decrypt][note] db_storage\favorite\favorite.db：副本早于加密源（可能缺最新消息，需重解）（已覆盖重解）
+  [decrypt][note] db_storage\favorite\favorite_fts.db：副本早于加密源（可能缺最新消息，需重解）（已覆盖重解）
+  [decrypt][note] db_storage\general\general.db：副本早于加密源（可能缺最新消息，需重解）（已覆盖重解）
+  [decrypt][note] db_storage\hardlink\hardlink.db：副本早于加密源（可能缺最新消息，需重解）（已覆盖重解）
+  [decrypt][note] db_storage\head_image\head_image.db：副本早于加密源（可能缺最新消息，需重解）（已覆盖重解）
+  [decrypt][FAIL] db_storage\message\biz_message_0.db → 解密产物未通过副本校验：头部不自洽：page_count x page_size = 16441344 不等于文件大小 20971520
+  [decrypt][FAIL] db_storage\message\media_0.db → 解密产物未通过副本校验：头部不自洽：page_count x page_size = 238804992 不等于文件大小 241172480
+  [decrypt][FAIL] db_storage\message\message_0.db → 解密产物未通过副本校验：头部不自洽：page_count x page_size = 67284992 不等于文件大小 73400320
+  [decrypt][FAIL] db_storage\message\message_1.db → 解密产物未通过副本校验：头部不自洽：page_count x page_size = 182587392 不等于文件大小 188743680
+  [decrypt][FAIL] db_storage\message\message_fts.db → 解密产物未通过副本校验：头部不自洽：page_count x page_size = 257216512 不等于文件大小 262144000
+  [decrypt][FAIL] db_storage\message\message_resource.db → 解密产物未通过副本校验：头部不自洽：page_count x page_size = 119619584 不等于文件大小 136314880
+  [decrypt][note] db_storage\session\session.db：副本早于加密源（可能缺最新消息，需重解）（已覆盖重解）
+  [decrypt][note] db_storage\sns\sns.db：副本早于加密源（可能缺最新消息，需重解）（已覆盖重解）
+  [account:wxid_01ahr1ba97o722_90eb] 解密完成：ok=20 failed=6 / total=26
+  [account:wxid_01ahr1ba97o722_90eb] 读出消息 1019721 条
+  [account:wxid_01ahr1ba97o722_90eb] 计数交叉校验：解密副本 Msg% 表行数 = 622345；读取器交出条数 = 1019721 → 不一致（差 -397376）
+  [account:wxid_01ahr1ba97o722_90eb] ⚠ 两条路径计数不一致，可能存在漏读/重复：请以实测值 622345 为准并排查 services/wechat_db_reader.py
+  [run] 完成：total_messages=622345，用时 64.2s，错误 6 条
+==[DONE] ==

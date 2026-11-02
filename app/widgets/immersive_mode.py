@@ -37,11 +37,12 @@ from typing import Any
 
 from PySide6.QtCore import (
     Qt, QTimer, QPropertyAnimation, QEasingCurve, QRect, QPointF,
-    Signal, Property,
+    Signal, Property, QThread, QUrl,
 )
 from PySide6.QtGui import (
     QPainter, QPainterPath, QColor, QRadialGradient, QBrush, QPen,
     QFont, QFontMetrics, QKeyEvent, QMouseEvent, QPixmap, QTransform,
+    QCursor,
 )
 from PySide6.QtWidgets import (
     QWidget, QLabel, QPushButton, QGraphicsBlurEffect, QVBoxLayout,
@@ -115,6 +116,38 @@ def _state_color(state: str) -> QColor:
 
 
 # --------------------------------------------------------------------------- #
+# B-11: edge-tts 合成放到子线程，mp3 落盘后发信号回主线程播放
+# --------------------------------------------------------------------------- #
+class _TtsWorker(QThread):
+    """后台跑 edge-tts 合成；不碰任何 QWidget，只在主线程回调里播 mp3。"""
+
+    finished_ok = Signal(str)   # out_path
+    finished_err = Signal(str)  # 原始错误（仅日志用）
+
+    def __init__(self, text: str, voice: str, out_path: str, parent=None):
+        super().__init__(parent)
+        self._text = text
+        self._voice = voice
+        self._out_path = out_path
+
+    def run(self) -> None:
+        if not (_HAS_EDGE_TTS and edge_tts is not None and asyncio is not None):
+            self.finished_err.emit("edge-tts not available")
+            return
+        try:
+            async def _gen():
+                communicate = edge_tts.Communicate(
+                    self._text, voice=self._voice
+                )
+                await communicate.save(self._out_path)
+            asyncio.run(_gen())
+            self.finished_ok.emit(self._out_path)
+        except Exception as e:  # noqa: BLE001
+            logger.error("edge-tts 合成失败: %s", e, exc_info=True)
+            self.finished_err.emit(str(e))
+
+
+# --------------------------------------------------------------------------- #
 # 主窗口
 # --------------------------------------------------------------------------- #
 class ImmersiveMode(QWidget):
@@ -134,11 +167,15 @@ class ImmersiveMode(QWidget):
         self._portrait_offset: float = 0.0    # 立绘呼吸 y 偏移
         self._subtitle_text: str = ""
         self._fullscreen: bool = True
+        self._subtitle_timer: QTimer | None = None   # B-29: 管理字幕自动清空 timer
 
         # 录音 / TTS 句柄（可能为 None）
         self._audio_recorder: Any = None
         self._record_file: str = ""
-        self._media_player: Any = None
+        self._media_player: Any = None   # B-27: 复用单例
+        self._audio_out: Any = None
+        self._tts_worker: _TtsWorker | None = None  # B-11: 后台合成线程
+        self._current_tts_text: str = ""   # B-27: 备用估时用
         # R3.3-14 录音后端：优先走 SpeechService（=voice_pipeline 录音），
         # 不可用才回退老 QAudioRecorder。探针据此验证「真走 voice_pipeline」。
         self._recorder_backend: str = "qaudio"
@@ -153,8 +190,8 @@ class ImmersiveMode(QWidget):
         self.setAutoFillBackground(True)
         self.setStyleSheet(f"background-color: {_BG};")
 
-        # 尝试全屏到主屏
-        screen = QApplication.primaryScreen()
+        # B-30：多屏兼容——优先用鼠标所在屏幕，其次主屏
+        screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
         if screen is not None:
             self.setGeometry(screen.availableGeometry())
         else:
@@ -522,8 +559,20 @@ class ImmersiveMode(QWidget):
             if w_ in safe:
                 safe = safe.replace(w_, f'<span style="color:#ffd54a;">{w_}</span>')
         self._subtitle.setText(safe)
+        # B-29：写字幕前先停掉上一条的自动清空 timer，避免旧 timer 清掉新字幕
+        if self._subtitle_timer is not None:
+            try:
+                self._subtitle_timer.stop()
+            except Exception:
+                pass
+            self._subtitle_timer = None
         if duration and duration > 0:
-            QTimer.singleShot(duration * 1000, lambda: self._subtitle.setText(""))
+            self._subtitle_timer = QTimer(self)
+            self._subtitle_timer.setSingleShot(True)
+            self._subtitle_timer.timeout.connect(
+                lambda: self._subtitle.setText("")
+            )
+            self._subtitle_timer.start(duration * 1000)
 
     def set_stage_label(self, text: str) -> None:
         self._stage_label.setText(text or "")
@@ -702,13 +751,17 @@ class ImmersiveMode(QWidget):
                         or ""
                     )
                 else:
-                    self.show_subtitle(f"识别失败：{r.get('error', '未知')}", duration=3)
+                    # B-28: 原始错误只进日志，字幕条显示友好文案
+                    logger.error("STT 识别失败: %s", r.get("error", "未知"))
+                    self.show_subtitle(self._friendly_error(r.get("error", "")),
+                                       duration=3)
             else:
                 # 没有录音文件（stub 模式），放一个占位文本走通流程
                 user_text = "（stub：你好，在吗？）"
           except Exception as e:
             logger.debug("STT 失败", exc_info=True)
-            self.show_subtitle(f"识别异常：{e}", duration=3)
+            # B-28: 原始异常只进日志，字幕条显示友好文案
+            self.show_subtitle(self._friendly_error(e), duration=3)
 
         if not user_text:
             self.set_mode("idle")
@@ -732,12 +785,15 @@ class ImmersiveMode(QWidget):
                     elif isinstance(data, str):
                         reply_text = data
                 else:
-                    reply_text = f"策略引擎未就绪：{r.get('error', '')}"
+                    # B-28: 原始错误只进日志，回复用友好文案
+                    logger.error("策略引擎返回错误: %s", r.get("error", ""))
+                    reply_text = self._friendly_error(r.get("error", ""))
             else:
-                reply_text = "（facade 未注入，无法生成回复）"
+                reply_text = "（未连接服务，无法生成回复）"
         except Exception as e:
             logger.debug("consult 失败", exc_info=True)
-            reply_text = f"策略异常：{e}"
+            # B-28: 原始异常只进日志，回复用友好文案
+            reply_text = self._friendly_error(e)
 
         # 3) TTS + 字幕
         self.set_mode("speaking")
@@ -748,6 +804,8 @@ class ImmersiveMode(QWidget):
         if not text:
             QTimer.singleShot(1500, lambda: self.set_mode("idle"))
             return
+
+        self._current_tts_text = text
 
         if not _HAS_EDGE_TTS or edge_tts is None or asyncio is None:
             # 降级：仅字幕，按字数估时
@@ -763,44 +821,103 @@ class ImmersiveMode(QWidget):
                 tempfile.gettempdir(), f"loveai_tts_{os.getpid()}.mp3"
             )
 
-            async def _gen():
-                communicate = edge_tts.Communicate(text, voice="zh-CN-XiaoxiaoNeural")
-                await communicate.save(out_path)
+            # B-11: edge-tts 合成放 QThread，不再阻塞 GUI
+            # 停掉上一次未结束的 worker，避免并发写同一 mp3
+            if self._tts_worker is not None and self._tts_worker.isRunning():
+                try:
+                    self._tts_worker.wait(300)
+                except Exception:
+                    pass
 
-            try:
-                asyncio.run(_gen())
-            except RuntimeError:
-                # 已有事件循环（罕见），开新线程跑
-                import threading
-                def _run():
-                    try:
-                        asyncio.run(_gen())
-                    except Exception:
-                        pass
-                threading.Thread(target=_run, daemon=True).start()
-
-            # R3.3 口型同步：真实 TTS 播放路径真的驱动 animator 嘴型
-            # （之前只有手动调 set_tts_level 才动，edge-tts 播放时嘴不动）
+            # R3.3 口型同步：先让嘴动，合成+播放完成后由 _on_media_status 停
             self._start_tts_mouth()
 
-            if _HAS_QMEDIA_PLAYER and QMediaPlayer is not None:
-                self._media_player = QMediaPlayer(self)
-                audio_out = QAudioOutput(self)
-                self._media_player.setAudioOutput(audio_out)
-                audio_out.setVolume(1.0)
-                from PySide6.QtCore import QUrl
+            w = _TtsWorker(
+                text, voice="zh-CN-XiaoxiaoNeural", out_path=out_path, parent=self
+            )
+            self._tts_worker = w
+            w.finished_ok.connect(self._on_tts_synth_ok)
+            w.finished_err.connect(self._on_tts_synth_err)
+            w.start()
+        except Exception:
+            logger.debug("edge-tts 启动失败，仅字幕降级", exc_info=True)
+            est = max(1500, min(8000, len(text) * 80))
+            QTimer.singleShot(est, lambda: self.set_mode("idle"))
+
+    # ------------------------------------------------------------------ #
+    # B-11/B-27: TTS 子线程回调（主线程执行）
+    # ------------------------------------------------------------------ #
+    def _ensure_media_player(self) -> None:
+        """B-27: 懒加载一次 QMediaPlayer/QAudioOutput，后续复用，不重复 connect。"""
+        if self._media_player is not None:
+            return
+        if not _HAS_QMEDIA_PLAYER or QMediaPlayer is None:
+            return
+        try:
+            self._media_player = QMediaPlayer(self)
+            self._audio_out = QAudioOutput(self)
+            self._media_player.setAudioOutput(self._audio_out)
+            self._audio_out.setVolume(1.0)
+            # UniqueConnection：重复 connect 不堆叠，避免 _on_media_status 触发 N 次
+            self._media_player.mediaStatusChanged.connect(
+                self._on_media_status, Qt.UniqueConnection
+            )
+        except Exception:
+            logger.debug("QMediaPlayer 初始化失败", exc_info=True)
+            self._media_player = None
+
+    def _on_tts_synth_ok(self, out_path: str) -> None:
+        """主线程：mp3 落盘完成，复用播放器播放。"""
+        try:
+            if not os.path.exists(out_path):
+                raise FileNotFoundError(out_path)
+            self._ensure_media_player()
+            if self._media_player is not None:
                 self._media_player.setSource(QUrl.fromLocalFile(out_path))
                 self._media_player.play()
-                self._media_player.mediaStatusChanged.connect(self._on_media_status)
             else:
-                # 没有播放器，按时长估时回 idle
-                est = max(2000, len(text) * 90)
+                # 无播放器：按字数估时回 idle
+                est = max(2000, len(self._current_tts_text) * 90)
                 QTimer.singleShot(est, lambda: (self._stop_tts_mouth(),
                                                 self.set_mode("idle")))
         except Exception:
-            logger.debug("edge-tts 失败，仅字幕降级", exc_info=True)
-            est = max(1500, min(8000, len(text) * 80))
-            QTimer.singleShot(est, lambda: self.set_mode("idle"))
+            logger.debug("TTS 播放失败", exc_info=True)
+            est = max(1500, min(8000, len(self._current_tts_text) * 80))
+            QTimer.singleShot(est, lambda: (self._stop_tts_mouth(),
+                                            self.set_mode("idle")))
+
+    def _on_tts_synth_err(self, err: str) -> None:
+        """主线程：合成失败，回退字幕计时。"""
+        logger.error("edge-tts 合成失败: %s", err)
+        self._stop_tts_mouth()
+        est = max(1500, min(8000, len(self._current_tts_text) * 80))
+        QTimer.singleShot(est, lambda: self.set_mode("idle"))
+
+    # ------------------------------------------------------------------ #
+    # B-28: 异常 → 用户可读文案映射
+    # ------------------------------------------------------------------ #
+    @staticmethod
+    def _friendly_error(err: Any) -> str:
+        """把原始异常/技术黑话映射成用户可读文案；原始异常由调用方 logger。"""
+        s = str(err or "").lower()
+        if not s:
+            return "服务暂时不可用，请稍后重试"
+        if any(k in s for k in (
+            "whisper", "model not found", "no such file", "modelfile",
+            "ctranslate", "faster-whisper", "model is not loaded",
+        )):
+            return "语音模型未就绪，请检查网络或重启程序"
+        if any(k in s for k in (
+            "connectionrefused", "connection refused", "timed out",
+            "timeout", "network", "proxy", "ssl", "eof",
+        )):
+            return "连接服务失败，请检查网络后重试"
+        if ("api" in s and ("key" in s or "unauthorized" in s
+                            or "401" in s or "403" in s)):
+            return "接口未授权，请检查 API Key 配置"
+        if any(k in s for k in ("memory", "out of memory", "cuda", "vram")):
+            return "显存不足，请关闭其他程序后重试"
+        return "服务暂时不可用，请稍后重试"
 
     # ------------------------------------------------------------------ #
     # R3.3 口型同步：TTS 播放期间真的把振幅喂给 PetAnimator

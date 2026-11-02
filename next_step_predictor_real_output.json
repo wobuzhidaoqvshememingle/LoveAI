@@ -1,0 +1,151 @@
+{
+  "feasibility": {
+    "best_cid": "c1",
+    "best_message": "周末我不加班，如果你那天刚好有空，一起吃个日料？没空也完全没事，我就是顺手问一下。",
+    "overall_success_rate": 0.15,
+    "ci95_low": 0.0879,
+    "ci95_high": 0.2441,
+    "samples": 80,
+    "successes": 12,
+    "calibration_status": "先验·未校准",
+    "criterion": "[default_accept] 成功 = 她的反应抽样落在 {积极推进+正向接纳} 且 mode∈('reply',) 且非跳脱敷衍。——能验证的，才叫成功率：判据在推演前注册，推演后只数 k/N，不改标准。",
+    "selection_rule": "先过主线硬闸(伤主线否决)，再按 Wilson 下界 ci95_low 选（该丢=定论：不看点估率）",
+    "gate_passed": true,
+    "gate_reasons": []
+  },
+  "good_outcomes": {
+    "summary": "好的可能：她的反应抽样落在 积极推进/正向接纳 合计 12/80 = 15.0%（Wilson 95% CI [8.8%, 24.4%]）。典型情境：她正面接话、按你的节奏应下邀约/接纳示好。",
+    "buckets": [
+      {
+        "y": "Y1",
+        "label": "积极推进",
+        "count": 3,
+        "pct": 0.0375,
+        "typical_render": "再说吧，最近挺忙的。"
+      },
+      {
+        "y": "Y2",
+        "label": "正向接纳",
+        "count": 9,
+        "pct": 0.1125,
+        "typical_render": "再说吧，最近挺忙的。"
+      }
+    ],
+    "rate_with_ci": {
+      "rate": 0.15,
+      "ci95_low": 0.0879,
+      "ci95_high": 0.2441,
+      "samples": 80,
+      "successes": 12,
+      "calibration_status": "先验·未校准"
+    }
+  },
+  "bad_outcomes": {
+    "summary": "坏的可能：她的反应抽样落在 敷衍回避/防御冲突/已读不回/未读/无回应 合计 60/80 = 75.0%（Wilson 95% CI [64.5%, 83.2%]）；另有中性桶(Y3) 8/80 不计成败。主要触发器：她忙/没看手机（设备不在身边≈4%）、日程负荷均值 0.56、或对话题低卷入跳脱。",
+    "buckets": [
+      {
+        "y": "Y7",
+        "label": "未读/无回应",
+        "count": 8,
+        "pct": 0.1,
+        "typical_render": "再说吧，最近挺忙的。"
+      },
+      {
+        "y": "Y6",
+        "label": "已读不回",
+        "count": 15,
+        "pct": 0.1875,
+        "typical_render": "再说吧，最近挺忙的。"
+      },
+      {
+        "y": "Y5",
+        "label": "防御冲突",
+        "count": 2,
+        "pct": 0.025,
+        "typical_render": "再说吧，最近挺忙的。"
+      },
+      {
+        "y": "Y4",
+        "label": "敷衍回避",
+        "count": 35,
+        "pct": 0.4375,
+        "typical_render": "再说吧，最近挺忙的。"
+      }
+    ],
+    "rate_with_ci": {
+      "rate": 0.75,
+      "ci95_low": 0.6452,
+      "ci95_high": 0.8319,
+      "samples": 80,
+      "failures": 60,
+      "neutral_count": 8,
+      "calibration_status": "先验·未校准"
+    }
+  },
+  "current_situation": {
+    "stage": 3,
+    "stage_label": "暧昧/修复期(stage3)",
+    "her_emotion": {
+      "ps_series": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "trend": "flat",
+      "latest_ps": 0.0,
+      "n_observed_replies": 3
+    },
+    "relation_state": {
+      "P": 0.5,
+      "M": 0.5,
+      "A": 0.5,
+      "note": "P=势能(吸引/信息充分度) M=势头(近期情感斜率) A=对齐(航向与主线吻合度)；M 已按她最近回复情感斜率校准，P/A 取内核默认初值（待真实画像回流）"
+    },
+    "opponent_belief": {
+      "distribution": {
+        "升温推进": 0.194,
+        "中性维持": 0.804,
+        "越界施压": 0.002,
+        "后撤疏远": 0.001
+      },
+      "entropy": 0.511,
+      "confidence": 0.85,
+      "argmax": "中性维持"
+    },
+    "direction_probability": {
+      "P后撤有效": 0.3,
+      "P升温": 0.35,
+      "P维稳": 0.35,
+      "evidence": [
+        "无显著方向性证据→维持先验分布"
+      ]
+    },
+    "verdict": "对齐度不足，需补强"
+  },
+  "recommendation": {
+    "best_message": "周末我不加班，如果你那天刚好有空，一起吃个日料？没空也完全没事，我就是顺手问一下。",
+    "best_cid": "c1",
+    "recommended_tech": [
+      "用共同做事代替纯情感对话",
+      "简洁具体低情绪浓度沟通",
+      "接受对方用行动而非甜言蜜语表达关心",
+      "自然互动（目的：保持舒服的距离感，关系在轻松中推进）",
+      "给对方空间（目的：理解对方在亲密压力下会退缩（多源于不安全感），给她舒适的距离但不切断连接，让她在安全中逐步建立信任，等她准备好时自然地主动靠近）"
+    ],
+    "forbidden_tech": [
+      "逼问（禁忌原因：回避型面对压力会退缩，导致好感度下降）",
+      "冷战惩罚（禁忌原因：焦虑型需要安全感，冷战会加剧焦虑和追问，关系倒退）",
+      "情感施压（禁忌原因：给对方造成心理负担，反而想逃，关系降温）",
+      "过度热情（禁忌原因：回避型会被浓烈情感吓到，反而疏远，好感下降）",
+      "当场对峙（禁忌原因：逃避型面对当场对峙会 shutdown，沟通彻底失败）"
+    ],
+    "vetoed_by_mainline_gate": {},
+    "why": "先过主线硬闸（伤mainline_impact<0 一律否决），再按 Wilson 下界 ci95_low 选最佳候选——不看点估率，避免单点推演当结论。"
+  },
+  "engine_attestations": {
+    "timestamp": "2026-10-28 22:02:37",
+    "opponent_non_omniscient": "对手信念仅从观测到的我方消息更新；我方真实目标在 our_profile._internal_only，未进入信念更新入口",
+    "no_naked_rate": "所有概率均带 samples/rate/ci95_low/ci95_high/calibration_status",
+    "criterion_lock": "判据在 rollout() 前注册，推演后仅统计 k/N"
+  }
+}

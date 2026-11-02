@@ -40,10 +40,92 @@ def _family_short_text(family) -> str:
     return " · ".join(parts)
 
 
+_CRED_WEIGHT = {"high": 3, "medium": 2, "low": 1, "unverified": 0}
+_CRED_MARK = {"high": "●高", "medium": "◐中", "low": "○低", "unverified": "?待验证"}
+_SOURCE_TAG = {"firsthand": "(亲口)", "observed": "(观察)",
+               "third_party": "(转述)", "ai_inferred": "(推断)"}
+_FIELD_LABEL = {"personality": "性格", "values": "三观",
+                "speaking_style": "说话风格", "likes": "喜好",
+                "dislikes": "雷点", "relation_nature": "关系性质",
+                "attitude_to_user": "对用户态度", "recent_events": "近况"}
+
+
+def _fmt_profile_entries(entries) -> list[str]:
+    """把 profile.entries 按 field 分组，每组取可信度最高的一条，最多5个 field。"""
+    if not isinstance(entries, list) or not entries:
+        return []
+    best: dict[str, dict] = {}
+    for e in entries:
+        if not isinstance(e, dict):
+            continue
+        field = str(e.get("field", "其他"))
+        w = _CRED_WEIGHT.get(str(e.get("credibility", "")).lower(), -1)
+        cur = best.get(field)
+        if cur is None:
+            cur_w = -1
+        else:
+            cur_w = _CRED_WEIGHT.get(str(cur.get("credibility", "")).lower(), -1)
+        if w >= cur_w:
+            best[field] = e
+    out = []
+    for field, e in list(best.items())[:5]:
+        label = _FIELD_LABEL.get(field, field)
+        content = str(e.get("content", "")).strip()
+        if not content:
+            continue
+        cred = str(e.get("credibility", "")).lower()
+        mark = _CRED_MARK.get(cred, "?待验证")
+        src = _SOURCE_TAG.get(str(e.get("source", "")).lower(), "")
+        prefix = "⚠前后矛盾 " if e.get("is_contradiction") else ""
+        out.append(f"【{label}】{content} [{mark}]{src}".replace("  ", " ").strip())
+        if prefix:
+            out[-1] = prefix + out[-1]
+    return out
+
+
+def _fmt_events(events) -> list[str]:
+    """把 events 按时间倒序取最近5条，格式化为时间线行。"""
+    if not isinstance(events, list) or not events:
+        return []
+    items = []
+    for ev in events:
+        if not isinstance(ev, dict):
+            continue
+        ts = ev.get("timestamp")
+        try:
+            ts_val = float(ts) if ts is not None else 0.0
+        except (TypeError, ValueError):
+            ts_val = 0.0
+        items.append((ts_val, ev))
+    items.sort(key=lambda x: x[0], reverse=True)
+    out = []
+    for ts_val, ev in items[:5]:
+        title = str(ev.get("title", "事件")).strip()
+        desc = str(ev.get("description", "")).strip()
+        try:
+            from datetime import datetime
+            md = datetime.fromtimestamp(ts_val).strftime("%m-%d") if ts_val > 0 else "--"
+        except Exception:
+            md = "--"
+        try:
+            sev = float(ev.get("severity", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            sev = 0.0
+        n_dot = max(0, min(3, round(sev * 3)))
+        dots = "●" * n_dot if n_dot else "○"
+        line = f"📅 {md} {title}: {desc} [{dots}]".strip()
+        strat = str(ev.get("affects_strategy", "")).strip()
+        if strat:
+            line += f"  → {strat}"
+        out.append(line)
+    return out
+
+
 def build_node_summary(node: dict) -> str:
     """构造节点点击摘要文本（纯函数，offscreen 可测）。
 
-    中性透传数据层字段：派系 / 家庭 / 伦理标记；前端不新增任何价值判断文案。
+    中性透传数据层字段：派系 / 家庭 / 伦理标记 / 侧写 / 事件时间线；
+    前端不新增任何价值判断文案。
     """
     if not isinstance(node, dict):
         return ""
@@ -78,6 +160,25 @@ def build_node_summary(node: dict) -> str:
                 lines.append(f"伦理标记：{label}")
             elif risk:
                 lines.append(f"伦理标记：{risk}")
+    # R3.3-79 深化：侧写摘要（向后兼容：无 profile 字段则跳过）
+    profile = node.get("profile")
+    if isinstance(profile, dict):
+        prof_lines = _fmt_profile_entries(profile.get("entries"))
+        if prof_lines:
+            lines.append("")
+            lines.append("── 侧写摘要 ──")
+            lines.extend(prof_lines)
+    # R3.3-79 深化：近期事件时间线（向后兼容：无 events 字段则跳过）
+    ev_lines = _fmt_events(node.get("events"))
+    if ev_lines:
+        lines.append("")
+        lines.append("── 近期事件 ──")
+        lines.extend(ev_lines)
+    # 末尾免责提示（仅当有侧写或事件时加）
+    if (isinstance(profile, dict) and isinstance(profile.get("entries"), list) and profile["entries"]) \
+       or (isinstance(node.get("events"), list) and node["events"]):
+        lines.append("")
+        lines.append("—— 侧写为分析参考，非客观事实 ——")
     return "\n".join(lines)
 
 

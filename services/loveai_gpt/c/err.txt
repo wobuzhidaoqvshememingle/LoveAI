@@ -1,0 +1,9 @@
+﻿gcc : C:/Users/87433/mingw64/bin/../lib/gcc/x86_64-w64-mingw32/16.2.0/../../../../x86_64-w64-mingw32/bin/ld.exe: E:\Tem
+p\ccba2y9s.o:jpeg_encode.c:(.text+0xe3): undefined reference to `stbi_write_jpg_to_func'
+所在位置 行:1 字符: 155
++ ... eai_gpt\c"; gcc -O2 -std=c11 -I. -o loveai_gpt_cli.exe v4_main.c real ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (C:/Users/87433/...te_jpg_to_func':String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+collect2.exe: error: ld returned 1 exit status

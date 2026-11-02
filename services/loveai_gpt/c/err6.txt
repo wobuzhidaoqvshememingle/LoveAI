@@ -1,0 +1,16 @@
+﻿gcc : C:/Users/87433/mingw64/bin/../lib/gcc/x86_64-w64-mingw32/16.2.0/../../../../x86_64-w64-mingw32/bin/ld.exe: E:\Tem
+p\cc48gZSZ.o:dxgi_capture.c:(.rdata$.refptr.IID_ID3D11Texture2D[.refptr.IID_ID3D11Texture2D]+0x0): undefined reference 
+to `IID_ID3D11Texture2D'
+所在位置 行:1 字符: 155
++ ... eai_gpt\c"; gcc -O2 -std=c11 -I. -o test_capture.exe test_capture.c p ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (C:/Users/87433/...D3D11Texture2D':String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+C:/Users/87433/mingw64/bin/../lib/gcc/x86_64-w64-mingw32/16.2.0/../../../../x86_64-w64-mingw32/bin/ld.exe: E:\Temp\cc48
+gZSZ.o:dxgi_capture.c:(.rdata$.refptr.IID_IDXGIOutput1[.refptr.IID_IDXGIOutput1]+0x0): undefined reference to `IID_IDXG
+IOutput1'
+C:/Users/87433/mingw64/bin/../lib/gcc/x86_64-w64-mingw32/16.2.0/../../../../x86_64-w64-mingw32/bin/ld.exe: E:\Temp\cc48
+gZSZ.o:dxgi_capture.c:(.rdata$.refptr.IID_IDXGIDevice[.refptr.IID_IDXGIDevice]+0x0): undefined reference to `IID_IDXGID
+evice'
+collect2.exe: error: ld returned 1 exit status

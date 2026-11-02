@@ -34,3 +34,16 @@
 - DB 消息数: 11,608（retention 不会再删了）
 - GUI 重启后日志: "[chat_retention] 已被 config 关闭"
 - persons 表 birthday 字段: "10月（具体日期未提及）"
+
+## SHA256 补录（2026-11-03 R1 验证轮）
+
+原记录仅写了备份文件名，未附 SHA256。R1 验证轮用 `Get-FileHash -Algorithm SHA256` 实算补录如下：
+
+| 文件路径 | SHA256（实算） |
+|---|---|
+| `F:\LoveAI_Portable\LoveAI-v2\services\chat_importer.py.bak_20261103_smart_extract` | `45CF8E11238E8EB554B8C77119C71B506F6835A8FA7BF61120A2A0D975880E8E` |
+| `F:\LoveAI_Portable\LoveAI-v2\app\application.py.bak_20261103_retention_cfg` | `4E78757406DEC31F06C6E324BC013F9CA65E518D1BF338004FA568AFE93FA4F5` |
+
+补录原因：原始 fix 记录缺失这两个 .bak 的 SHA256，无法校验备份完整性；R1 验证轮补算。
+
+注：原记录写的备份名是 `.bak_20261103_retention_default`，磁盘上实际存在的文件是 `.bak_20261103_retention_cfg`（文件名差异，已按实存文件补算）。

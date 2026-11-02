@@ -21,7 +21,7 @@ def find_edit(ctrl, depth=0):
     try:
         if ctrl.ControlTypeName == "EditControl":
             edits.append((depth, ctrl.Name, ctrl.ClassName))
-    except:
+    except Exception:
         pass
     for child in ctrl.GetChildren():
         find_edit(child, depth+1)
@@ -39,7 +39,7 @@ def find_button(ctrl, depth=0):
     try:
         if ctrl.ControlTypeName == "ButtonControl":
             buttons.append((depth, ctrl.Name, ctrl.ClassName))
-    except:
+    except Exception:
         pass
     for child in ctrl.GetChildren():
         find_button(child, depth+1)
@@ -57,7 +57,7 @@ def find_text(ctrl, depth=0):
     try:
         if ctrl.ControlTypeName == "TextControl" and ctrl.Name:
             texts.append((depth, ctrl.Name[:50]))
-    except:
+    except Exception:
         pass
     for child in ctrl.GetChildren():
         find_text(child, depth+1)

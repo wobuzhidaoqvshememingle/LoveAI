@@ -7,7 +7,7 @@
  *  - 「切换角色」「设置」通过 webContents.send('tray:command', cmd) 通知渲染进程
  */
 
-const { app, Tray, Menu, nativeImage, ipcMain } = require('electron');
+const { app, Tray, Menu, nativeImage, ipcMain, dialog } = require('electron');
 const path = require('path');
 const settingsStore = require('./settings-store');
 const autoLaunch = require('./auto-launch');
@@ -15,9 +15,9 @@ const autoLaunch = require('./auto-launch');
 let tray = null;
 let mainWindow = null;
 
-/** 生成一个 16x16 的粉色圆形占位图标（BGRA 原始像素） */
+/** 生成一个 32x32 的深青色圆形占位图标（BGRA 原始像素） */
 function generatePlaceholderIcon() {
-  const size = 16;
+  const size = 32;
   const buf = Buffer.alloc(size * size * 4); // 每行 size 像素，每像素 4 字节 BGRA
   const cx = size / 2 - 0.5;
   const cy = size / 2 - 0.5;
@@ -28,9 +28,9 @@ function generatePlaceholderIcon() {
       const dy = y - cy;
       const idx = (y * size + x) * 4;
       if (dx * dx + dy * dy <= r * r) {
-        buf[idx] = 0xD8;     // B
-        buf[idx + 1] = 0x7B; // G
-        buf[idx + 2] = 0xFF; // R（粉色）
+        buf[idx] = 0x6c;     // B
+        buf[idx + 1] = 0x5a; // G
+        buf[idx + 2] = 0x2d; // R（深青 #2d5a6c）
         buf[idx + 3] = 0xFF; // A
       }
     }
@@ -38,15 +38,24 @@ function generatePlaceholderIcon() {
   return nativeImage.createFromBitmap(buf, { width: size, height: size });
 }
 
-/** 加载托盘图标 */
+/** 加载托盘图标：优先角色头像，其次 assets/tray-icon.png，最后占位图 */
 function loadIcon() {
-  const iconPath = path.join(app.getAppPath(), 'assets', 'tray-icon.png');
-  try {
-    if (require('fs').existsSync(iconPath)) {
-      const img = nativeImage.createFromPath(iconPath);
-      if (!img.isEmpty()) return img;
-    }
-  } catch (e) { /* 忽略，用占位图 */ }
+  const fs = require('fs');
+  // P1-10：优先用当前角色头像（cybergf/character.png），缩到 32x32 作为托盘图标
+  const candidatePaths = [
+    path.join(app.getAppPath(), 'assets', 'models', 'cybergf', 'character.png'),
+    path.join(app.getAppPath(), 'assets', 'tray-icon.png'),
+  ];
+  for (const p of candidatePaths) {
+    try {
+      if (fs.existsSync(p)) {
+        const img = nativeImage.createFromPath(p);
+        if (!img.isEmpty()) {
+          return img.resize({ width: 32, height: 32 });
+        }
+      }
+    } catch (e) { /* 尝试下一个候选 */ }
+  }
   return generatePlaceholderIcon();
 }
 
@@ -69,28 +78,33 @@ function toggleWindow() {
   refreshMenu();
 }
 
-/** 根据当前状态重建托盘菜单 */
-function refreshMenu() {
-  if (!tray) return;
+/**
+ * P0-5：共享菜单模板——托盘右键 和 渲染层右键角色弹菜单 都用它。
+ * 菜单项：切换角色 / 设置 / 窗口置顶(checkable) / 隐藏宠物 / 开机启动 / 退出
+ */
+function buildPetMenu() {
   const visible = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible();
   const autoOn = autoLaunch.isEnabled();
+  const alwaysOnTop = mainWindow && !mainWindow.isDestroyed() ? mainWindow.isAlwaysOnTop() : true;
 
-  const contextMenu = Menu.buildFromTemplate([
+  return Menu.buildFromTemplate([
+    { label: '切换角色', click: () => sendTrayCommand('next-character') },
+    { label: '设置...', click: () => sendTrayCommand('toggle-settings') },
+    {
+      label: '窗口置顶',
+      type: 'checkbox',
+      checked: alwaysOnTop,
+      click: (item) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.setAlwaysOnTop(item.checked);
+          settingsStore.set('window.alwaysOnTop', item.checked);
+        }
+      }
+    },
+    { type: 'separator' },
     {
       label: visible ? '隐藏宠物' : '显示宠物',
       click: () => toggleWindow()
-    },
-    {
-      label: '切换角色',
-      click: () => sendTrayCommand('next-character')
-    },
-    {
-      label: '沉浸式模式',
-      click: () => sendTrayCommand('toggle-immersive')
-    },
-    {
-      label: '设置',
-      click: () => sendTrayCommand('toggle-settings')
     },
     { type: 'separator' },
     {
@@ -98,6 +112,18 @@ function refreshMenu() {
       type: 'checkbox',
       checked: autoOn,
       click: (item) => {
+        // B-19：dev 模式下拦截，弹提示并 revert 勾选状态
+        if (!app.isPackaged) {
+          dialog.showMessageBox(mainWindow, {
+            type: 'info',
+            title: 'LoveAI 桌宠',
+            message: '开发模式下不支持开机启动',
+            detail: '当前运行的是 electron.exe 调试进程，注册开机项会启动一个空白窗口。打包后该选项会自动生效。',
+            buttons: ['知道了']
+          });
+          item.checked = autoLaunch.isEnabled();
+          return;
+        }
         autoLaunch.setEnabled(item.checked);
         settingsStore.set('system.autoLaunch', item.checked);
       }
@@ -111,7 +137,12 @@ function refreshMenu() {
       }
     }
   ]);
-  tray.setContextMenu(contextMenu);
+}
+
+/** 根据当前状态重建托盘菜单 */
+function refreshMenu() {
+  if (!tray) return;
+  tray.setContextMenu(buildPetMenu());
 }
 
 /** 初始化托盘 */
@@ -141,5 +172,6 @@ function init(window) {
 module.exports = {
   init,
   refreshMenu,
-  toggleWindow
+  toggleWindow,
+  buildPetMenu
 };

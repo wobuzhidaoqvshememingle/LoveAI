@@ -110,7 +110,7 @@ class StateChangeLog:
                 self._db.execute(
                     "INSERT INTO state_changes(ts,field,delta,reason,source) "
                     "VALUES(:ts,:f,:d,:r,:s)",
-                    {"ts": rec["ts"], "f": field, "d": delta, "r": reason, "s": source})
+                    {"ts": rec["ts"], "f": field, "d": delta, "r": reason, "s": source_module})
         except Exception as e:
             logger.debug("状态变化日志写库失败(仅内存): %s", e)
 

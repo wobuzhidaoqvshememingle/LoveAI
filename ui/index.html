@@ -28,19 +28,19 @@
     <!-- ============ 左侧导航 ============ -->
     <nav class="sidebar">
         <div class="nav-item active" data-tab="chat-analysis">
-            <span class="nav-icon">💬</span><span>聊天分析</span>
+            <span class="nav-icon"></span><span>聊天分析</span>
         </div>
         <div class="nav-item" data-tab="counseling">
-            <span class="nav-icon">💡</span><span>情感咨询</span>
+            <span class="nav-icon"></span><span>情感咨询</span>
         </div>
         <div class="nav-item" data-tab="profile">
-            <span class="nav-icon">📁</span><span>人物档案</span>
+            <span class="nav-icon"></span><span>人物档案</span>
         </div>
         <div class="nav-item" data-tab="hero-wall">
-            <span class="nav-icon">🏆</span><span>英雄墙</span>
+            <span class="nav-icon"></span><span>英雄墙</span>
         </div>
         <div class="nav-item" data-tab="medal-wall">
-            <span class="nav-icon">🎖</span><span>勋章墙</span>
+            <span class="nav-icon"></span><span>勋章墙</span>
         </div>
         <div class="sidebar-footer">
             <div class="nav-item" id="sidebarSettingsBtn">
@@ -1057,9 +1057,9 @@
 
     <!-- ============ 底部栏 ============ -->
     <footer class="bottom-bar">
-        <span class="stat-item">等级 <span class="stat-value" id="statLevel">Lv.1</span></span>
-        <span class="stat-item">金币 <span class="stat-value" id="statCoins">0</span></span>
-        <span class="stat-item">勋章 <span class="stat-value" id="statMedals">0/25</span></span>
+        <span class="stat-item">当前对象 <span class="stat-value" id="statLevel">--</span></span>
+        <span class="stat-item">今日消息 <span class="stat-value" id="statCoins">--</span></span>
+        <span class="stat-item">关系阶段 <span class="stat-value" id="statMedals">--</span></span>
         <div class="bottom-right">
             <button class="btn-ghost" id="openDataStatsBtn">数据统计</button>
             <button class="btn-ghost" id="bottomSettingsBtn">设置</button>
@@ -1387,7 +1387,7 @@
         var riskColor = riskLv <= 1 ? '#6bc5a8' : (riskLv <= 3 ? '#f0a040' : '#ff6b6b');
 
         var chips = (act.core_labels || []).map(function (t) {
-            return '<span style="display:inline-block;padding:2px 10px;border-radius:12px;background:#e879a822;color:#e879a8;border:1px solid #e879a855;margin-right:6px;font-size:12px;">' + esc(t) + '</span>';
+            return '<span style="display:inline-block;padding:2px 10px;border-radius:12px;background:#c8893f22;color:#c8893f;border:1px solid #c8893f55;margin-right:6px;font-size:12px;">' + esc(t) + '</span>';
         }).join('');
 
         var summary =
@@ -1397,7 +1397,7 @@
             '<span style="display:inline-block;padding:2px 10px;border-radius:12px;border:1px solid #888;color:#aaa;margin-left:6px;font-size:12px;">T 校准：' + esc(cal.status) + '</span></div>' +
             '<div style="color:#eee;line-height:1.8;margin:8px 0;">' + esc(rep.portrait_plain) + '</div>' +
             '<div style="font-size:13px;color:#6bc5a8;">吃哪套：' + esc((act.what_works || []).join('；')) + '</div>' +
-            '<div style="font-size:13px;color:#ff8a8a;">忌什么：' + esc((act.what_to_avoid || []).join('；')) + '</div>' +
+            '<div style="font-size:13px;color:#c8893f;">忌什么：' + esc((act.what_to_avoid || []).join('；')) + '</div>' +
             '<div style="font-size:13px;color:#8ab4f8;">下一步：' + esc((act.next_moves || []).join('；')) + '</div>';
         document.getElementById('diagSummary').innerHTML = summary;
 
@@ -1411,7 +1411,7 @@
         var html = (rep.sections || []).map(function (s) {
             var st = s.status === 'insufficient' ? '<span style="color:#f0a040;font-size:11px;">（待补数据）</span>' : '';
             return '<details id="diagSec' + s.id + '" style="border:1px solid #232735;border-radius:8px;margin:6px 0;padding:8px;">' +
-                '<summary style="cursor:pointer;color:#e879a8;font-weight:600;">' + s.id + '. ' + esc(s.title) + ' ' + st + '</summary>' +
+                '<summary style="cursor:pointer;color:#c8893f;font-weight:600;">' + s.id + '. ' + esc(s.title) + ' ' + st + '</summary>' +
                 '<div style="margin-top:8px;">' + renderValue(s.content) + '</div></details>';
         }).join('');
         document.getElementById('diagSections').innerHTML = html;

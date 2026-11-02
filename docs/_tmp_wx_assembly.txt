@@ -1,0 +1,11 @@
+monitor_enabled = True
+5.1 WeChatImporter: PASS
+5.1b 微信40种接入服务: PASS
+5.1c 密钥提取器+实时监听器: PASS
+5.1d WechatOneClick 一键导入总控: PASS
+5.1e WeChatKeyFlow 现场抓取: PASS
+
+装配服务实例数: 15
+服务清单: wechat_access_manager, wechat_advanced_reader, wechat_auto_importer, wechat_cache_reader, wechat_config_parser, wechat_db_decryptor, wechat_importer, wechat_key_extractor, wechat_keyflow, wechat_memory_dumper, wechat_mobile_reader, wechat_oneclick, wechat_realtime_monitor, wechat_system_reader, wechat_vision_monitor
+缺失: 无
+RESULT: ALL ASSEMBLY PASS

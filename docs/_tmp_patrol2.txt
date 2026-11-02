@@ -1,0 +1,59 @@
+PATROL 2026-10-28 20:38:11
+=== docs 最新文件（按修改时间）===
+
+t           FullName
+-           --------
+10-28 20:38 F:\LoveAI_Portable\LoveAI-v2\docs\_tmp_patrol2.txt
+10-28 20:35 F:\LoveAI_Portable\LoveAI-v2\docs\交接与需求\交接文档_20261028_代聊游戏系统.md
+10-28 19:30 F:\LoveAI_Portable\LoveAI-v2\docs\需求日志.md
+10-28 18:25 F:\LoveAI_Portable\LoveAI-v2\docs\玖爱联盟知识库_20261028.md
+10-28 17:06 F:\LoveAI_Portable\LoveAI-v2\docs\安全过滤升级报告_20261028.md
+10-28 16:49 F:\LoveAI_Portable\LoveAI-v2\docs\灵魂质感落地报告_20261028.md
+10-28 16:49 F:\LoveAI_Portable\LoveAI-v2\docs\安全过滤检查报告_20261028.md
+10-28 16:48 F:\LoveAI_Portable\LoveAI-v2\docs\玖爱联盟资料整理_20261028.md
+10-28 15:48 F:\LoveAI_Portable\LoveAI-v2\docs\交接与需求\LoveAI需求日志_融会贯通版.md
+10-28 15:04 F:\LoveAI_Portable\LoveAI-v2\docs\灵魂工程对标调研_20261028.md
+10-28 14:56 F:\LoveAI_Portable\LoveAI-v2\docs\调研_MinerU_OCR对比_20261028.md
+10-28 14:44 F:\LoveAI_Portable\LoveAI-v2\docs\优化自检报告_20261028.md
+10-28 14:27 F:\LoveAI_Portable\LoveAI-v2\docs\证据_全链路联测_20261027.md
+10-28 13:58 F:\LoveAI_Portable\LoveAI-v2\docs\交接与需求\LoveAI需求日志_融会贯通版.md.bak_20261028_soul
+10-28 08:42 F:\LoveAI_Portable\LoveAI-v2\docs\交接与需求\通宵工作记录_20261027.md
+
+
+=== 交接文档修改时间 ===
+
+Name                                           LastWriteTime
+----                                           -------------
+_待拍板清单_20261027.md                        2026/10/28 8:41:39
+_对账_分片A.md                                 2026/10/28 3:25:39
+_对账_分片B.md                                 2026/10/28 3:25:08
+_对账_分片C.md                                 2026/10/28 3:25:33
+_对账_分片D.md                                 2026/10/28 3:24:05
+_交接底稿_产物SHA1_20261027.txt                2026/10/28 8:42:35
+_stage3_补跑B_section.md                       2026/10/27 6:19:08
+_stage3_补跑D_section.md                       2026/10/27 5:31:20
+_stage3_对抗引擎_section.md                    2026/10/27 3:06:56
+_stage3_交叉核验_section.md                    2026/10/27 8:17:27
+_stage3_免费池_section.md                      2026/10/27 3:29:21
+_stage3_评估167812_section.md                  2026/10/27 3:49:29
+_stage3_四任务汇总_section.md                  2026/10/27 6:18:25
+_stage3_训练完成_section.md                    2026/10/27 5:24:19
+_stage3_桌宠asar_section.md                    2026/10/27 3:11:21
+_stage3_settings统一_section.md                2026/10/27 3:21:02
+_stage3b_补包_section.md                       2026/10/27 3:26:20
+交接文档_20261028_代聊游戏系统.md              2026/10/28 20:35:14
+通宵工作记录_20261027.md                       2026/10/28 8:42:56
+通宵交接总览_20261028.md                       2026/10/28 8:41:20
+通宵任务包_20261027.md                         2026/10/27 1:22:49
+通宵任务单_20261027.md                         2026/10/27 0:34:39
+LoveAI交接文档_给下一个AI.md                   2026/10/18 12:10:18
+LoveAI交接文档.md                              2026/10/18 12:10:51
+LoveAI推广材料.md                              2026/10/16 1:04:24
+LoveAI需求日志_融会贯通版.md                   2026/10/28 15:48:59
+LoveAI需求日志_融会贯通版.md.bak_20261028_soul 2026/10/28 13:58:48
+
+
+=== colibri 8000 ===
+DOWN
+=== 定时任务 ===
+

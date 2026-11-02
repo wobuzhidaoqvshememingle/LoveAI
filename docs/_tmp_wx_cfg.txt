@@ -1,0 +1,5 @@
+--- 搜索 wechat 配置键 ---
+F:\LoveAI_Portable\LoveAI-v2\backups\code-20261005-055338\config.json:26: "monitor_enabled": true,
+F:\LoveAI_Portable\LoveAI-v2\backups\github_cleanup_20261016_v2\config.json:63: "monitor_enabled": false,
+F:\LoveAI_Portable\LoveAI-v2\tools\_acceptance_run\config.json:53: "monitor_enabled": true,
+F:\LoveAI_Portable\LoveAI-v2\config.json:68: "monitor_enabled": false,

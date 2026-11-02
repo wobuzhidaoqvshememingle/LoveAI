@@ -12,6 +12,7 @@ UIAutomation找不到任何标准控件。改用以下策略：
 注意：此适配器不滑动微信界面，只读取当前可见区域，避免封号风险。
 """
 import ctypes
+import collections
 import logging
 import time
 from typing import Any, Dict, List, Optional
@@ -43,7 +44,7 @@ class WeChatAdapter41(BaseWeChatAdapter):
         self._window_rect = None
         self._ocr_engine = None
         self._last_screenshot = None
-        self._last_messages_hash = set()
+        self._last_messages_hash = collections.deque(maxlen=200)
 
     def _init_ocr(self):
         """懒加载OCR引擎。"""
@@ -151,10 +152,13 @@ class WeChatAdapter41(BaseWeChatAdapter):
         """截图聊天区域。"""
         if not self._hwnd or not self._window_rect:
             return None
+        left, top, right, bottom = self._window_rect
+        width = right - left
+        height = bottom - top
+        hwnd_dc = None
+        mem_dc = None
+        bmp = None
         try:
-            left, top, right, bottom = self._window_rect
-            width = right - left
-            height = bottom - top
             # 使用PrintWindow截图（对自绘UI可能需要PW_RENDERFULLCONTENT）
             hwnd_dc = user32.GetWindowDC(self._hwnd)
             mem_dc = gdi32.CreateCompatibleDC(hwnd_dc)
@@ -166,29 +170,39 @@ class WeChatAdapter41(BaseWeChatAdapter):
                 # 退化为普通PrintWindow
                 user32.PrintWindow(self._hwnd, mem_dc, 0)
             # 转换为PIL Image
-            try:
-                from PIL import Image
-                import struct as _struct
-                bmp_info = ctypes.create_string_buffer(40)
-                # BITMAPINFOHEADER：40, width, -height(top-down), planes=1, bitcount=32
-                _hdr = _struct.pack('<IiiHH', 40, width, -height, 1, 32)
-                ctypes.memmove(bmp_info, _hdr, len(_hdr))
-                img_data = ctypes.create_string_buffer(width * height * 4)
-                gdi32.GetDIBits(mem_dc, bmp, 0, height, img_data, bmp_info, 0)
-                img = Image.frombuffer('RGB', (width, height), img_data.raw, 'raw', 'BGRX', 0, 1)
-                self._last_screenshot = img
-                gdi32.DeleteObject(bmp)
-                gdi32.DeleteDC(mem_dc)
-                user32.ReleaseDC(self._hwnd, hwnd_dc)
-                return img
-            except ImportError:
-                gdi32.DeleteObject(bmp)
-                gdi32.DeleteDC(mem_dc)
-                user32.ReleaseDC(self._hwnd, hwnd_dc)
-                return None
+            from PIL import Image
+            import struct as _struct
+            bmp_info = ctypes.create_string_buffer(40)
+            # BITMAPINFOHEADER：40, width, -height(top-down), planes=1, bitcount=32
+            _hdr = _struct.pack('<IiiHH', 40, width, -height, 1, 32)
+            ctypes.memmove(bmp_info, _hdr, len(_hdr))
+            img_data = ctypes.create_string_buffer(width * height * 4)
+            gdi32.GetDIBits(mem_dc, bmp, 0, height, img_data, bmp_info, 0)
+            img = Image.frombuffer('RGB', (width, height), img_data.raw, 'raw', 'BGRX', 0, 1)
+            self._last_screenshot = img
+            return img
+        except ImportError:
+            return None
         except Exception as e:
             logger.debug(f"41截图失败: {e}")
             return None
+        finally:
+            # 任何路径下都释放 GDI 句柄，避免资源泄漏
+            if bmp:
+                try:
+                    gdi32.DeleteObject(bmp)
+                except Exception:
+                    pass
+            if mem_dc:
+                try:
+                    gdi32.DeleteDC(mem_dc)
+                except Exception:
+                    pass
+            if hwnd_dc:
+                try:
+                    user32.ReleaseDC(self._hwnd, hwnd_dc)
+                except Exception:
+                    pass
 
     def get_new_messages(self) -> List[Dict[str, Any]]:
         """通过截图+OCR获取当前可见聊天消息。"""
@@ -227,9 +241,7 @@ class WeChatAdapter41(BaseWeChatAdapter):
                 msg_hash = hash(f"{direction}:{text}")
                 if msg_hash in self._last_messages_hash:
                     continue
-                self._last_messages_hash.add(msg_hash)
-                if len(self._last_messages_hash) > 200:
-                    self._last_messages_hash = set(list(self._last_messages_hash)[-100:])
+                self._last_messages_hash.append(msg_hash)
                 messages.append({
                     "direction": direction,
                     "content": text,
@@ -242,8 +254,8 @@ class WeChatAdapter41(BaseWeChatAdapter):
             logger.debug(f"41获取消息失败: {e}")
             return []
 
-    def send_message(self, text: str) -> bool:
-        """通过剪贴板+Ctrl+V发送消息。"""
+    def send_message(self, text: str, send_after_paste: bool = False) -> bool:
+        """通过剪贴板+Ctrl+V粘贴消息。默认只粘贴不发送（用户确认后手动发），需要自动发送时传 send_after_paste=True。"""
         if not self._connected:
             return False
         try:
@@ -264,14 +276,56 @@ class WeChatAdapter41(BaseWeChatAdapter):
             user32.keybd_event(VK_V, 0, KEYEVENTF_KEYUP, 0)
             user32.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0)
             time.sleep(0.1)
-            # 模拟Enter发送
-            VK_RETURN = 0x0D
-            user32.keybd_event(VK_RETURN, 0, 0, 0)
-            time.sleep(0.05)
-            user32.keybd_event(VK_RETURN, 0, KEYEVENTF_KEYUP, 0)
+            # 粘贴完成：明确告知"已填入输入框，等待用户确认发送"，绝不自动回车
+            self._notify_pasted(text)
+            # 可选：模拟Enter发送（默认不发，等用户确认；仅显式传 True 才走这里）
+            if send_after_paste:
+                VK_RETURN = 0x0D
+                user32.keybd_event(VK_RETURN, 0, 0, 0)
+                time.sleep(0.05)
+                user32.keybd_event(VK_RETURN, 0, KEYEVENTF_KEYUP, 0)
             return True
         except Exception as e:
             logger.warning(f"41发送消息失败: {e}")
+            return False
+
+    def _notify_pasted(self, text: str) -> None:
+        """粘贴成功后通知上层"文本已填入输入框，等待用户确认发送"。
+
+        若注入的 signals 对象上挂有 message_pasted 信号（pyqtSignal），则 emit(text)；
+        否则退化为 logger.info。不硬造 Qt 信号。
+        """
+        try:
+            sig = getattr(self.signals, "message_pasted", None) if self.signals is not None else None
+            if sig is not None and hasattr(sig, "emit"):
+                sig.emit(text)
+                return
+        except Exception as e:
+            logger.debug(f"41适配器 emit message_pasted 失败: {e}")
+        logger.info("[41适配器] 已填入微信输入框（%d 字），未自动发送，等待用户确认发送", len(text or ""))
+
+    def confirm_send(self) -> bool:
+        """确认发送：激活微信窗口后按一次回车（VK_RETURN down+up）。
+
+        与 send_message 解耦——send_message 只负责把文本粘进输入框，
+        本方法才是真正"按发送"的动作，由 UI 层用户点击"发送"按钮触发。
+        无窗口/未连接时返回 False，不抛异常。
+        """
+        if not self._connected or not self._hwnd:
+            logger.warning("[41适配器] confirm_send 失败：未连接或无微信窗口")
+            return False
+        try:
+            user32.SetForegroundWindow(self._hwnd)
+            time.sleep(0.1)
+            VK_RETURN = 0x0D
+            KEYEVENTF_KEYUP = 0x0002
+            user32.keybd_event(VK_RETURN, 0, 0, 0)
+            time.sleep(0.05)
+            user32.keybd_event(VK_RETURN, 0, KEYEVENTF_KEYUP, 0)
+            logger.info("[41适配器] 已按回车确认发送")
+            return True
+        except Exception as e:
+            logger.warning(f"41适配器 confirm_send 失败: {e}")
             return False
 
     def disconnect(self):

@@ -17,17 +17,22 @@ function isEnabled() {
 /**
  * 开启/关闭开机启动
  * @param {boolean} enable
+ * @returns {boolean} 实际是否写入了系统（dev 模式返回 false）
  */
 function setEnabled(enable) {
+  // B-19：dev 模式下 process.execPath 是 electron.exe，
+  // 注册成开机项会导致开机启动一个空白 electron，无任何意义。
+  // 这里直接跳过注册表写入，由调用方（托盘/设置面板）提示用户。
+  if (!app.isPackaged) {
+    console.warn('[auto-launch] dev mode, skip auto-launch registration');
+    return false;
+  }
   const options = {
     openAtLogin: !!enable
   };
-  // 开发模式下（electron.exe 直接跑）不要把 electron 本身注册成开机启动，
-  // 否则会启动一个空白 electron。只在打包后才真正写入。
-  // 打包后 process.execPath 是应用本体；开发时是 electron.exe。
-  // 这里仍按用户意愿写入，由调用方在非打包环境提示即可。
   app.setLoginItemSettings(options);
   console.log('[auto-launch] 开机启动 =', enable);
+  return true;
 }
 
 /** 把设置里的 system.autoLaunch 同步到系统 */

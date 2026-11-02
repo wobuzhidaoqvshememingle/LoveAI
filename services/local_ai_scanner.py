@@ -327,7 +327,7 @@ class WindowsSystem:
             # 形如: TCP  127.0.0.1:5284  0.0.0.0:0  LISTENING  1234
             if len(parts) < 5:
                 continue
-            if parts[0].upper() not in ("TCP", "TCPV6"):
+            if parts[0].upper() not in ("TCP", "TCP6"):
                 continue
             if parts[-2].upper() != "LISTENING":
                 continue
@@ -483,8 +483,10 @@ class LocalAIScanner:
 
         # ---- OpenAI 握手 ----
         handshake = {}   # port -> {"models": [...], "process_name": str}
-        http_timeout = self._f("scan.http_timeout", 1.2)
-        total_timeout = self._f("scan.total_timeout", 6.0)
+        # 2026-11-02 修复：握手超时原 1.2s/6s，机器高负载或 Ollama 忙时 /v1/models
+        # 响应可超 1.2s 而漏掉 11434；放宽到 15s/45s 保证本地端点每次都能轮到。
+        http_timeout = self._f("scan.http_timeout", 15.0)
+        total_timeout = self._f("scan.total_timeout", 45.0)
         start = self.clock()
         rec_by_port = {rec["port"]: rec for rec in port_records}
         for port in sorted(probe_ports):

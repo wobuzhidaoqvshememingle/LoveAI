@@ -15,7 +15,7 @@ from logging.handlers import TimedRotatingFileHandler
 try:
     from services import runtime_paths as _rp
     _rp.bootstrap_ollama_env()   # 随包 Ollama 时设置 OLLAMA_MODELS/HOST，不污染 AppData
-    _rp.ensure_runtime_dirs()    # 创建可写 data/logs/ollama_data
+    _rp.ensure_runtime_dirs()    # 创建可写 data/logs/ollama_data（含首启旧数据迁移）
     _rp.bootstrap_playwright_env()  # 随包 Chromium 时设 PLAYWRIGHT_BROWSERS_PATH，免 playwright install
 except Exception:
     pass
@@ -67,7 +67,15 @@ def main() -> int:
     # 延迟导入，确保项目根目录已加入 sys.path
     from app.application import LoveAIApplication
 
-    loveai = LoveAIApplication(config_path=os.path.join(project_root, "config.json"))
+    # 用户配置路径：便携模式 = exe同目录/data/config.json；安装模式 = %LOCALAPPDATA%\LoveAI\config.json
+    # 首启时若不存在，自动从包内模板复制默认配置。
+    try:
+        from services import runtime_paths as _rp
+        config_path = _rp.ensure_default_config()
+    except Exception:
+        config_path = os.path.join(project_root, "config.json")
+
+    loveai = LoveAIApplication(config_path=config_path)
     return loveai.run()
 
 

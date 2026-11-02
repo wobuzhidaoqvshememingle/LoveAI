@@ -17,21 +17,26 @@ export class WsClient {
    * @param {number} opts.reconnectInterval 毫秒，默认 3000
    * @param {(type: string, data: any) => void} opts.onMessage
    * @param {(connected: boolean) => void} [opts.onStatus]
+   * @param {() => void} [opts.onDropWhenDisconnected]  B-23：WS 未 OPEN 时 send 被丢弃回调（节流 5s）
    */
   constructor({
     url = 'ws://localhost:9876',
     reconnectInterval = 3000,
     onMessage = () => {},
     onStatus = () => {},
+    onDropWhenDisconnected = () => {},
   } = {}) {
     this.url = url;
     this.reconnectInterval = reconnectInterval;
     this._onMessage = onMessage;
     this._onStatus = onStatus;
+    this._onDropWhenDisconnected = onDropWhenDisconnected;
     this._ws = null;
     this._shouldRun = false;
     this._retryTimer = null;
     this._connected = false;
+    this._lastDropNoticeAt = 0;   // B-23：节流时间戳
+    this._dropNoticeThrottleMs = 5000;
   }
 
   connect() {
@@ -131,6 +136,14 @@ export class WsClient {
   send(obj) {
     if (this._ws && this._ws.readyState === WebSocket.OPEN) {
       try { this._ws.send(JSON.stringify(obj)); } catch (e) { /* ignore */ }
+    } else {
+      // B-23：断连时静默 drop 会让用户点球说话石沉大海。
+      // 节流 5s 触发一次回调（由 app.js 注入气泡提示"未连接主程序"）。
+      const now = Date.now();
+      if (now - this._lastDropNoticeAt > this._dropNoticeThrottleMs) {
+        this._lastDropNoticeAt = now;
+        try { this._onDropWhenDisconnected(); } catch (e) { /* ignore */ }
+      }
     }
   }
 

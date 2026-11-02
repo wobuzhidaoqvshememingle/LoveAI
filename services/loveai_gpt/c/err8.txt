@@ -1,0 +1,10 @@
+﻿gcc : test_dxgi.c:3:10: fatal error: dxgi_capture.h: No such file or directory
+所在位置 行:1 字符: 155
++ ... eai_gpt\c"; gcc -O2 -std=c11 -I. -o test_dxgi.exe test_dxgi.c pet\dxg ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (test_dxgi.c:3:1...le or directory:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+    3 | #include "dxgi_capture.h"
+      |          ^~~~~~~~~~~~~~~~
+compilation terminated.

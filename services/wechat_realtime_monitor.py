@@ -122,9 +122,10 @@ class WeChatRealtimeMonitor:
         # 先记录当前最大时间戳作为基线（避免启动时拉历史）
         if self.reader is not None:
             try:
+                # read_messages() 是 ORDER BY create_time ASC，第一条最老；
+                # 必须遍历完整列表取 max(create_time) 作为基线，否则启动会把整库历史当新消息。
                 for msg in self.reader.read_messages():
                     self._last_ts = max(self._last_ts, msg.get("create_time", 0))
-                    break  # 只读一条最新的
             except Exception as e:  # noqa: BLE001
                 logger.debug("轮询基线初始化失败: %s", e)
         logger.info("轮询基线时间戳: %d", self._last_ts)

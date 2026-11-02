@@ -1,0 +1,6 @@
+pid=55800 hwnd=3604552 'LoveAI 桌宠' 502x753 @(1386,235)
+frames=4 interval=1.5s threshold=8
+frame_1 -> frame_2 : changed_pct=6.465% mean_abs=5.268
+frame_2 -> frame_3 : changed_pct=5.884% mean_abs=4.132
+frame_3 -> frame_4 : changed_pct=5.728% mean_abs=4.054
+moving=True（判据：所有相邻帧对 changed_pct > 0）

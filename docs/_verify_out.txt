@@ -1,0 +1,6 @@
+﻿OFF: {'ocr': 'rapidocr_not_installed', 'items': []}
+ON: {'ocr': 'franken_ok', 'items': [{'text': '小美', 'conf': 1.0}, {'text': '晚上一起吃饭吗？', 'conf': 1.0}, {'text': '顺便帮我把奶茶带上', 'conf': 1.0}]}
+TEMP_PNG_SIZE_AT_OCR: (720, 760)
+NA: {'ocr': 'franken_not_available', 'items': []}
+VERIFY_ALL_PASS
+C:\Users\87433\.workbuddy\binaries\python\versions\3.13.12\Lib\site-packages\rapidocr_onnxruntime\__init__.py

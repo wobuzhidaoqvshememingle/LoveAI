@@ -26,8 +26,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
+import time
 from typing import Optional
 
 logger = logging.getLogger("LoveAI.pet_launcher")
@@ -46,6 +48,7 @@ _state = {
     "launched": False,          # 本次是否已尝试过拉起
     "lifecycle_tied": True,     # 是否把预存进程纳入整体生命周期（可被 config 覆盖）
     "last_status": None,         # 最近一次 launch_pet 的状态
+    "last_detail": None,         # P0 探活补充说明（如"桌宠未安装"），供上层提示
 }
 
 
@@ -71,6 +74,21 @@ def _app_root() -> str:
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
         return os.path.abspath(sys._MEIPASS)  # type: ignore[attr-defined]
     return _project_root()
+
+
+def _user_config_path() -> str:
+    """用户 config.json：优先用户数据目录，回退包内默认模板。"""
+    try:
+        from services import runtime_paths as _rp
+        p = _rp.config_path()
+        if os.path.isfile(p):
+            return p
+        bundled = _rp.bundled_default_config_path()
+        if bundled:
+            return bundled
+    except Exception:
+        pass
+    return os.path.join(_app_root(), "config.json")
 
 
 def _pet_dir() -> str:
@@ -116,7 +134,7 @@ def _find_packaged_exe() -> Optional[str]:
 def _load_lifecycle_tied() -> bool:
     """从 config.json 读 pet.lifecycle_tied（默认 True）。任何异常按 True 处理。"""
     try:
-        cfg_path = os.path.join(_app_root(), "config.json")
+        cfg_path = _user_config_path()
         if not os.path.isfile(cfg_path):
             return True
         with open(cfg_path, "r", encoding="utf-8") as f:
@@ -131,7 +149,7 @@ def _load_lifecycle_tied() -> bool:
 def _load_app_version() -> str:
     """从 config.json 读 app.version（默认 2.0.0），用于与桌宠版本对齐校验。"""
     try:
-        cfg_path = os.path.join(_app_root(), "config.json")
+        cfg_path = _user_config_path()
         if not os.path.isfile(cfg_path):
             return "2.0.0"
         with open(cfg_path, "r", encoding="utf-8") as f:
@@ -186,6 +204,67 @@ def _build_env(shared_config_path: Optional[str]) -> dict:
 
 
 # ------------------------------------------------------------------ #
+# P0 探活：拉起后 2 秒存活探测
+# ------------------------------------------------------------------ #
+def _mark_launch_dead() -> str:
+    """把状态置为 launch_failed，并写 last_detail 供上层提示"桌宠未安装"。"""
+    logger.warning("桌宠进程拉起后2秒内退出，可能未正确安装（桌宠未安装）")
+    _state["last_status"] = ST_LAUNCH_FAILED
+    _state["last_detail"] = "桌宠未安装"
+    # P2-8：记录一次桌宠启动失败降级
+    try:
+        from services.degrade_counter import register_degrade
+        register_degrade("pet.launch_failed", reason="拉起后2秒内退出（桌宠未安装）")
+    except Exception:
+        pass
+    return ST_LAUNCH_FAILED
+
+
+def _check_launch_alive(expect_proc_handle: bool) -> Optional[str]:
+    """P0 探活：Popen 后 sleep(2)，确认 LoveAIPet.exe 真的活着。
+
+    :param expect_proc_handle: True=exe 路径，先看 proc.poll()；
+                               False=npm.cmd 壳子会立刻退出，直接扫 tasklist。
+    :return: None 表示存活（调用方继续走 ST_OK）；
+             ST_LAUNCH_FAILED 表示真死了（已写 last_status/last_detail）。
+    """
+    try:
+        time.sleep(2)
+    except Exception:
+        pass
+
+    if expect_proc_handle:
+        proc = _state.get("proc")
+        rc = None
+        if proc is not None:
+            try:
+                rc = proc.poll()
+            except Exception:
+                rc = None
+        if rc is None:
+            # 句柄未退出，认为存活
+            return None
+        # 句柄已退，再用 tasklist 双重确认 LoveAIPet.exe 真的不在
+        try:
+            pids = _list_pet_pids()
+        except Exception:
+            pids = []
+        if not pids:
+            return _mark_launch_dead()
+        # 别处又冒出来一个 LoveAIPet，保守放行
+        return None
+
+    # npm 路径：壳子秒退，直接扫进程
+    try:
+        pids = _list_pet_pids()
+    except Exception:
+        pids = []
+    if not pids:
+        return _mark_launch_dead()
+    return None
+
+
+# ------------------------------------------------------------------ #
 # 对外 API：拉起 / 停止
 # ------------------------------------------------------------------ #
 def launch_pet(shared_config_path: Optional[str] = None) -> str:
@@ -229,18 +308,31 @@ def launch_pet(shared_config_path: Optional[str] = None) -> str:
             )
             _state["pid"] = _state["proc"].pid
             logger.info("桌宠进程已拉起 PID=%s", _state["pid"])
+            # P0：2 秒存活探测，进程真死要判 launch_failed
+            dead = _check_launch_alive(expect_proc_handle=True)
+            if dead is not None:
+                return dead
             _state["last_status"] = ST_OK
             return ST_OK
 
         # 3. 开发模式：npm start
         pet_dir = _pet_dir()
         if os.path.isdir(pet_dir) and os.path.isfile(os.path.join(pet_dir, "package.json")):
-            npm_cmd = "npm.cmd" if os.name == "nt" else "npm"
+            npm_cmd = shutil.which("npm.cmd") if os.name == "nt" else shutil.which("npm")
+            if not npm_cmd and os.name == "nt":
+                # fallback：常见 Node.js 安装路径
+                for _p in (r"C:\Program Files\nodejs\npm.cmd",
+                           r"C:\Program Files (x86)\nodejs\npm.cmd"):
+                    if os.path.isfile(_p):
+                        npm_cmd = _p
+                        break
+            if not npm_cmd:
+                npm_cmd = "npm.cmd" if os.name == "nt" else "npm"
             logger.info("启动桌宠（开发模式 npm start）: %s", pet_dir)
             _state["proc"] = subprocess.Popen(
                 [npm_cmd, "start"],
                 cwd=pet_dir,
-                shell=True,  # npm 在 Windows 上是 .cmd，需要 shell
+                shell=False,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 env=env,
@@ -248,6 +340,10 @@ def launch_pet(shared_config_path: Optional[str] = None) -> str:
             )
             _state["pid"] = _state["proc"].pid
             logger.info("桌宠进程已拉起(npm) PID=%s", _state["pid"])
+            # P0：npm.cmd 壳子秒退，2 秒后直接扫 LoveAIPet.exe 是否真的起来
+            dead = _check_launch_alive(expect_proc_handle=False)
+            if dead is not None:
+                return dead
             _state["last_status"] = ST_OK
             return ST_OK
 
@@ -259,6 +355,13 @@ def launch_pet(shared_config_path: Optional[str] = None) -> str:
         _state["proc"] = None
         _state["pid"] = None
         _state["last_status"] = ST_LAUNCH_FAILED
+        # P2-8：记录一次桌宠启动失败降级
+        try:
+            from services.degrade_counter import register_degrade
+            register_degrade("pet.launch_failed",
+                             reason=f"Popen 异常 {type(e).__name__}: {e}")
+        except Exception:
+            pass
         return ST_LAUNCH_FAILED
 
 
@@ -327,3 +430,8 @@ def stop_launched_pet() -> None:
 def get_status() -> Optional[str]:
     """返回最近一次 launch_pet 的状态枚举（供上层降级提示）。"""
     return _state.get("last_status")
+
+
+def get_last_detail() -> Optional[str]:
+    """返回最近一次 launch_pet 的补充说明（如探活失败时的"桌宠未安装"）。"""
+    return _state.get("last_detail")

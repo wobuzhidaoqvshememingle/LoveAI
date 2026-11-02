@@ -1,0 +1,14 @@
+﻿gcc : pet\dxgi_capture.c: In function 'dxgi_capture_frame':
+所在位置 行:1 字符: 155
++ ... eai_gpt\c"; gcc -O2 -std=c11 -I. -o test_capture.exe test_capture.c p ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (pet\dxgi_captur...capture_frame'::String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+pet\dxgi_capture.c:67:61: error: passing argument 4 of 'g_dup->lpVtbl->AcquireNextFrame' from incompatible pointer type
+ [-Wincompatible-pointer-types]
+   67 |     hr = g_dup->lpVtbl->AcquireNextFrame(g_dup, 100, &info, &desktop_tex);
+      |                                                             ^~~~~~~~~~~~
+      |                                                             |
+      |                                                             ID3D11Texture2D **
+pet\dxgi_capture.c:67:61: note: expected 'IDXGIResource **' but argument is of type 'ID3D11Texture2D **'

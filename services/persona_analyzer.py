@@ -311,8 +311,10 @@ class PersonaAnalyzer:
         if _extra_risks:
             risk_warning["risks"] = [r for r in risk_warning.get("risks", [])
                                      if r.get("type") != "无明显风险"] + _extra_risks
+            _order = {"低":0, "中":1, "高":2, "紧急":3, "致命":3}
             risk_warning["overall_level"] = max(
-                (r["level"] for r in risk_warning["risks"]), default="低")
+                (r["level"] for r in risk_warning["risks"]),
+                key=lambda s: _order.get(s, 0), default="低")
 
         # 22. 反伪装审计（行为一致性 + 伪装风险）—— 失败不影响主画像
         deception_audit = self._run_deception_audit(person_id, messages)
@@ -335,7 +337,10 @@ class PersonaAnalyzer:
         # fail-closed：累积失败仅告警，绝不动主画像。
         try:
             from .progressive_probe import update as _probe_update
-            _prev_psych = profile.get("psychology") if isinstance(profile.get("psychology"), dict) else {}
+            # 注意：此时本轮 profile 尚未构建（L399 才 profile={...}），
+            # 不能调 profile.get(...)——会 NameError 被 except 吞掉导致渐进探测永远死代码。
+            # 上轮状态由 psychology 本身在多轮间累积（_probe_update 内部处理）。
+            _prev_psych = {}
             _prev_probe = (_prev_psych or {}).get("progressive_probe")
             psychology["progressive_probe"] = _probe_update(
                 _prev_probe, other_text, psychology, attachment, turn=len(messages))
@@ -605,8 +610,12 @@ class PersonaAnalyzer:
             profile["direction_history"] = {"error": "direction_history_unavailable"}
         # ④ 阈值联动建议（真实规则：方向×怀疑链→强化引导/降级信任预期）
         try:
-            # 简化：suspicion_level 由怀疑链计算，这里用默认值 30（观察级）
-            _suspicion_level = 30  # 待接入怀疑链后更新
+            # 从怀疑链读真实 suspicion 分数（不再硬编码 30）；读不到 fallback 观察级 30
+            _sc_thr = profile.get("suspicion_chain", {}) if isinstance(profile, dict) else {}
+            try:
+                _suspicion_level = round(float((_sc_thr or {}).get("suspicion", 30)), 1)
+            except (TypeError, ValueError):
+                _suspicion_level = 30.0
             _direction = profile.get("direction_history", {}).get("current_direction", "维持")
             # 真实规则：direction=后撤+suspicion≥60→强化引导改变；方向=升温+suspicion≥60→降级信任预期；否则常规应对
             if _direction == "后撤" and _suspicion_level >= 60:
@@ -833,12 +842,29 @@ class PersonaAnalyzer:
                 _old_score = _dr.get("risk_score", 0)
                 _old_level = _dr.get("risk_level", "未知")
                 _old_warnings = _dr.get("warnings", [])
-                # 校准口径：优先以怀疑链 S=30/观察 为准
-                _suspicion_level = 30  # 怀疑链当前输出
+                # 校准口径：怀疑链跑出真实正分时以其为准；否则不能凭「零事件」
+                # 就断言正常——反伪装审计跑不了（data_sufficient=False）时，诚实
+                # 姿态是「观察(30)」；只有审计真跑了且干净，才信任链条的 0/正常。
+                _sc = _dal_read(profile, "suspicion_chain", {}) if isinstance(profile, dict) else {}
+                _sc_score = (_sc or {}).get("suspicion")
+                _audit_sufficient = bool(_dr.get("data_sufficient"))
+                try:
+                    _sc_f = float(_sc_score) if _sc_score is not None else 0.0
+                except (TypeError, ValueError):
+                    _sc_f = 0.0
+                if _sc_f > 0:
+                    _suspicion_level = round(_sc_f, 1)
+                    _decided_level = (_sc or {}).get("level") or "观察"
+                elif _sc_score is None or not _audit_sufficient:
+                    _suspicion_level = 30.0
+                    _decided_level = "观察"
+                else:
+                    _suspicion_level = 0.0
+                    _decided_level = (_sc or {}).get("level") or "正常"
                 _dr["calibrated"] = True
-                _dr["calibration_note"] = f"已校准：以怀疑链 S={_suspicion_level}/观察 为准，旧值 {_old_score}/{_old_level} 为假阳性（省略号误判/无原文证据/与真实记录矛盾）"
+                _dr["calibration_note"] = f"已校准：以怀疑链 S={_suspicion_level} 为准，旧值 {_old_score}/{_old_level} 为假阳性（省略号误判/无原文证据/与真实记录矛盾）"
                 _dr["risk_score"] = _suspicion_level  # 校准后值
-                _dr["risk_level"] = "观察"  # 校准后等级
+                _dr["risk_level"] = _decided_level     # 校准后等级
                 _dr["old_risk_score"] = _old_score  # 保留旧值备查
                 _dr["old_risk_level"] = _old_level
                 # 清理旧假阳性 warnings：删除含"露馅/掩盖/否认/模式转变"等已证伪文案

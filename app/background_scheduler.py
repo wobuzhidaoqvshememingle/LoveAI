@@ -255,6 +255,13 @@ class BackgroundUpdater:
                     out["memory_decay"] = True
             except Exception as e:
                 logger.debug("[bg] memory.apply_decay(%s) 失败: %s", person_id, e)
+            # 离线重放巩固（睡眠巩固映射）：高情绪记忆后台轻量提亮
+            try:
+                if hasattr(memory, "_offline_replay_consolidation"):
+                    memory._offline_replay_consolidation(person_id)
+                    out["memory_offline_replay"] = True
+            except Exception as e:
+                logger.debug("[bg] memory._offline_replay_consolidation(%s) 失败: %s", person_id, e)
 
         # ---- 3. 拉最近 N 条消息（供记忆提取 / 数字分身复用）----
         recent_msgs = self._fetch_recent_messages(person_id, self.recent_n)

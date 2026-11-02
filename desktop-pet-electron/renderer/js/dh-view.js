@@ -35,6 +35,7 @@ export class DigitalHumanView {
     this.fps = 0;
     this.port = 0;
     this._pendingImages = 0;
+    this._scanFailStreak = 0;   // B-24：连续整轮端口扫描失败计数，>=10 后停止重连
   }
 
   /** 启动时读配置并按需连 WS（mode=local 才连） */
@@ -65,11 +66,20 @@ export class DigitalHumanView {
   }
 
   /** 扫描 9230..9239，哪个端口接受 WS 就用哪个；失败则每 3 秒重试，直到连上
-   *  （驱动加载模型要几十秒，渲染端先起来时驱动还没 listen，必须重试不能只扫一次） */
+   *  （驱动加载模型要几十秒，渲染端先起来时驱动还没 listen，必须重试不能只扫一次）
+   *  B-24：连续 10 轮（约 30s）全部端口都失败 → 停止定时器并提示用户，避免驱动未启动时空转 */
   _connectWithPortScan() {
     const tryScan = () => {
       if (this.mode !== 'local' || this.connected) return;
       this._tryPort(0, () => {
+        // 一轮 9230..9239 全扫完仍没连上
+        this._scanFailStreak = (this._scanFailStreak || 0) + 1;
+        if (this._scanFailStreak >= 10) {
+          this._scanTimer = null;
+          this._setBadge('2D 驱动未启动，请在主程序中开启', 'warn');
+          console.warn('[dh-view] 连续 10 轮端口扫描失败，停止自动重连（30s 无驱动）');
+          return;
+        }
         // 一轮扫完没连上，3 秒后再来一轮
         this._scanTimer = setTimeout(tryScan, 3000);
       });
@@ -96,6 +106,7 @@ export class DigitalHumanView {
       this.ws = ws;
       this.connected = true;
       this.port = port;
+      this._scanFailStreak = 0; // B-24：连上驱动后重置失败计数
       if (this._scanTimer) { clearTimeout(this._scanTimer); this._scanTimer = null; }
       console.log('[dh-view] WS 已连 port =', port);
       try { ws.send(JSON.stringify({ type: 'hi' })); } catch (e) {}

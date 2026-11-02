@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QTabWidget, QWidget, QLabel,
     QLineEdit, QPushButton, QComboBox, QCheckBox, QGroupBox, QFormLayout,
     QTextEdit, QMessageBox, QFileDialog, QProgressBar, QSpinBox,
-    QApplication, QSlider, QRadioButton, QButtonGroup,
+    QApplication, QSlider, QRadioButton, QButtonGroup, QInputDialog,
 )
 from PySide6.QtCore import Qt, Signal
 
@@ -886,20 +886,125 @@ class SettingsDialog(QDialog):
         threading.Thread(target=worker, daemon=True).start()
 
     def _import_from_file(self):
+        # 2026-11-03 r1：接通 ChatImporter 文本导入通道
+        # 原桩仅统计行数；现改为 选文件 → 选/建对象 → 后台线程调 ChatImporter.import_file
+        # → 入库 + 自动画像提取 → 弹结果框（入库条数 + occupation/birthday 写回情况）。
         path, _ = QFileDialog.getOpenFileName(self, "选择聊天记录文本", "", "文本文件 (*.txt *.csv *.json);;所有文件 (*)")
         if not path:
             return
-        self.import_status.setText(f"正在解析文本: {os.path.basename(path)}...")
+        if not self._facade:
+            QMessageBox.warning(self, "导入", "服务未初始化。")
+            return
+        db = self._facade._db
+        if not db:
+            QMessageBox.warning(self, "导入", "数据库未初始化。")
+            return
+
+        # --- 确定导入目标对象：优先当前激活对象；否则从已有对象选或新建 ---
+        person_id = None
+        person_nickname = "对方"
         try:
-            count = 0
-            with open(path, "r", encoding="utf-8") as f:
-                for line in f:
-                    if line.strip():
-                        count += 1
-            self.import_status.setText(f"已读取 {count} 行（待匹配人物后导入）")
-            QMessageBox.information(self, "导入", f"已读取 {count} 行文本记录。\n文件: {path}")
-        except Exception as e:
-            self._on_import_error(str(e))
+            person_id = self._facade._get_active_person_id()
+        except Exception:
+            person_id = None
+
+        if not person_id:
+            try:
+                plist = (self._facade.list_persons() or {}).get("data", {}).get("persons", []) or []
+            except Exception:
+                plist = []
+            items = [f"{(p.get('nickname') or p.get('id'))}（{p.get('id')}）" for p in plist]
+            items.append("＋新建对象（输入昵称）")
+            choice, ok = QInputDialog.getItem(
+                self, "选择导入对象", "聊天记录导入到哪个对象？", items, 0, True)
+            if not ok or not choice:
+                return
+            if choice.startswith("＋"):
+                nick, ok2 = QInputDialog.getText(self, "新建对象", "请输入新对象昵称：")
+                if not ok2 or not nick.strip():
+                    return
+                person_nickname = nick.strip()
+                import uuid
+                person_id = f"person_{uuid.uuid4().hex[:12]}"
+            else:
+                idx = items.index(choice)
+                p = plist[idx]
+                person_id = p.get("id")
+                person_nickname = p.get("nickname") or "对方"
+        else:
+            try:
+                row = db.fetch_one("SELECT nickname FROM persons WHERE id=:id", {"id": person_id})
+                if row and row.get("nickname"):
+                    person_nickname = row.get("nickname")
+            except Exception:
+                pass
+
+        self.import_status.setText(f"正在导入: {os.path.basename(path)} → {person_nickname}...")
+        self.import_progress.setVisible(True)
+        self.import_progress.setRange(0, 0)
+
+        def worker():
+            try:
+                from services.chat_importer import ChatImporter
+                importer = ChatImporter(db)
+                result = importer.import_file(path, person_id, person_nickname)
+                from PySide6.QtCore import QTimer
+                QTimer.singleShot(
+                    0, lambda: self._on_text_import_done(path, person_nickname, result))
+            except Exception as e:
+                logger.exception("文本导入失败")
+                from PySide6.QtCore import QTimer
+                QTimer.singleShot(
+                    0, lambda: self._on_text_import_error(str(e)))
+
+        import threading
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_text_import_done(self, path, nickname, result):
+        """文本导入完成回调（主线程）：弹结果框，展示入库条数 + 画像提取写回情况。"""
+        self.import_progress.setVisible(False)
+        inserted = result.get("inserted", 0)
+        me = result.get("me", 0)
+        other = result.get("other", 0)
+        skipped = result.get("skipped", 0)
+        persona = result.get("persona_extraction") or {}
+        ob = persona.get("occupation_birthday") or {}
+        occ_written = persona.get("occupation_written")
+        bd_written = persona.get("birthday_written")
+        occ_extracted = ob.get("occupation")
+        bd_extracted = ob.get("birthday")
+
+        lines = [
+            "导入完成！",
+            f"对象：{nickname}",
+            f"文件：{os.path.basename(path)}",
+            "",
+            f"入库消息：{inserted} 条（我发={me}，对方={other}，重复跳过={skipped}）",
+            "",
+            "—— 自动画像提取 ——",
+        ]
+        if occ_written:
+            lines.append(f"职业：{occ_written}（已写入档案）")
+        elif occ_extracted:
+            lines.append(f"职业：{occ_extracted}（档案已有值，未覆盖）")
+        else:
+            lines.append("职业：未提取到")
+        if bd_written:
+            lines.append(f"生日：{bd_written}（已写入档案）")
+        elif bd_extracted:
+            lines.append(f"生日：{bd_extracted}（档案已有值，未覆盖）")
+        else:
+            lines.append("生日：未提取到")
+
+        self.import_status.setText(f"已导入 {inserted} 条消息 → {nickname}")
+        QMessageBox.information(self, "文本导入完成", "\n".join(lines))
+
+    def _on_text_import_error(self, error_msg):
+        """文本导入失败回调（主线程）：弹错误框，不复用微信提示文案。"""
+        self.import_progress.setVisible(False)
+        self.import_status.setText("导入失败")
+        QMessageBox.warning(self, "文本导入失败",
+                            f"错误：{error_msg}\n\n请检查文件格式（每行一条消息，形如『我: xxx』『对方: xxx』）。")
 
     def _test_proxy(self):
         QMessageBox.information(self, "代理测试", "代理连接测试功能开发中。")

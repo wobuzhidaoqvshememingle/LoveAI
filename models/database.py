@@ -300,6 +300,19 @@ TABLE_DDLS = [
         settled_at TEXT
     )
     """,
+    # P2-9：三选一"用这条"按钮真记录 outcome（用户偏好风格训练数据回流）
+    """
+    CREATE TABLE IF NOT EXISTS chat_outcome_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        person_id TEXT,
+        context_hash TEXT,
+        candidate_text TEXT,
+        candidate_style TEXT,
+        chosen INTEGER,
+        created_at TEXT
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_outcome_person_time ON chat_outcome_log(person_id, created_at)",
 ]
 
 # 25个初始勋章
@@ -541,6 +554,69 @@ class Database:
             )
             return True
         return False
+
+    # ------------------------------------------------------------------ #
+    # P2-9：三选一"用这条"按钮 outcome 回流
+    # ------------------------------------------------------------------ #
+    def log_outcome(self, person_id: str, context: str,
+                    candidates: list, chosen_idx: int) -> None:
+        """记录一次三选一选择：chosen_idx 那条记 chosen=1，其余记 chosen=0。
+
+        candidates: list[dict]，每项 {"text": str, "style_id": str, "style_name": str}
+        异常不抛给调用方，只 logger.warning。
+        """
+        try:
+            import hashlib
+            from datetime import datetime
+            ctx_hash = hashlib.sha256((context or "").encode("utf-8")).hexdigest()[:16]
+            now_iso = datetime.now().isoformat()
+            for i, cand in enumerate(candidates or []):
+                if not isinstance(cand, dict):
+                    continue
+                txt = cand.get("text", "") or ""
+                style_name = cand.get("style_name", "") or ""
+                style_id = cand.get("style_id", "") or ""
+                style_label = style_name or style_id or ""
+                chosen_val = 1 if i == chosen_idx else 0
+                self.execute(
+                    "INSERT INTO chat_outcome_log "
+                    "(person_id, context_hash, candidate_text, candidate_style, chosen, created_at) "
+                    "VALUES (:pid, :ch, :ct, :cs, :ch_, :ca)",
+                    {
+                        "pid": person_id or "",
+                        "ch": ctx_hash,
+                        "ct": txt,
+                        "cs": style_label,
+                        "ch_": chosen_val,
+                        "ca": now_iso,
+                    },
+                )
+        except Exception as e:
+            logger.warning("log_outcome 写入失败（不阻断主流程）: %s", e)
+
+    def get_style_preference(self, person_id: str, limit: int = 100) -> dict:
+        """统计该 person 最近 limit 条 outcome 中 chosen=1 的风格出现次数。
+
+        返回 {"温柔": 5, "幽默": 3, ...}；无记录返回 {}。
+        """
+        try:
+            rows = self.fetch_all(
+                "SELECT candidate_style FROM chat_outcome_log "
+                "WHERE person_id=:pid AND chosen=1 AND candidate_style IS NOT NULL "
+                "AND candidate_style != '' "
+                "ORDER BY created_at DESC LIMIT :lim",
+                {"pid": person_id or "", "lim": int(limit)},
+            )
+            pref: dict = {}
+            for row in rows or []:
+                s = (row.get("candidate_style") or "").strip()
+                if not s:
+                    continue
+                pref[s] = pref.get(s, 0) + 1
+            return pref
+        except Exception as e:
+            logger.warning("get_style_preference 查询失败: %s", e)
+            return {}
 
 
 _db_instance = None

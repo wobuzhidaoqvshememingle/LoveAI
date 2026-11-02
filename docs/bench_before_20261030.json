@@ -1,0 +1,231 @@
+{
+  "recommender": {
+    "top1_direction_accuracy": 0.5333,
+    "hits": 16,
+    "total": 30,
+    "details": [
+      {
+        "id": "s_secure_low_warm",
+        "expected": "warm",
+        "top1": "push",
+        "pred_dir": "warm",
+        "hit": true
+      },
+      {
+        "id": "s_secure_low_stable",
+        "expected": "stable",
+        "top1": "push",
+        "pred_dir": "warm",
+        "hit": false
+      },
+      {
+        "id": "s_secure_low_retreat",
+        "expected": "retreat",
+        "top1": "retreat",
+        "pred_dir": "retreat",
+        "hit": true
+      },
+      {
+        "id": "s_secure_high_warm",
+        "expected": "warm",
+        "top1": "push",
+        "pred_dir": "warm",
+        "hit": true
+      },
+      {
+        "id": "s_secure_high_stable",
+        "expected": "stable",
+        "top1": "push",
+        "pred_dir": "warm",
+        "hit": false
+      },
+      {
+        "id": "s_secure_high_retreat",
+        "expected": "retreat",
+        "top1": "retreat",
+        "pred_dir": "retreat",
+        "hit": true
+      },
+      {
+        "id": "s_anx_low_warm",
+        "expected": "warm",
+        "top1": "push",
+        "pred_dir": "warm",
+        "hit": true
+      },
+      {
+        "id": "s_anx_low_stable",
+        "expected": "stable",
+        "top1": "push",
+        "pred_dir": "warm",
+        "hit": false
+      },
+      {
+        "id": "s_anx_low_retreat",
+        "expected": "retreat",
+        "top1": "retreat",
+        "pred_dir": "retreat",
+        "hit": true
+      },
+      {
+        "id": "s_anx_high_warm",
+        "expected": "stable",
+        "top1": "push",
+        "pred_dir": "warm",
+        "hit": false
+      },
+      {
+        "id": "s_anx_high_stable",
+        "expected": "stable",
+        "top1": "push",
+        "pred_dir": "warm",
+        "hit": false
+      },
+      {
+        "id": "s_anx_high_retreat",
+        "expected": "retreat",
+        "top1": "retreat",
+        "pred_dir": "retreat",
+        "hit": true
+      },
+      {
+        "id": "s_avo_low_warm",
+        "expected": "stable",
+        "top1": "tease",
+        "pred_dir": "warm",
+        "hit": false
+      },
+      {
+        "id": "s_avo_low_stable",
+        "expected": "stable",
+        "top1": "mirror",
+        "pred_dir": "stable",
+        "hit": true
+      },
+      {
+        "id": "s_avo_low_retreat",
+        "expected": "retreat",
+        "top1": "retreat",
+        "pred_dir": "retreat",
+        "hit": true
+      },
+      {
+        "id": "s_avo_high_warm",
+        "expected": "stable",
+        "top1": "tease",
+        "pred_dir": "warm",
+        "hit": false
+      },
+      {
+        "id": "s_avo_high_stable",
+        "expected": "stable",
+        "top1": "retreat",
+        "pred_dir": "retreat",
+        "hit": false
+      },
+      {
+        "id": "s_avo_high_retreat",
+        "expected": "retreat",
+        "top1": "retreat",
+        "pred_dir": "retreat",
+        "hit": true
+      },
+      {
+        "id": "e_sad_comfort",
+        "expected": "stable",
+        "top1": "push",
+        "pred_dir": "warm",
+        "hit": false
+      },
+      {
+        "id": "e_bored_chat",
+        "expected": "warm",
+        "top1": "push",
+        "pred_dir": "warm",
+        "hit": true
+      },
+      {
+        "id": "e_praise",
+        "expected": "warm",
+        "top1": "push",
+        "pred_dir": "warm",
+        "hit": true
+      },
+      {
+        "id": "e_question",
+        "expected": "stable",
+        "top1": "push",
+        "pred_dir": "warm",
+        "hit": false
+      },
+      {
+        "id": "e_conflict_fatigue",
+        "expected": "stable",
+        "top1": "retreat",
+        "pred_dir": "retreat",
+        "hit": false
+      },
+      {
+        "id": "e_daily_share",
+        "expected": "stable",
+        "top1": "push",
+        "pred_dir": "warm",
+        "hit": false
+      },
+      {
+        "id": "e_short_cold",
+        "expected": "retreat",
+        "top1": "retreat",
+        "pred_dir": "retreat",
+        "hit": true
+      },
+      {
+        "id": "e_high_deceit_flaky",
+        "expected": "retreat",
+        "top1": "retreat",
+        "pred_dir": "retreat",
+        "hit": true
+      },
+      {
+        "id": "e_anx_cry",
+        "expected": "stable",
+        "top1": "retreat",
+        "pred_dir": "retreat",
+        "hit": false
+      },
+      {
+        "id": "e_avo_invite_soft",
+        "expected": "stable",
+        "top1": "tease",
+        "pred_dir": "warm",
+        "hit": false
+      },
+      {
+        "id": "e_happy_share",
+        "expected": "warm",
+        "top1": "push",
+        "pred_dir": "warm",
+        "hit": true
+      },
+      {
+        "id": "e_deflect",
+        "expected": "retreat",
+        "top1": "retreat",
+        "pred_dir": "retreat",
+        "hit": true
+      }
+    ]
+  },
+  "adversarial_coverage": {
+    "old_random_coverage": 0.3,
+    "engine_reported_coverage": null,
+    "engine_scheme": "random(legacy)",
+    "max_cells": 60
+  },
+  "compass_sensitivity": {
+    "base_alignment_score": 0.35,
+    "mean_abs_slope_per_0.05": 0.16,
+    "aligned_flip_count_in_6_perturb": 0,
+    "note": "斜率越小=对单维小扰动越钝（稳）；翻转为 0 = 小扰动不应改变对齐结论"
+  }
+}

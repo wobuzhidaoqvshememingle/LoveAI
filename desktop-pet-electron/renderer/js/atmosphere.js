@@ -1,6 +1,6 @@
 /**
  * atmosphere.js
- * 赛博氛围层：紫色背光 + 漂浮粒子。
+ * 氛围层：暖棕背光 + 漂浮微光粒子。
  * 添加在角色下层（z-order），不影响角色交互。
  * 尺寸自适应：通过 resize(w,h) 更新粒子活动范围与背光中心。
  */
@@ -10,8 +10,8 @@ export class Atmosphere {
     this.stage = stage;
     this.container = new PIXI.Container();
     this.particles = [];
-    this.w = 400;
-    this.h = 600;
+    this.w = 280;
+    this.h = 380;
     this._buildGlow();
     this._buildParticles();
     stage.addChild(this.container);
@@ -26,20 +26,20 @@ export class Atmosphere {
     this.glow.y = h * 0.55 - 250;
   }
 
-  /** 紫色/粉色径向渐变背光 */
+  /** 暖棕/琥珀径向渐变背光 */
   _buildGlow() {
     const glow = new PIXI.Graphics();
     const cx = 150, cy = 250, r = 160;
     for (let i = 10; i >= 1; i--) {
       const t = i / 10;
       const alpha = 0.025 * t;
-      glow.beginFill(0x9b59ff, alpha);
+      glow.beginFill(0xc8893f, alpha);
       glow.drawCircle(cx, cy, r * t);
       glow.endFill();
     }
     for (let i = 8; i >= 1; i--) {
       const t = i / 8;
-      glow.beginFill(0xff6b9d, 0.015 * t);
+      glow.beginFill(0xd4a05a, 0.015 * t);
       glow.drawCircle(cx + 20, cy - 10, r * 0.7 * t);
       glow.endFill();
     }
@@ -47,13 +47,13 @@ export class Atmosphere {
     this.container.addChild(glow);
   }
 
-  /** 漂浮粒子（数字尘埃） */
+  /** 漂浮粒子（暖棕微光尘埃） */
   _buildParticles() {
     const count = 24;
     for (let i = 0; i < count; i++) {
       const p = new PIXI.Graphics();
       const size = 1 + Math.random() * 2.5;
-      const colors = [0xaa88ff, 0xff88cc, 0x88ccff, 0xdda0ff];
+      const colors = [0xd4a05a, 0xc8893f, 0xb87333, 0xe0b878];
       const c = colors[Math.floor(Math.random() * colors.length)];
       p.beginFill(c, 0.3 + Math.random() * 0.4);
       p.drawCircle(0, 0, size);

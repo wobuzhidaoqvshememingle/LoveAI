@@ -1,0 +1,12 @@
+{
+  "device": "cpu fp32",
+  "mean_ms": 7268.5,
+  "fps_equiv": 0.1,
+  "source_img": [
+    1280,
+    924,
+    3
+  ],
+  "frame_saved": "F:\\LoveAI_Portable\\LoveAI-v2\\docs\\交接与需求\\_evidence_167812\\lp_frame_out.png",
+  "total_wall_s": 77.9
+}

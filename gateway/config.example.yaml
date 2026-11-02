@@ -94,3 +94,18 @@ providers:
     priority: 200
     cost_tier: free
     enabled: true
+
+  # ---- Colibri 本地 MoE (第三批落库, 内存≥16GB 起步, 默认关闭) ----
+  # 前置: 编译/下载 colibri.exe (github.com/JustVugg/colibri, docs/windows.md),
+  #       下载 Qwen3.6-35B-A3B int4 权重(约20GB), 常驻 `coli serve` 后把 enabled 改 true。
+  # 三道门: 内存≥16GB + 开关开 + 服务探活(8000), 缺任一自动回退现有 provider / C 侧蒸馏。
+  - name: colibri
+    type: colibri
+    base_url: http://127.0.0.1:8000/v1
+    models:
+      - qwen3.6-35b-a3b
+    priority: 10          # local 档, 与 ollama 同档竞速
+    cost_tier: free
+    extra:
+      enabled: false      # 默认关闭; 模型就绪后改 true
+    enabled: false

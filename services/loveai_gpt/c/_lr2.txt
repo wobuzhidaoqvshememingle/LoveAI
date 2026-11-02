@@ -1,0 +1,32 @@
+﻿=== 琅琊第二三轮 16 点测试 ===
+
+[9] state_table
+    check('我是程序员')=0
+
+[11] probe_active
+    我觉得你好像不太喜欢我
+
+[12] character_grow
+    下次补: 工作日常
+
+[13] avoid_paradox
+    哈哈这个呀，先不说这个，聊点别的~
+
+[14] backup_pool
+    A=方案A:直接说
+    B=方案B:绕一下
+
+[15] push_pull_rhythm
+    push allowed=1 pull allowed=0
+
+[19] emotion_bank_auto
+    bank=20 → push
+    bank=80 → pull
+
+[22] option_value
+    用底牌=1
+
+[23] fuzzy_reply
+    嗯，你说的也有道理，慢慢来呗
+
+[10/16/17/18/20/21/24] 已有模块扩展（见各 .c 注释）

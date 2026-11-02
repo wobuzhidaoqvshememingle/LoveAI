@@ -1,0 +1,25 @@
+﻿=== Realtime-Venus 全双工 4 模块测试 ===
+
+[1] interrupt_detect（10 条）
+    嗯 → continue
+    哦 → continue
+    对 → continue
+    好 → continue
+    继续 → continue
+    等等 → stop_and_listen
+    停一下 → stop_and_listen
+    我插一句 → stop_and_listen
+    我想说 → stop_and_listen
+    不是 → stop_and_listen
+
+[2] async_worker
+    提交后台任务，主线程继续聊天...
+    结果插回: 对了，刚分析了下她的消息（chat_analysis）：她今天有点奇怪
+
+[3] pet_trigger 主动找话茬
+    1小时无输入触发=0（TRIG_REST_REMIND=2）
+    找话茬模板: 在想什么呢？ / 今天过得怎么样？ / 要不要聊两句？
+
+[4] 全双工 voice_speak_interruptible
+    （SAPI 播放时监听 stdin，用户说'等等'立刻 voice_stop）
+    接口已预留，实现见 pet_voice.c

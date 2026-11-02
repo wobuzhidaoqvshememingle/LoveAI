@@ -1,0 +1,128 @@
+﻿loveai_gpt_cli.exe : [window] always_on_top=1
+所在位置 行:1 字符: 98
++ ... -v2\services\loveai_gpt"; & .\c\loveai_gpt_cli.exe 2>_err.txt; (Get-C ...
++                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([window] always_on_top=1:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[window] layout=bottom_right at (1336,664) 200x200
+[awake] enable=1
+[hotkey] registered id=1 mod=3 vk=76
+[zoom] enable=1 (DPI aware ready)
+[crop] wechat window not found
+[locksmith] running processes: 213
+[mute] hotkeys registered: Ctrl+Alt+W/O
+
+=== LoveAI v4 主程序 ===
+输入: 今天好累
+
+[weights] blob loaded: ../../models/loveai_gpt/weights_c.bin (71295308 bytes)
+[P0-1] probe_detect: is_probe=0 type=
+[P0-2] grice: maxim=方式准则 implied=正常
+[P0-3] pragmatic: （无上下文）今天好累
+[P0-4] implied_meaning: sentiment=-30 violation=无 implied=正常表达
+[P0-5] implicit_route: line=guide conf=0.50 reason=默认引导线
+[P0-6] trust_gate: allowed=1 reason=
+[P0-7] preflight: ok=1 issues=
+[P0-8] emotion_bank: balance=51/100
+[P0-9] counter: 反制线检查（当前未触发）
+[P0-10] repair: 吵架修复 SOP（无吵架）
+[P0-11] risk_control: 熔断未触发
+[P0-12] mirror_style: 镜像对方风格
+[P1-1] fuzzy_reply: 模糊性检查
+[P1-2] push_pull: 推拉节奏 hold
+[P1-3] independence: 独立性 OK
+[P1-4] peak_end: 正向收尾建议
+[P1-5] anchoring: 锚定检查
+[P1-6] imprint: 印刻效应检查
+[P1-7] lazy_loader: 懒加载已初始化
+[P1-8] two_stage: 两阶段生成就绪
+[P1-9] gateway_chain: L1-L4 降级链就绪
+[P1-10] skills: 技能库已加载
+[P1-11] memory: 长期记忆就绪
+[P1-12] selfcheck: 环境探测完成
+[P1-13] pet_persona: 人格状态机就绪
+[P1-14] pet_trigger: 情境触发器就绪
+[P1-15] pet_voice: TTS 就绪
+[P1-16] interrupt_detect: 打断识别就绪
+[P1-17] async_worker: 异步委托就绪
+[P1-18] atomic_write: 原子写配置就绪
+[P1-19] skills_gates: 三道闸就绪
+[P1-20] active_learning: 主动学习就绪
+[P2-1] nash_eq: 纳什均衡检查
+[P2-2] path_dep: 路径依赖记录
+[P2-3] sunk_cost: 沉没成本提醒
+[P2-4] signal: 信号传递发送
+[P2-5] social_proof: 社会证明参考
+[P2-6] principal_agent: 委托代理对齐
+[P2-7] option_value: 期权价值保留
+[P2-8] brand_loyalty: 品牌忠诚维护
+[P2-9] ritual: 仪式感设计
+[P2-10] legitimacy: 合法性构建
+[P2-11] observer: 观察者效应记录
+[P2-12] spatial: 空间距离感知
+[P2-13] rhythm: 对话节奏同步
+[P2-14] heat: 情绪火候控制
+[P2-15] navigation: 关系导航规划
+[P2-16] orbit: 关系轨道预测
+[P2-17] suspense: 悬念制造
+[P2-18] garden: 园艺养护节奏
+[P2-19] predator: 捕食者风险
+[P2-20] ingroup: 内群体认同
+[P2-21] parental: 亲代投资策略
+[P2-22] pos_loop: 正反馈循环
+[P2-23] habituation: 习惯化警觉
+[P2-24] entropy: 熵增对抗
+[Y1] peak_end: 峰终定律
+[Y2] anchoring: 锚定效应
+[Y3] attachment: 依恋类型
+[Y4] gottman: 四骑士检测
+[Y5] oxytocin: 催产素水平
+[Y6] closing: 关闭/断联检测
+[Y7] imprint: 印记效应
+[Y8] emotion: 情绪分析
+[Y9] tom: 心理理论
+[Y10] fsm: 状态机
+[Y11] cwnd: 对话节奏
+[Y12] counter_line: 反制线
+[Y13] ex_recovery: 挽回线
+[Y14] memory: 四层记忆
+[Y15] audit_chain: 可审计链
+[Y16] consistency: 一致性承诺
+[Y17] bayesian: 贝叶斯更新
+[Y18] ev_rank: EV排序
+[Y19] expected_value: 贪婪打分
+[Y20] confidence: 置信度
+[Y21] state: 全局状态
+[Y22] escalate: 升级策略
+[Y23] detour: 绕行
+[Y24] global_opt: 全局最优
+[Y25] meetup_push: 约会推进
+[Y26] reopen_tone: 重开口气
+[Y27] repair_channel: 修复通道
+[Y28] risk_ctrl: 风险控制
+[Y29] silence: 沉默模式
+[Y30] lazy_loader: 懒加载
+[Y31] two_stage: 两阶段
+[Y32] skills: 技能库
+[Y33] skills_gates: 三道闸
+[Y34] selfcheck: 环境探测
+[Y35] pet_persona: 人格状态机
+[Y36] pet_trigger: 触发器
+[Y37] pet_voice: TTS
+[Y38] interrupt: 打断检测
+[Y39] async_worker: 异步委托
+[Y40] atomic_write: 原子写
+[Y41] active_learn: 主动学习
+[Y42] fuzzy_reply: 模糊回复
+[Y43] push_pull: 推拉节奏
+[Y44] independence: 独立性
+[Y45] counter_detect: 反制检测
+[M1] active_use: 主动决策=分析
+[M2] image_b: 图像B通道就绪
+[M3] dual_ai: 双AI互问就绪
+[M4] fail_closed: 不确定就问
+[M5] skill_distill: 技能提炼就绪
+[M6] compress: 上下文压缩就绪
+[M7] persist: 持久化存储就绪
+[M8] attribution: 代码归因记录就绪

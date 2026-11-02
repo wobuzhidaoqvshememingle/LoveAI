@@ -1,0 +1,43 @@
+=== _test_engine.py 全文 ===
+import sys, time
+sys.path.insert(0, r'F:\LoveAI_Portable\LoveAI-v2\services')
+import training_engine
+
+te = training_engine.TrainingEngine()
+r = te.start_training({'mini_gpt': True, 'num_epochs': 2, 'steps_per_epoch': 20})
+print('started:', r)
+for i in range(60):
+    time.sleep(5)
+    s = te.get_training_status()
+    print('[%ds] state=%s pct=%d loss=%s' % (i*5, s['state'], s['progress'], s['current_loss']))
+    if s['state'] != 'running':
+        break
+print('final:', s['state'])
+print('loss_history len:', len(s['loss_history']))
+if s['loss_history']:
+    print('first:', s['loss_history'][0], 'last:', s['loss_history'][-1])
+=== 文件元信息 ===
+
+Name          : _test_engine.py
+Length        : 632
+LastWriteTime : 2026/10/26 16:41:40
+CreationTime  : 2026/10/26 16:41:40
+
+
+=== training_engine 引用扫描（外部）===
+F:\LoveAI_Portable\LoveAI-v2\app\application.py:920: from services.training_engine import TrainingEngine
+F:\LoveAI_Portable\LoveAI-v2\app\application.py:932: self.services["training_engine"] = train_engine
+F:\LoveAI_Portable\LoveAI-v2\app\service_facade.py:5177: return self.services.get("training_engine")
+F:\LoveAI_Portable\LoveAI-v2\app\service_facade.py:5281: return {"ok": False, "reason": "training_engine 未初始化"}
+F:\LoveAI_Portable\LoveAI-v2\app\service_facade.py:5290: return {"ok": False, "reason": "training_engine 未初始化"}
+F:\LoveAI_Portable\LoveAI-v2\app\service_facade.py:5299: return {"ok": False, "reason": "training_engine 未初始化"}
+F:\LoveAI_Portable\LoveAI-v2\app\service_facade.py:5327: return {"ok": False, "reason": "training_engine 未初始化"}
+F:\LoveAI_Portable\LoveAI-v2\services\_test_sched.py:3: import training_engine
+F:\LoveAI_Portable\LoveAI-v2\services\_test_sched.py:7: te = training_engine.TrainingEngine()
+F:\LoveAI_Portable\LoveAI-v2\tests\test_training_feedback.py:33: from services.training_engine import (  # noqa: E402
+F:\LoveAI_Portable\LoveAI-v2\scripts\audit_claims.py:35: ("R3.3-28 training_engine.py", "services/training_engine.py", None),
+F:\LoveAI_Portable\LoveAI-v2\scripts\check_c1c18_status.py:131: d12 = read(PROJ / "services" / "training_engine.py")
+F:\LoveAI_Portable\LoveAI-v2\scripts\check_c1c18_status.py:134: "training_engine.py L151 注释 v3.1 修复：真实 _stats/_logs/_weights/data_collector 聚合")
+F:\LoveAI_Portable\LoveAI-v2\scripts\write_bugfix_report.py:57: ("C12", "services/training_engine.py",
+=== training_engine.py 是否存在 ===
+True

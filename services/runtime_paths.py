@@ -53,10 +53,51 @@ OLLAMA_DEFAULT_HOST = "127.0.0.1:11434"
 # 模块级缓存
 _FROZEN = bool(getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"))
 
+# 便携模式缓存：None=未探测；True/False=已探测结果。
+# 规则：exe 同目录存在 portable.flag 空文件 → 便携模式；否则安装模式。
+# 开发态（非 frozen）一律视为便携模式（数据落仓库根 data/，不污染 AppData）。
+_PORTABLE_CACHE: bool | None = None
+
 
 def is_frozen() -> bool:
     """是否处于 PyInstaller 冻结态。"""
     return _FROZEN
+
+
+def is_portable_mode() -> bool:
+    """当前是否为便携模式。
+
+    判定规则：
+      - 开发态（非冻结）：一律 True（数据落仓库根 data/）；
+      - 冻结态：exe 同目录存在 ``portable.flag`` 空文件 → True；
+      - 冻结态无 portable.flag → False（安装模式，数据落 %LOCALAPPDATA%\\LoveAI）。
+
+    结果模块级缓存，幂等可重复调用。
+    """
+    global _PORTABLE_CACHE
+    if _PORTABLE_CACHE is not None:
+        return _PORTABLE_CACHE
+    if not _FROZEN:
+        _PORTABLE_CACHE = True
+        return True
+    flag = os.path.join(install_dir(), "portable.flag")
+    _PORTABLE_CACHE = os.path.isfile(flag)
+    return _PORTABLE_CACHE
+
+
+def user_data_root() -> str:
+    """用户数据根目录（可写：配置/聊天库/日志/缓存/桌宠用户资源）。
+
+    - 便携模式：``install_dir()\\data``（exe 同目录 data 文件夹，解压即用）；
+    - 安装模式：``%LOCALAPPDATA%\\LoveAI``（Program Files 无写入权限时的标准落点，
+      升级/卸载不动用户数据）。
+
+    开发态恒等于 ``仓库根\\data``，与历史行为一致。
+    """
+    if is_portable_mode():
+        return os.path.join(install_dir(), "data")
+    local = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    return os.path.join(local, "LoveAI")
 
 
 def app_root() -> str:
@@ -99,16 +140,43 @@ def resolve(rel_or_abs: str) -> str:
 
 
 def writable_data_dir() -> str:
-    """可写用户数据目录（冻结态 = 安装目录\\data；开发态 = 仓库根\\data）。"""
-    return os.path.join(install_dir(), "data")
+    """可写用户数据目录（数据库 / persons / training_data / auth / chroma 等）。
+
+    - 便携模式：``exe同目录\\data``；
+    - 安装模式：``%LOCALAPPDATA%\\LoveAI``。
+    """
+    return user_data_root()
 
 
 def writable_logs_dir() -> str:
-    """可写日志目录（冻结态 = 安装目录\\logs；开发态 = 仓库根\\logs）。
+    """可写日志目录。
 
-    让 loveai.log 落在安装目录而非只读 _internal（Program Files 管理员安装场景）。
+    - 开发态：``仓库根\\logs``（历史行为不变）；
+    - 便携模式：``exe同目录\\logs``（与 data/ 平级，不塞进 data/logs）；
+    - 安装模式：``%LOCALAPPDATA%\\LoveAI\\logs``。
     """
-    return os.path.join(install_dir(), "logs")
+    if not _FROZEN:
+        return os.path.join(app_root(), "logs")
+    if is_portable_mode():
+        return os.path.join(install_dir(), "logs")
+    return os.path.join(user_data_root(), "logs")
+
+
+def config_path() -> str:
+    """用户配置文件路径（config.json）。
+
+    - 便携模式：``exe同目录\\data\\config.json``；
+    - 安装模式：``%LOCALAPPDATA%\\LoveAI\\config.json``。
+
+    包内 ``_internal\\config.json`` 仅作为首次启动的默认模板，不直接写它。
+    """
+    return os.path.join(user_data_root(), "config.json")
+
+
+def bundled_default_config_path() -> str:
+    """随包默认配置模板路径（只读）。不存在返回空串。"""
+    p = os.path.join(app_root(), "config.json")
+    return p if os.path.isfile(p) else ""
 
 
 def models_local_dir() -> str:
@@ -261,18 +329,66 @@ def ensure_runtime_dirs() -> None:
 
     应在应用启动早期调用一次。已存在则跳过；创建失败不阻断启动。
     """
+    import shutil
+
+    udr = user_data_root()
     for sub in (
-        os.path.join(install_dir(), "data"),
-        os.path.join(install_dir(), "logs"),
+        udr,
+        os.path.join(udr, "logs"),
+        os.path.join(udr, "backups"),
+        os.path.join(udr, "persons"),
         ollama_data_dir(),
         ollama_models_dir(),
         os.path.join(install_dir(), "models_local"),
-        os.path.join(install_dir(), "backups"),
     ):
         try:
             os.makedirs(sub, exist_ok=True)
         except Exception as e:  # noqa: BLE001
             logger.debug("可写目录创建失败(忽略): %s -> %s", sub, e)
+
+    # 旧版便携数据迁移：安装模式下，若 install_dir/data/loveai.db 存在（旧版
+    # 把数据写在安装目录里）但用户数据根刚建好（说明是升级到新版首次跑），
+    # 把整个旧 data/ 搬到 %LOCALAPPDATA%\\LoveAI，避免用户聊天记录"丢失"。
+    if not is_portable_mode() and _FROZEN:
+        legacy = os.path.join(install_dir(), "data")
+        marker = os.path.join(udr, "_migrated_from_legacy")
+        if (os.path.isdir(legacy)
+                and os.path.isfile(os.path.join(legacy, "loveai.db"))
+                and not os.path.exists(marker)):
+            try:
+                for name in os.listdir(legacy):
+                    src = os.path.join(legacy, name)
+                    dst = os.path.join(udr, name)
+                    if os.path.exists(dst):
+                        continue
+                    shutil.move(src, dst)
+                with open(marker, "w", encoding="utf-8") as f:
+                    f.write("migrated at runtime bootstrap\n")
+                logger.info("旧版便携数据已迁移: %s -> %s", legacy, udr)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("旧版数据迁移失败(忽略): %s", e)
+
+
+def ensure_default_config() -> str:
+    """首启：若用户数据目录下 config.json 不存在，从包内模板复制。
+
+    返回最终生效的 config.json 绝对路径。包内模板缺失时返回空串。
+    """
+    target = config_path()
+    if os.path.isfile(target):
+        return target
+    bundled = bundled_default_config_path()
+    if bundled and bundled != target:
+        try:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            import shutil
+            shutil.copy2(bundled, target)
+            logger.info("已从包内模板复制默认配置: %s -> %s", bundled, target)
+            return target
+        except Exception as e:  # noqa: BLE001
+            logger.warning("复制默认配置失败(回退包内模板): %s", e)
+            return bundled
+    return bundled
 
 
 def portable_ollama_env(host: str = OLLAMA_DEFAULT_HOST) -> dict:
@@ -317,9 +433,13 @@ def summary() -> dict:
     """返回当前运行时路径快照（供自检/日志/关于页展示）。"""
     return {
         "frozen": is_frozen(),
+        "portable_mode": is_portable_mode(),
         "app_root": app_root(),
         "install_dir": install_dir(),
+        "user_data_root": user_data_root(),
+        "config_path": config_path(),
         "writable_data": writable_data_dir(),
+        "writable_logs": writable_logs_dir(),
         "models_local": models_local_dir(),
         "ollama_dir": ollama_dir(),
         "ollama_exe": ollama_exe(),

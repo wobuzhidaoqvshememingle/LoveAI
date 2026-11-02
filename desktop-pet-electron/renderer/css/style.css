@@ -12,14 +12,15 @@ html, body {
   cursor: default;
 }
 
-/* ========== 舞台容器（canvas 居中） ========== */
+/* ========== 舞台容器（canvas 铺满窗口，跟随主进程窗口尺寸） ========== */
 #stage {
   position: absolute;
-  left: 50%;
-  bottom: 0;                         /* 角色贴窗口底部 */
-  transform: translateX(-50%);
-  width: 400px;
-  height: 600px;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  /* P0-3/P1-6：角色漂浮半透明（写在容器上，不用窗口级 setOpacity，避免透明窗口黑边） */
+  opacity: 0.95;
   pointer-events: none;              /* 事件由 canvas 自身处理 */
 }
 #stage canvas {
@@ -31,14 +32,15 @@ html, body {
 .bubble {
   position: absolute;
   left: 50%;
-  bottom: 540px;                     /* 悬浮在角色头顶 */
+  bottom: auto;
+  top: 20px;                          /* P1-3：挂在窗口顶部居中，不再硬编码 bottom:540px */
   transform: translateX(-50%);
   z-index: 15;                       /* 压过 PIXI WebGL canvas，防止被遮挡 */
   max-width: 260px;
   min-width: 40px;
   padding: 8px 12px;
-  background: rgba(38, 38, 43, 0.92);
-  color: #eee;
+  background: rgba(58, 50, 42, 0.92);
+  color: #e8d5b0;
   border-radius: 12px;
   font-size: 13px;
   line-height: 1.5;
@@ -66,7 +68,7 @@ html, body {
   height: 0;
   border-left: 8px solid transparent;
   border-right: 8px solid transparent;
-  border-top: 8px solid rgba(38, 38, 43, 0.92);
+  border-top: 8px solid rgba(58, 50, 42, 0.92);
 }
 .bubble-text {
   white-space: pre-wrap;
@@ -88,7 +90,7 @@ html, body {
   left: 50%;
   transform: translateX(-50%);
   padding: 3px 14px;
-  background: rgba(99, 102, 241, 0.78);
+  background: rgba(200, 137, 63, 0.85);
   color: #fff;
   border-radius: 20px;
   font-size: 12px;
@@ -99,7 +101,7 @@ html, body {
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 0 2px 6px rgba(99, 102, 241, 0.3);
+  box-shadow: 0 2px 6px rgba(200, 137, 63, 0.3);
   animation: relTagIn 0.3s ease-out;
 }
 .relationship-tag.hidden {
@@ -135,7 +137,7 @@ html, body {
   transform: translate(-50%, -50%);
   width: 260px;
   padding: 0;
-  background: rgba(35, 35, 45, 0.88);
+  background: rgba(58, 50, 42, 0.88);
   color: #eee;
   border-radius: 14px;
   font-size: 12px;
@@ -221,7 +223,7 @@ html, body {
   appearance: none;
   width: 12px;
   height: 12px;
-  background: #6366f1;
+  background: #c8893f;
   border-radius: 50%;
   cursor: pointer;
 }
@@ -267,7 +269,7 @@ html, body {
   transition: 0.2s;
 }
 .sp-switch input:checked + .sp-slider-switch {
-  background-color: #ff6b9d;
+  background-color: #c8893f;
 }
 .sp-switch input:checked + .sp-slider-switch:before {
   transform: translateX(16px);
@@ -289,56 +291,7 @@ html, body {
   color: #eee;
 }
 
-/* ========== 沉浸式模式（按参考视频重做） ========== */
-
-/* 暗色深蓝背景 */
-#immersive-bg {
-  position: fixed;
-  top: 0; left: 0; right: 0; bottom: 0;
-  background: #0a0e1a;
-  z-index: 0;
-  opacity: 0;
-  transition: opacity 0.4s;
-}
-body.immersive-mode #immersive-bg {
-  opacity: 1;
-}
-body.immersive-mode {
-  background: #0a0e1a;
-}
-
-/* 沉浸式：舞台（PIXI canvas）铺满窗口，模型由 app.js 居中偏右适配 */
-body.immersive-mode #stage {
-  display: block;
-  left: 0;
-  bottom: 0;
-  transform: none;
-  width: 100vw;
-  height: 100vh;
-  pointer-events: none;
-}
-body.immersive-mode #stage canvas {
-  pointer-events: auto;
-}
-
-/* 沉浸式：右侧静态立绘 —— 已废弃为 Live2D 居中，默认隐藏 */
-.immersive-portrait {
-  display: none;
-}
-
-/* 沉浸式：左上角状态文字 */
-.immersive-status {
-  position: fixed;
-  top: 40px;
-  left: 40px;
-  z-index: 10;
-  color: rgba(180, 190, 220, 0.5);
-  font-size: 14px;
-  letter-spacing: 1px;
-  line-height: 1.8;
-}
-
-/* 沉浸式：语音球（屏幕中间偏左） */
+/* ========== 语音球（录音状态指示灯，默认 hidden，仅 voice-input 流程引用） ========== */
 .voice-ball {
   position: fixed;
   left: 38%;
@@ -418,60 +371,8 @@ body.immersive-mode #stage canvas {
   100% { transform: rotate(360deg) scale(1.05); }
 }
 
-/* 沉浸式：底部字幕条 */
-.subtitle-bar {
-  position: fixed;
-  bottom: 50px;
-  left: 50%;
-  transform: translateX(-50%);
-  max-width: 600px;
-  width: 70%;
-  padding: 14px 28px;
-  background: rgba(15, 20, 40, 0.7);
-  border: 1px solid rgba(80, 120, 255, 0.2);
-  border-radius: 12px;
-  backdrop-filter: blur(8px);
-  z-index: 10;
-  text-align: center;
-}
-#subtitle-text {
-  color: #c8d8ff;
-  font-size: 16px;
-  line-height: 1.6;
-}
-
-/* 沉浸式：退出按钮 */
-.exit-immersive {
-  position: fixed;
-  top: 20px;
-  right: 20px;
-  padding: 8px 16px;
-  background: rgba(255,255,255,0.08);
-  border: 1px solid rgba(255,255,255,0.15);
-  border-radius: 8px;
-  color: #888;
-  font-size: 13px;
-  cursor: pointer;
-  z-index: 20;
-  transition: 0.2s;
-}
-.exit-immersive:hover {
-  background: rgba(255,255,255,0.15);
-  color: #fff;
-}
-
-/* 沉浸式模式隐藏角落气泡和关系标签 */
-body.immersive-mode .bubble,
-body.immersive-mode .relationship-tag {
-  display: none;
-}
-
-/* 全局 hidden：所有带 .hidden 的元素一律隐藏（修复沉浸式控件在角落模式误显示） */
-.voice-ball.hidden,
-.exit-immersive.hidden,
-.subtitle-bar.hidden,
-.immersive-status.hidden,
-.immersive-portrait.hidden {
+/* 语音球默认隐藏（角落模式录音入口是长按画布 500ms） */
+.voice-ball.hidden {
   display: none !important;
 }
 

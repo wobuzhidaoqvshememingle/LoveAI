@@ -392,12 +392,71 @@ class MCPToolRegistry:
                 "note": "微信发送为占位，未真实发出"}
 
     def _tool_screenshot(self, params: dict) -> dict:
-        return {"status": "stubbed", "saved": False,
-                "note": "截图为占位实现"}
+        """真实实现（2026-10-27 通宵巡盘）：抓当前前台窗口存 PNG；失败降级原占位语义。"""
+        try:
+            import ctypes
+            import sys as _sys
+            from pathlib import Path as _P
+            _vc_dir = _P(__file__).resolve().parent / "loveai_gpt" / "python"
+            if str(_vc_dir) not in _sys.path:
+                _sys.path.insert(0, str(_vc_dir))
+            from vision_collector import WeChatVisionCollector
+
+            hwnd = ctypes.windll.user32.GetForegroundWindow()
+            if not hwnd:
+                return {"status": "stubbed", "saved": False,
+                        "note": "无前台窗口，截图为降级占位"}
+            frame = WeChatVisionCollector().capture_bgr(int(hwnd))
+            if frame.size == 0:
+                return {"status": "stubbed", "saved": False,
+                        "note": "抓屏失败，截图为降级占位"}
+            from PIL import Image
+            out = _P(self._project_root) / "logs" / "mcp_screenshot.png"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            Image.fromarray(frame[..., [2, 1, 0]]).save(out)
+            return {"status": "ok", "saved": True, "path": str(out),
+                    "shape": list(frame.shape)}
+        except Exception as e:
+            logger.warning("screenshot 真实实现失败，降级占位: %s", e)
+            return {"status": "stubbed", "saved": False,
+                    "note": f"截图为占位实现: {e}"}
 
     def _tool_ocr(self, params: dict) -> dict:
-        return {"status": "stubbed", "text": "",
-                "note": f"OCR 为占位实现: {params.get('image_path', '')}"}
+        """真实实现（2026-10-27 通宵巡盘）：对 image_path 图片用 RapidOCR 识别；缺图/失败降级。"""
+        path = params.get("image_path", "")
+        try:
+            from PIL import Image
+            import numpy as np
+            if path and os.path.exists(path):
+                img = np.asarray(Image.open(path).convert("RGB"))
+            else:
+                # 无有效图片：抓前台窗口当图
+                import ctypes
+                import sys as _sys
+                from pathlib import Path as _P
+                _vc_dir = _P(__file__).resolve().parent / "loveai_gpt" / "python"
+                if str(_vc_dir) not in _sys.path:
+                    _sys.path.insert(0, str(_vc_dir))
+                from vision_collector import WeChatVisionCollector
+                hwnd = ctypes.windll.user32.GetForegroundWindow()
+                if not hwnd:
+                    return {"status": "stubbed", "text": "",
+                            "note": "无前台窗口可 OCR，降级占位"}
+                img = WeChatVisionCollector().capture_bgr(int(hwnd))[..., [2, 1, 0]]
+                if img.size == 0:
+                    return {"status": "stubbed", "text": "",
+                            "note": "抓屏失败，OCR 降级占位"}
+            from rapidocr_onnxruntime import RapidOCR
+            out, _ = RapidOCR()(img)
+            if not out:
+                return {"status": "ok", "text": "", "note": "OCR 无文本"}
+            text = "\n".join(str(r[1]) for r in out if len(r) >= 2)
+            return {"status": "ok", "text": text[:2000],
+                    "items": len(out), "source": path or "screen"}
+        except Exception as e:
+            logger.warning("OCR 真实实现失败，降级占位: %s", e)
+            return {"status": "stubbed", "text": "",
+                    "note": f"OCR 为占位实现: {path or ''} ({e})"}
 
     def _tool_read_file(self, params: dict) -> dict:
         path = params.get("path", "")

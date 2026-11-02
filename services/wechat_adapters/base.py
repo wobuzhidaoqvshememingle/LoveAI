@@ -55,9 +55,23 @@ class BaseWeChatAdapter(ABC):
         pass
 
     @abstractmethod
-    def send_message(self, text: str) -> bool:
-        """发送消息到微信输入框。"""
+    def send_message(self, text: str, send_after_paste: bool = False) -> bool:
+        """发送消息到微信输入框。
+
+        默认只把文本填入输入框（粘贴），不按回车发送；
+        仅当显式传入 send_after_paste=True 时才在粘贴后模拟回车。
+        多态调用方应默认不传该参数，发送动作由 confirm_send() 单独触发。
+        """
         pass
+
+    def confirm_send(self) -> bool:
+        """确认发送：在已填入输入框的文本上按一次回车。
+
+        基类默认不支持，子类按需覆盖。UI 层点"发送"按钮时调用本方法，
+        严禁在 send_message/fill_text 内部偷偷按回车。
+        """
+        logger.debug("%s 适配器未实现 confirm_send()", self.NAME)
+        return False
 
     def disconnect(self):
         """断开连接，清理资源。"""

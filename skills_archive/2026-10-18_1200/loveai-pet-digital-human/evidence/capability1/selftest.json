@@ -1,0 +1,22 @@
+{
+  "gpu_name": "NVIDIA GeForce GTX 1050",
+  "fps_mean": 1.21,
+  "fps_p50": 1.19,
+  "fps_p95": 1.28,
+  "vram_mb": 3041.0,
+  "total_frames": 75,
+  "backend": "torch 2.6.0+cu124 fp16",
+  "source_image_size": [
+    2410,
+    1740,
+    3
+  ],
+  "input_size": [
+    256,
+    256
+  ],
+  "crop_size": 512,
+  "frame_render_ms_mean": 827.0,
+  "demo_mp4": "C:\\Users\\87433\\Doubao\\chats\\2026-10-04\\new-chat-28\\LoveAI-v2\\desktop-pet-electron\\digital-human\\local\\out\\demo_d2.mp4",
+  "preview_jpg": "C:\\Users\\87433\\Doubao\\chats\\2026-10-04\\new-chat-28\\LoveAI-v2\\desktop-pet-electron\\digital-human\\local\\out\\preview.jpg"
+}

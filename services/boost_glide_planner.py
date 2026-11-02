@@ -106,6 +106,20 @@ class BoostGlidePlanner:
         # ALG-36 延迟信用分配：动作 trace（实例级，按决策序列累积）
         self._credit_trace: list[dict[str, Any]] = []
 
+        # ---- 2026-10-30 深度优化：全部带默认值，缺省 = 旧行为（向后兼容） ---- #
+        # 1) assign_credit 时间衰减：每早一步权重乘 decay^n；1.0 = 不衰减（旧行为）
+        self.credit_decay = float(cfg.get("credit_decay", 1.0))
+        # 2) trace 长度上限：0 = 不截顶（旧行为，长跑会无限增长）
+        self.trace_cap = int(cfg.get("trace_cap", 0))
+        # 3) 延迟奖励回灌学习率：0.0 = 不学习（旧行为，Q 纯由模型先验推出）
+        self.learn_eta = float(cfg.get("learn_eta", 0.0))
+        # 4) UCB 探索系数：0.0 = 纯 argmax（旧行为）
+        self.ucb_c = float(cfg.get("ucb_c", 0.0))
+        # 运行期学习状态（learn_eta=0 时保持空 dict，不影响旧路径）
+        self._arm_mean: dict[str, float] = {}
+        self._arm_count: dict[str, int] = {}
+        self._decide_t: int = 0
+
     # ---- ALG-36：延迟信用分配（可运行骨架） ---- #
     def recent_trace(self, limit: int = 20) -> list[dict[str, Any]]:
         return list(self._credit_trace[-limit:])
@@ -116,9 +130,19 @@ class BoostGlidePlanner:
 
         delayed_event: {"target": 任务id, "delta": 收益变化, "mainline": bool}
         返回: [{"step": int, "candidate_id": str, "credit": float}, ...]
+
+        2026-10-30 优化（均由 config 开启，缺省=旧行为）：
+          * credit_decay<1.0 时，按"距结果出现的步数"做指数时间衰减——越近的
+            动作拿到越大的信用，不再均匀摊派；
+          * learn_eta>0 时，按归一化信用把延迟 delta 回灌进内部 arm 均值估计，
+            供后续 decide  blend 进 Q（高置信/被反复验证的动作权重更大）。
         """
         target = str(delayed_event.get("target", ""))
         is_main = bool(delayed_event.get("mainline", False))
+        delta = float(delayed_event.get("delta", 0.0) or 0.0)
+        # 结果"现在"出现：取 trace 中最大 step 作为当前时间锚
+        now_step = max((float(r.get("step", -1)) for r in self._credit_trace),
+                       default=-1.0)
         weights: list[dict[str, float]] = []
         for rec in self._credit_trace:
             w = 0.0
@@ -129,12 +153,31 @@ class BoostGlidePlanner:
             if rec.get("candidate_id") == target:
                 w += 0.8                      # 目标任务自身
             if w > 0:
+                # 时间衰减：越早的动作权重越小（decay=1.0 时退化为旧行为）
+                age = max(0.0, now_step - float(rec.get("step", -1)))
+                w *= (self.credit_decay ** age)
                 weights.append({"step": float(rec.get("step", -1)),
                                 "candidate_id": str(rec.get("candidate_id", "")),
                                 "credit": w})
         tot = sum(x["credit"] for x in weights) or 1.0
         for x in weights:
             x["credit"] = round(x["credit"] / tot, 3)
+
+        # 延迟奖励回灌：按归一化信用把延迟 delta 回灌进 arm 均值（仅 learn_eta>0 时生效）
+        # 干净 EWMA：arm_mean[a] <- (1-eta*c)*old + (eta*c)*delta，
+        # delta 为延迟观测到的绝对收益，信用 c 越大回灌越狠。
+        if self.learn_eta > 0.0 and delta != 0.0:
+            for x in weights:
+                aid = x["candidate_id"]
+                c = max(0.0, min(1.0, x["credit"]))
+                old = self._arm_mean.get(aid)
+                if old is None:
+                    self._arm_mean[aid] = delta
+                else:
+                    self._arm_mean[aid] = (
+                        (1.0 - self.learn_eta * c) * old
+                        + self.learn_eta * c * delta
+                    )
         return weights
 
     # ============================================================== #
@@ -282,7 +325,24 @@ class BoostGlidePlanner:
             # 迂回成本惩罚：主动选省时路径（等价0/错峰1/缓冲2/重构1）
             detour_cost = self.detour_cost.get(detour["type"], 0.0) if detour else 0.0
             q -= self.detour_cost_lambda * detour_cost
+            # 修复H3：belief移到Q值计算之后、feats之前，但belief奖励回流到Q值
+            # 原来：算了belief但不参与排序（纯展示）
+            # 现在：belief熵高（不确定性大）时，info_gain高的试探动作给额外奖励
             belief_after = self._update_belief(state, cand, p_eff, gate)
+            # belief奖励项：不确定性越大，试探动作（info_gain高）越值得做
+            belief_entropy = belief_after.entropy if belief_after else 1.0
+            q += belief_entropy * _clip01(cand.info_gain) * 0.5
+
+            # 2026-10-30：延迟奖励学习回灌 + UCB 不确定性探索（默认关闭=旧行为）
+            prior = self._scalarize(cand.reward, weights)
+            if self.learn_eta > 0.0 and cand.id in self._arm_mean:
+                # 观测到的延迟奖励均值对先验的残差，按 eta 平滑 blend 进 Q
+                q += self.learn_eta * (self._arm_mean[cand.id] - prior)
+            if self.ucb_c > 0.0:
+                n_a = max(1, self._arm_count.get(cand.id, 0))
+                explore = self.ucb_c * math.sqrt(
+                    math.log(max(2, self._decide_t)) / n_a)
+                q += explore
 
             # ALG-36 trace：记录该动作的解锁关系，供延迟信用归因
             self._credit_trace.append({
@@ -303,6 +363,21 @@ class BoostGlidePlanner:
                                                    "weights": {k: round(v, 3) for k, v in weights.items()}}),
                 "rationale": rationale, "ready": ready,
             })
+
+        # trace 截顶（trace_cap>0 时；默认 0 = 旧的无限增长）
+        if self.trace_cap > 0 and len(self._credit_trace) > self.trace_cap:
+            self._credit_trace = self._credit_trace[-self.trace_cap:]
+
+        # 选中后登记计数：本轮 argmax 得主 +1（供 UCB 使用）
+        self._decide_t += 1
+        if self.ucb_c > 0 and feats:
+            try:
+                best_fe = max((f for f in feats if f["gate"].passed),
+                              key=lambda f: f["q"])
+                self._arm_count[best_fe["cand"].id] = \
+                    self._arm_count.get(best_fe["cand"].id, 0) + 1
+            except ValueError:
+                pass
         return feats
 
     # ---- 近似转移模型（SMDP option 落地） ---- #

@@ -1,0 +1,10 @@
+﻿=== 第七轮 8 个跨学科机制测试 ===
+
+[49] deterrence: 我不是非你不可
+[50] predator_prey: hold
+[51] in_group: 30/100
+[52] brand_consistent: 1
+[53] ritual: 我们每周五晚上一起吃饭
+[54] legitimacy: 1
+[55] phase_watch(bank=10): near_critical=1
+[56] observer: 你认真的时候真的很迷人

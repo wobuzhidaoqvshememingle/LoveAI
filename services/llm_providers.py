@@ -140,6 +140,8 @@ class OllamaProvider(LLMProvider):
             resp = client.chat.completions.create(
                 model=self.model, messages=messages, max_tokens=120, temperature=0.8,
             )
+            if not resp.choices:
+                return ""
             return (resp.choices[0].message.content or "").strip()
         return await asyncio.to_thread(_call, messages)
 
@@ -166,6 +168,8 @@ class CloudOpenAIProvider(LLMProvider):
         resp = await self._client.chat.completions.create(
             model=self.model, messages=messages, max_tokens=120, temperature=0.8,
         )
+        if not resp.choices:
+            return ""
         return (resp.choices[0].message.content or "").strip()
 
 

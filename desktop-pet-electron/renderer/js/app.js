@@ -15,6 +15,8 @@ import { Atmosphere } from './atmosphere.js';
 import { VoiceInput } from './voice-input.js';
 import { AudioPlayer } from './audio-player.js';
 import { DigitalHumanView } from './dh-view.js';
+import { ttsSay } from './tts.js';                       // 2026-10-27 恢复 TTS 抽象层兜底（merge 丢失后重接）
+import { generateTone as memoryTone } from './memory_continuity.js';  // 2026-10-27 恢复记忆连续性层
 
 /* ==================== 全局状态 ==================== */
 let app = null;            // PIXI.Application
@@ -39,11 +41,21 @@ let _voiceBallSetState = null;  // 语音球状态设置函数（boot 内赋值�
 // 实时数字人（可勾选模块，默认 off=2D）
 let dhView = null;          // DigitalHumanView 实例
 
-// 沉浸式元素提升到模块级，供 handleStateChange / handleWsMessage 使用
-let isImmersive = false;
+// B-22：cloud 数字人生成排队——ai_speak 连续到达时，避免每次都 spawn 一个 client.py 进程
+let _dhBusy = false;
+const _dhQueue = [];
+
+// P0-4：沉浸式模式已永久砍掉（与桌宠定位冲突）。voiceBall 保留（voice-input 录音状态指示灯，默认 hidden）。
 let voiceBall = null;
-let subtitleText = null;
-let immersiveStatus = null;
+
+// ===== P0-1/P0-6 点击穿透命中测试 =====
+let _lastMouseX = -1, _lastMouseY = -1;   // 最近一次光标窗口内坐标（force 解除后重判用）
+let _mouseInside = false;                   // 光标是否在角色可见包围盒内
+let _forceInteractive = false;             // 设置面板打开 / 拖拽期间强制窗口可交互
+let _dragActive = false;
+let _ctState = null;                        // 去重：null=未知, true=整窗穿透, false=可交互
+// ===== P1-5 贴边停靠 =====
+let _dockedSide = null;                     // null | 'left' | 'right'
 
 // 说话口型状态
 let speakingMouthT = 0;       // 说话时嘴巴相位
@@ -75,9 +87,10 @@ async function boot() {
   }
 
   // 3. 初始化 PixiJS（透明背景）
-  // 角落模式 400x600；沉浸式模式下会由 resize 重新铺满窗口
+  // P0-2：画布尺寸跟随主进程小窗（默认 280x380），不再硬编码 400x600
   const stageEl = document.getElementById('stage');
-  const CORNER_W = 400, CORNER_H = 600;
+  const CORNER_W = window.innerWidth || 280;
+  const CORNER_H = window.innerHeight || 380;
   app = new PIXI.Application({
     width: CORNER_W,
     height: CORNER_H,
@@ -90,9 +103,14 @@ async function boot() {
   });
   stageEl.appendChild(app.view);
 
+  // P0-3/P1-6：漂浮半透明感——写在 #stage 容器上（不用窗口级 setOpacity，避免透明窗口黑边）
+  const savedOpacity = (settings.window && typeof settings.window.opacity === 'number')
+    ? settings.window.opacity : 0.95;
+  stageEl.style.opacity = String(savedOpacity);
+
   // 4. 初始化各子系统
   stateMachine = new StateMachine();
-  bubble = new Bubble(document.getElementById('bubble'));
+  bubble = new Bubble(document.getElementById('bubble'), { getAnchorRect: getCharacterHeadAnchor });
   emotion = new EmotionSystem(settings.behavior || {});
   relationshipTagEl = document.getElementById('relationship-tag');
 
@@ -112,7 +130,9 @@ async function boot() {
   if (savedScale !== 1.0) character.setScale(savedScale);
 
   // 应用启动时的设置：窗口置顶
-  if (settings.alwaysOnTop && window.petAPI && typeof window.petAPI.setAlwaysOnTop === 'function') {
+  // B-20：真值在 settings.window.alwaysOnTop，兼容顶层旧键，默认 true
+  const alwaysOnTop = settings.window?.alwaysOnTop ?? settings.alwaysOnTop ?? true;
+  if (alwaysOnTop && window.petAPI && typeof window.petAPI.setAlwaysOnTop === 'function') {
     window.petAPI.setAlwaysOnTop(true);
   }
 
@@ -127,9 +147,17 @@ async function boot() {
     onTap: () => {
       if (stateMachine.getState() === PetState.IDLE) character.pulse(0.06);
     },
-    // R3.3-76：拖动结束 -> 读窗口最新坐标 -> 上行共享配置（双端一致）
+    // P0-1：按下角色开始拖拽 → 强制窗口可交互（拖拽过程中光标移出角色也不切穿透）
+    onDragStart: () => {
+      _dragActive = true;
+      _applyClickThrough(false);
+    },
+    // R3.3-76：拖动结束 -> 上行窗口坐标 + P1-5 贴边停靠 + 解除拖拽锁后重判穿透
     onDragEnd: () => {
       uplinkWindowPosition();
+      doEdgeDock().then(() => {
+        setTimeout(() => _refreshHitState(_lastMouseX, _lastMouseY), 60);
+      });
     },
   });
 
@@ -140,6 +168,15 @@ async function boot() {
     onSettingChange: handleSettingChange,
     onReload: () => window.location.reload(),
   });
+  // P0-1：面板打开期间强制可交互（否则面板本身被穿透点不到）；关闭后按命中框重判
+  const _spShowOrig = settingsPanel.show.bind(settingsPanel);
+  settingsPanel.show = () => { _forceInteractive = true; _applyClickThrough(false); _spShowOrig(); };
+  const _spHideOrig = settingsPanel.hide.bind(settingsPanel);
+  settingsPanel.hide = () => {
+    _spHideOrig();
+    _forceInteractive = false;
+    setTimeout(() => _refreshHitState(_lastMouseX, _lastMouseY), 60);
+  };
 
   // 6. WebSocket（连不上也不阻塞）
   wsClient = new WsClient({
@@ -153,6 +190,10 @@ async function boot() {
           ? window.petAPI.getVersion() : '0.0.0';
         wsClient.sendHello(v);
       }
+    },
+    // B-23：断连时 send 被丢弃 → 气泡提示一次（节流由 ws-client 内部控制）
+    onDropWhenDisconnected: () => {
+      if (bubble) bubble.show('未连接主程序，请先启动 LoveAI 主程序', 3000);
     },
   });
   wsClient.connect();
@@ -174,66 +215,16 @@ async function boot() {
     });
   }
 
-  // 9.5 沉浸式模式
-  const immersivePortrait = document.getElementById('immersive-portrait');
-  voiceBall = document.getElementById('voice-ball');
-  const subtitleBar = document.getElementById('subtitle-bar');
-  subtitleText = document.getElementById('subtitle-text');
-  const exitBtn = document.getElementById('exit-immersive');
-  immersiveStatus = document.getElementById('immersive-status');
-
-  function setImmersive(on) {
-    isImmersive = on;
-    document.body.classList.toggle('immersive-mode', on);
-    document.body.classList.toggle('corner-mode', !on);
-    immersivePortrait.classList.toggle('hidden', !on);
-    voiceBall.classList.toggle('hidden', !on);
-    subtitleBar.classList.toggle('hidden', !on);
-    exitBtn.classList.toggle('hidden', !on);
-    immersiveStatus.classList.toggle('hidden', !on);
-    if (window.petAPI && window.petAPI.setImmersive) {
-      window.petAPI.setImmersive(on);
-    }
-    // 等主进程把窗口尺寸改完后，重设 PIXI 画布大小并重新适配模型
-    setTimeout(() => {
-      if (!app) return;
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      app.renderer.resize(w, h);
-      stageEl.style.width = w + 'px';
-      stageEl.style.height = h + 'px';
-      if (atmosphere) atmosphere.resize(w, h);
-      if (character) {
-        if (on) {
-          // 沉浸式：模型放大到 ~85% 视口高度，偏右显示（左侧留给语音球）
-          // bottomMargin 80 给底部字幕条留空间
-          character.setViewport(w, h, { alignX: 'right', bottomMargin: 80 });
-        } else {
-          // 角落模式
-          character.setViewport(CORNER_W, CORNER_H, { alignX: 'center', bottomMargin: 10 });
-        }
-      }
-    }, 120);
-  }
-
-  // 退出按钮
-  exitBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    setImmersive(false);
-  });
-
-  // 主进程通知沉浸式变化（托盘菜单触发）
-  if (window.petAPI && window.petAPI.onImmersiveChanged) {
-    window.petAPI.onImmersiveChanged((on) => {
-      if (on !== isImmersive) setImmersive(on);
+  // 9.1 B-34：主进程首次放行麦克风权限时弹一次 toast（3s 后自动消失，复用 Bubble）
+  if (window.petAPI && typeof window.petAPI.onMicToast === 'function') {
+    window.petAPI.onMicToast((info) => {
+      if (bubble && info && info.message) bubble.show(info.message, 3000);
     });
   }
 
-  // 双击切换沉浸式模式
-  let lastClickTime = 0;
-  document.getElementById('stage').addEventListener('dblclick', () => {
-    setImmersive(!isImmersive);
-  });
+  // 9.5 P0-4：沉浸式模式已永久砍掉（DOM 元素已从 index.html 删除）。
+  // 仅保留 voiceBall 作为录音状态指示灯（默认 hidden），录音入口为长按画布 500ms。
+  voiceBall = document.getElementById('voice-ball');
 
   // 9.7 语音输入 + AI 语音播放（本任务核心）
   // 语音球状态样式切换：idle / recording / processing / speaking
@@ -253,7 +244,6 @@ async function boot() {
         stateMachine.setState(PetState.IDLE);
       }
       voiceBallSetState('idle');
-      if (immersiveStatus) immersiveStatus.textContent = '正在聆听...';
     },
     // 数字人模式：把 audio-player 算好的同一个 RMS 振幅转发给本地驱动 WS
     // （不另起第二套 TTS/音频分析链路）
@@ -278,18 +268,14 @@ async function boot() {
       // 仅键盘降级路径会走到这里；真录音由后端转写后经 asr_result 回显
       const who = source === 'voice' ? '你说' : '你输入';
       bubble.show(who + '：' + text, 3500);
-      if (isImmersive && subtitleText) subtitleText.textContent = who + '：' + text;
       wsClient.send({ event: 'user_text', text });
       voiceBallSetState('processing');
-      if (immersiveStatus) immersiveStatus.textContent = '思考中...';
     },
     onStateChange: (st) => {
       voiceBallSetState(st === 'recording' ? 'recording' : 'idle');
-      if (immersiveStatus) immersiveStatus.textContent = st === 'recording' ? '正在聆听...' : '正在聆听...';
     },
     onUnsupported: () => {
       console.warn('[app] 麦克风不可用，已降级为 prompt 键盘输入');
-      if (immersiveStatus) immersiveStatus.textContent = '（点我输入文字）';
     },
   });
 
@@ -297,6 +283,40 @@ async function boot() {
   voiceBall.addEventListener('click', (e) => {
     e.stopPropagation();
     voiceInput.start();
+  });
+
+  // B-21：角落模式下语音球 hidden（唯一录音入口点不到）。
+  // 方案：在角落模式下，长按桌宠画布 500ms 触发 voiceInput.start()（toggle → 开始录音）；
+  // mouseup 时若已触发则再调一次 start() toggle 回 stop。
+  // 拖动意图（按下后移动 >5px）自动取消长按，避免拖拽时误触录音。
+  const stageLongPressEl = document.getElementById('stage');
+  let lpTimer = null;
+  let lpFired = false;
+  let lpStartX = 0, lpStartY = 0;
+  stageLongPressEl.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    lpFired = false;
+    lpStartX = e.clientX; lpStartY = e.clientY;
+    lpTimer = setTimeout(() => {
+      lpTimer = null;
+      lpFired = true;
+      if (voiceInput) voiceInput.start();
+      if (bubble) bubble.show('录音中…松开结束', 1500);
+    }, 500);
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!lpTimer) return;
+    const dx = Math.abs(e.clientX - lpStartX);
+    const dy = Math.abs(e.clientY - lpStartY);
+    if (dx > 5 || dy > 5) { clearTimeout(lpTimer); lpTimer = null; }
+  });
+  window.addEventListener('mouseup', () => {
+    if (lpTimer) { clearTimeout(lpTimer); lpTimer = null; return; }
+    // 长按已触发 → mouseup 时 toggle 停止录音
+    if (lpFired) {
+      lpFired = false;
+      if (voiceInput) voiceInput.start();
+    }
   });
 
   // 9.6 连续帧动画（R3.3-82）：
@@ -340,7 +360,7 @@ async function boot() {
       if (idleTimer > 60 && !stateMachine._sleeping) {
         stateMachine._sleeping = true;
         stateMachine.setState(PetState.SLEEPING);
-        bubble.show('Zzz...', 999999); // 睡眠气泡持续显示
+        bubble.show('盯着呢，你先忙', 999999); // 睡眠气泡持续显示
       }
     } else if (curState === PetState.SLEEPING) {
       // 睡眠状态下的呼吸更慢
@@ -375,15 +395,28 @@ async function boot() {
     const w = window.innerWidth;
     const h = window.innerHeight;
     app.renderer.resize(w, h);
-    stageEl.style.width = w + 'px';
-    stageEl.style.height = h + 'px';
     if (atmosphere) atmosphere.resize(w, h);
     if (character) {
-      if (isImmersive) {
-        character.setViewport(w, h, { alignX: 'right', bottomMargin: 80 });
-      } else {
-        character.setViewport(CORNER_W, CORNER_H, { alignX: 'center', bottomMargin: 10 });
-      }
+      character.setViewport(w, h, { alignX: 'center', bottomMargin: 10 });
+    }
+  });
+
+  // ===== P0-1/P0-6：点击穿透命中测试 =====
+  // 主进程 setIgnoreMouseEvents(true, {forward:true}) 下，穿透状态 mousemove 仍派发到渲染层。
+  // 光标在角色包围盒内 → setClickThrough(false)（可交互，能拖/能点）；
+  // 光标在透明空白处 → setClickThrough(true)（穿透到桌面图标）。
+  window.addEventListener('mousemove', (e) => {
+    _lastMouseX = e.clientX;
+    _lastMouseY = e.clientY;
+    _refreshHitState(e.clientX, e.clientY);
+  });
+
+  // ===== P0-5：右键菜单（设置面板内右键不拦截，避免影响面板原生行为） =====
+  document.addEventListener('contextmenu', (e) => {
+    if (settingsPanel && settingsPanel.isVisible() && settingsPanel._el.contains(e.target)) return;
+    e.preventDefault();
+    if (window.petAPI && typeof window.petAPI.showContextMenu === 'function') {
+      window.petAPI.showContextMenu(e.screenX, e.screenY);
     }
   });
 
@@ -466,7 +499,9 @@ async function loadCharacterConfig() {
     if (!resp.ok) throw new Error('http ' + resp.status);
     const all = await resp.json();
     // 优先用 settings 里指定的角色
-    const curId = (settings && settings.currentCharacter) || all.current || (all.characters && all.characters[0].id);
+    // 键名对齐：设置面板与默认值写入的是 pet.currentModel，读取必须用同一键
+    // （原实现只读顶层 currentCharacter，永远取不到 → 一直回落 all.current 的静图）
+    const curId = (settings && (settings.currentCharacter || (settings.pet && settings.pet.currentModel))) || all.current || (all.characters && all.characters[0].id);
     const found = (all.characters || []).find(c => c.id === curId) || all.characters[0];
     return found;
   } catch (e) {
@@ -494,19 +529,16 @@ function handleStateChange(oldS, newS, params = {}) {
       character.setExpression('idle');
       character.setRotation(0);
       voiceBall.classList.remove('speaking');
-      if (immersiveStatus) immersiveStatus.textContent = '正在聆听...';
       break;
     case PetState.THINKING:
       character.setExpression('thinking');
       voiceBall.classList.remove('speaking');
-      if (immersiveStatus) immersiveStatus.textContent = '思考中...';
       break;
     case PetState.SPEAKING:
       character.setExpression('idle');
       speakingMouthT = 0;
       mouthPatternTimer = 0;
       voiceBall.classList.add('speaking');
-      if (immersiveStatus) immersiveStatus.textContent = '正在说话...';
       break;
     case PetState.HAPPY:
       character.setExpression('happy');
@@ -536,7 +568,6 @@ function handleWsMessage(type, data) {
       stateMachine.setState(PetState.THINKING);
       if (data.text) {
         bubble.show(data.text, 3000);
-        if (isImmersive && subtitleText) subtitleText.textContent = data.text;
       } else {
         bubble.show('...');
       }
@@ -547,7 +578,6 @@ function handleWsMessage(type, data) {
       stateMachine.setState(PetState.SPEAKING);
       if (data.text) {
         bubble.show(data.text, 4000);
-        if (isImmersive && subtitleText) subtitleText.textContent = data.text;
       }
       // 说话时附带情绪
       if (data.emotion) {
@@ -601,29 +631,32 @@ function handleWsMessage(type, data) {
       const text = data.text || '';
       if (text) {
         bubble.show(text, 60000); // 长时间显示，音频结束后由 onEnded 回到 idle
-        if (isImmersive && subtitleText) subtitleText.textContent = text;
       }
       if (data.emotion) applyEmotion(data.emotion);
-      if (immersiveStatus) immersiveStatus.textContent = '正在说话...';
       // 播放音频（没有 audio_url 也不报错，纯文字）
       if (audioPlayer) {
         audioPlayer.play(data.audio_url);
       }
+      // 记忆连续性层：按好感度+记忆关键点反推当下语气（仅打日志，不改 bubble 文字）
+      try {
+        const mc = memoryTone({
+          affinity: data.affinity ?? 50,
+          keyPoints: data.memory_keys ?? [],
+        });
+        console.log('[memory_continuity]', mc.final_prompt);
+      } catch (e) { console.warn('[mc]', e); }
+      // TTS 抽象层兜底：后端没返 audio_url 时走占位/未来 BreezeTTS2 真引擎
+      if (!data.audio_url && text) {
+        ttsSay(text, data.emotion || 'normal', audioPlayer).catch(e => console.warn('[tts]', e));
+      }
       _voiceBallSetState && _voiceBallSetState(data.audio_url ? 'speaking' : 'idle');
 
       // cloud 数字人模式：主进程 spawn client.py 生成；失败 fail-closed 回落 2D（不阻塞正常播放）
+      // B-22：加排队，busy 时入队，前一句 exit 后再 spawn 下一句，避免并发 N 个 python 进程
       if (data.audio_url && dhView && dhView.mode === 'cloud'
           && window.petAPI && typeof window.petAPI.dhCloudGenerate === 'function') {
-        window.petAPI.dhCloudGenerate(data.audio_url).then((r) => {
-          if (!r || !r.ok) {
-            console.warn('[dh] cloud 生成失败，保持 2D 口型:', r && r.reason);
-            bubble.show('（数字人生成失败，已切回 2D）', 2500);
-          } else {
-            console.log('[dh] cloud 生成完成:', r);
-          }
-        }).catch((e) => {
-          console.warn('[dh] cloud 调用异常:', e);
-        });
+        _dhQueue.push({ audioUrl: data.audio_url });
+        _dhProcessQueue();
       }
       break;
     }
@@ -633,7 +666,6 @@ function handleWsMessage(type, data) {
       const t = data.text || '';
       if (t) {
         bubble.show('你说：' + t, 3500);
-        if (isImmersive && subtitleText) subtitleText.textContent = '你说：' + t;
       }
       break;
     }
@@ -642,8 +674,6 @@ function handleWsMessage(type, data) {
     case 'ai_thinking': {
       stateMachine.setState(PetState.THINKING);
       bubble.show(data.text || '...', 999999);
-      if (isImmersive && subtitleText) subtitleText.textContent = data.text || '...';
-      if (immersiveStatus) immersiveStatus.textContent = '思考中...';
       _voiceBallSetState && _voiceBallSetState('processing');
       break;
     }
@@ -652,12 +682,6 @@ function handleWsMessage(type, data) {
     case 'speech_state': {
       const st = data.state || 'idle';
       _voiceBallSetState && _voiceBallSetState(st);
-      if (immersiveStatus) {
-        immersiveStatus.textContent =
-          st === 'recording' ? '正在聆听...' :
-          st === 'processing' ? '思考中...' :
-          st === 'speaking' ? '正在说话...' : '正在聆听...';
-      }
       break;
     }
 
@@ -677,9 +701,31 @@ function handleWsMessage(type, data) {
   }
 }
 
+/**
+ * B-22：cloud 数字人生成队列消费。
+ * busy 时跳过；取队首一条 spawn client.py，结束后再取下一条，避免并发多进程。
+ */
+function _dhProcessQueue() {
+  if (_dhBusy || _dhQueue.length === 0) return;
+  const item = _dhQueue.shift();
+  _dhBusy = true;
+  window.petAPI.dhCloudGenerate(item.audioUrl).then((r) => {
+    if (!r || !r.ok) {
+      console.warn('[dh] cloud 生成失败，保持 2D 口型:', r && r.reason);
+      if (bubble) bubble.show('（数字人生成失败，已切回 2D）', 2500);
+    } else {
+      console.log('[dh] cloud 生成完成:', r);
+    }
+  }).catch((e) => {
+    console.warn('[dh] cloud 调用异常:', e);
+  }).finally(() => {
+    _dhBusy = false;
+    _dhProcessQueue();
+  });
+}
+
 /** 根据情绪字符串切换表情 */
-function applyEmotion(emotionStr) {
-  switch (emotionStr) {
+function applyEmotion(emotionStr) {  switch (emotionStr) {
     case 'happy':
       stateMachine.setState(PetState.HAPPY);
       character.setExpression('happy');
@@ -712,8 +758,8 @@ function applyEmotion(emotionStr) {
  *   忠诚上涨（反制线）→ 克制的低头颔首 + 顺从/服从式短句；
  *   好感上涨（引导线）→ 既有 HAPPY 撒欢姿态 + 亲昵/靠近式短句。
  */
-const LOYALTY_RISE_LINES = ['主人说得对，我听你的', '嗯，都按你说的来', '我乖乖照做，不闹脾气'];
-const AFFECTION_RISE_LINES = ['想再靠近你一点', '和你待在一起好开心', '悄悄蹭过来啦'];
+const LOYALTY_RISE_LINES = ['嗯，这步走得稳', '没毛病，就这么办', '这波操作对路'];
+const AFFECTION_RISE_LINES = ['看，有戏吧？', '这步踩对了，她松动了', '我就说嘛，慢慢来'];
 
 /** 忠诚度上涨：顺从姿态——安静 IDLE + 小幅颔首低头，不撒欢 */
 function feedbackLoyaltyRise() {
@@ -726,7 +772,6 @@ function feedbackLoyaltyRise() {
   setTimeout(() => { try { character.setRotation(0); } catch (e) { /* noop */ } }, 220);
   const line = LOYALTY_RISE_LINES[Math.floor(Math.random() * LOYALTY_RISE_LINES.length)];
   bubble.show(line, 2600);
-  if (isImmersive && subtitleText) subtitleText.textContent = line;
 }
 
 /** 好感度上涨：亲昵姿态——走既有 HAPPY 状态（Q弹 pulse 由 handleStateChange 触发） */
@@ -736,13 +781,12 @@ function feedbackAffectionRise() {
   character.setExpression('happy');
   const line = AFFECTION_RISE_LINES[Math.floor(Math.random() * AFFECTION_RISE_LINES.length)];
   bubble.show(line, 2600);
-  if (isImmersive && subtitleText) subtitleText.textContent = line;
 }
 
 /** 显示关系阶段标签，3秒后淡出 */
 function showRelationshipTag(stage) {
   if (!relationshipTagEl) return;
-  relationshipTagEl.textContent = '💕 ' + stage;
+  relationshipTagEl.textContent = stage;
   relationshipTagEl.classList.remove('hidden', 'fading');
   // 触发重排重启动画
   void relationshipTagEl.offsetWidth;
@@ -790,6 +834,12 @@ function handleSettingChange(key, value) {
         window.petAPI.setAlwaysOnTop(value);
       }
       break;
+    case 'window.opacity': {
+      // P0-3/P1-6：透明度写到 #stage 容器，不碰窗口级 setOpacity（避免黑边）
+      const st = document.getElementById('stage');
+      if (st) st.style.opacity = String(value);
+      break;
+    }
     // volume / autoLaunch / currentCharacter 由主进程或页面重载处理
   }
 
@@ -810,24 +860,146 @@ async function uplinkWindowPosition() {
   }
 }
 
+/* ==================== P0-1/P0-6 点击穿透命中测试 ==================== */
+
+/** 气泡锚点：角色头顶正上方 8px，水平居中（clamp 在窗口内，防止飞出） */
+function getCharacterHeadAnchor() {
+  if (!character || !character.view) return null;
+  try {
+    const b = character.view.getBounds();
+    const halfBubble = 130; // .bubble max-width 260 / 2
+    const cx = Math.min(Math.max(b.x + b.width / 2, halfBubble + 4), window.innerWidth - halfBubble - 4);
+    const top = Math.max(4, b.y - 8);
+    return { cx, top };
+  } catch (e) { return null; }
+}
+
+/** 命中测试：光标(clientX/clientY)是否落在角色可见包围盒内（外扩 10px padding，不做逐像素 alpha） */
+function _hitTestCharacter(cx, cy) {
+  if (!character || !character.view) return false;
+  try {
+    const b = character.view.getBounds();
+    const pad = 10;
+    return cx >= b.x - pad && cx <= b.x + b.width + pad &&
+           cy >= b.y - pad && cy <= b.y + b.height + pad;
+  } catch (e) { return false; }
+}
+
+/** 去重后调用主进程 setClickThrough：true=整窗穿透（点得到桌面图标），false=窗口可交互 */
+function _applyClickThrough(passthrough) {
+  if (_ctState === passthrough) return;
+  _ctState = passthrough;
+  if (window.petAPI && typeof window.petAPI.setClickThrough === 'function') {
+    try { window.petAPI.setClickThrough(passthrough); } catch (e) {}
+  }
+}
+
+/** 每次 mousemove 评估：停靠态先检测弹出；否则按 force / 命中框 决定穿透 */
+function _refreshHitState(cx, cy) {
+  if (_dockedSide === 'left') {
+    // 停靠左边：窗口左移，屏幕上只露右边缘 40px（对应窗口内 x ∈ [w-40, w]）
+    if (cx >= window.innerWidth - 40) _undock();
+    return;
+  }
+  if (_dockedSide === 'right') {
+    // 停靠右边：窗口右移，屏幕上只露左边缘 40px（对应窗口内 x ∈ [0, 40]）
+    if (cx <= 40) _undock();
+    return;
+  }
+  if (_forceInteractive || _dragActive) { _applyClickThrough(false); return; }
+  _mouseInside = _hitTestCharacter(cx, cy);
+  _applyClickThrough(!_mouseInside); // 在角色上→可交互；在空白→穿透
+}
+
+/* ==================== P1-5 贴边停靠 ==================== */
+
+/** 拖拽结束后：窗口贴左/右边缘 20px 内 → 吸附，只露出 40px 侧边条 */
+async function doEdgeDock() {
+  if (!window.petAPI || typeof window.petAPI.getWindowPosition !== 'function') return;
+  try {
+    const [x, y] = await window.petAPI.getWindowPosition();
+    const w = window.innerWidth;
+    const availW = window.screen.availWidth;
+    const THRESH = 20, REVEAL = 40;
+    if (x <= THRESH) {
+      window.petAPI.setWindowPosition(-(w - REVEAL), y); // 左边吸：窗口左移，露 40px
+      _dockedSide = 'left';
+      _applyClickThrough(true);
+    } else if ((x + w) >= (availW - THRESH)) {
+      window.petAPI.setWindowPosition(availW - REVEAL, y); // 右边吸：窗口右移，露 40px
+      _dockedSide = 'right';
+      _applyClickThrough(true);
+    } else {
+      _dockedSide = null;
+    }
+  } catch (e) { /* 停靠失败静默 */ }
+}
+
+/** 光标进入露出的 40px 条带 → 弹出完整窗口 */
+async function _undock() {
+  if (!window.petAPI || typeof window.petAPI.getWindowPosition !== 'function') return;
+  try {
+    const [x, y] = await window.petAPI.getWindowPosition();
+    const w = window.innerWidth;
+    if (_dockedSide === 'left') {
+      window.petAPI.setWindowPosition(0, y);
+    } else if (_dockedSide === 'right') {
+      window.petAPI.setWindowPosition(window.screen.availWidth - w, y);
+    }
+  } catch (e) { /* 弹出失败静默 */ }
+  _dockedSide = null;
+  _applyClickThrough(false);
+}
+
 /* ==================== 托盘命令 ==================== */
+
+/**
+ * B-04：托盘"切换角色"实际切换逻辑。
+ * 读 config/characters.json，按当前 id 找下一个（循环），写回 settings，reload 页面加载新模型。
+ */
+async function switchNextCharacter() {
+  try {
+    const resp = await fetch('../config/characters.json');
+    if (!resp.ok) throw new Error('http ' + resp.status);
+    const all = await resp.json();
+    const list = (all && all.characters) || [];
+    if (list.length < 2) {
+      if (bubble) bubble.show('没有其他角色了', 1500);
+      return;
+    }
+    const curId = (settings && ((settings.pet && settings.pet.currentModel) || settings.currentCharacter))
+               || all.current || list[0].id;
+    const idx = list.findIndex((c) => c.id === curId);
+    const next = list[(idx + 1 + list.length) % list.length];
+    // 写回设置：嵌套真键 + 顶层旧键（双写兼容旧读路径与白名单）
+    if (window.petAPI && typeof window.petAPI.setSetting === 'function') {
+      try { window.petAPI.setSetting('pet.currentModel', next.id); } catch (e) {}
+      try { window.petAPI.setSetting('currentCharacter', next.id); } catch (e) {}
+    }
+    if (bubble) bubble.show('切换到：' + (next.name || next.id), 2000);
+    setTimeout(() => window.location.reload(), 450);
+  } catch (e) {
+    console.warn('[tray] 切换角色失败:', e);
+    if (bubble) bubble.show('切换角色失败', 1500);
+  }
+}
+
 function handleTrayCommand(cmd) {
   switch (cmd) {
     case 'toggle-settings':
       if (settingsPanel) {
-        if (settingsPanel.isVisible()) {
-          settingsPanel.hide();
-        } else {
-          settingsPanel.show();
-        }
+        // show/hide 已被包装：打开时强制可交互，关闭后按命中框重判穿透
+        if (settingsPanel.isVisible()) settingsPanel.hide();
+        else settingsPanel.show();
       }
       break;
     case 'toggle-immersive':
-      setImmersive(!isImmersive);
+      // P0-4：沉浸式已砍，no-op
+      console.warn('[tray] toggle-immersive 已废弃');
       break;
     case 'next-character':
-      // 由主进程处理角色切换
-      console.log('[tray] 切换角色（由主进程处理）');
+      // B-04：托盘"切换角色"实际切换——读 characters.json，切到下一个 id，写回 settings 后 reload
+      switchNextCharacter();
       break;
     case 'quit':
       wsClient && wsClient.disconnect();

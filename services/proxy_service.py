@@ -122,7 +122,7 @@ class ProxyService:
                         nodes.append({'url': line[:50] + '...'})
                 self.config.set('proxy.subscribe_url', url)
                 return {'ok': True, 'nodes': nodes, 'count': len(nodes)}
-            except:
+            except ValueError:
                 pass
 
             return {'ok': False, 'error': '无法解析订阅格式'}
@@ -184,5 +184,5 @@ class ProxyService:
             value, _ = winreg.QueryValueEx(key, 'ProxyEnable')
             winreg.CloseKey(key)
             return value == 1
-        except:
+        except OSError:
             return False

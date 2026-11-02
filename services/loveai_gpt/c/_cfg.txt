@@ -1,0 +1,17 @@
+﻿=== config 体系加载测试 ===
+  OK: config/loveai_style.md (255 bytes, head: # LoveAI 文风定义
+【自定义】
+
+#...)
+  OK: config/anti_ai_rules.md (255 bytes, head: # LoveAI 禁用规则
+【自定义】
+
+#...)
+  OK: config/core/character_profile.md (230 bytes, head: # 角色画像（锁定）
+【自定义�...)
+  OK: config/core/relationship_boundary.md (255 bytes, head: # 关系边界（锁定）
+【自定义�...)
+  OK: config/core/trigger_conditions.md (225 bytes, head: # 反制线触发条件（锁定）
+【�...)
+
+5/5 文件加载成功

@@ -1,0 +1,42 @@
+======================================================================
+通路6：wechat_auto_importer 多方法装配盘点
+======================================================================
+
+[Step1] 逐个真实构造 5.1b 的 10 个服务（与 application.py:600-625 同源）
+  OK   wechat_vision_monitor        <- services.wechat_vision_monitor.WechatVisionMonitor
+  OK   wechat_cache_reader          <- services.wechat_cache_reader.WechatCacheReader
+  OK   wechat_system_reader         <- services.wechat_system_reader.WechatSystemReader
+  OK   wechat_config_parser         <- services.wechat_config_parser.WechatConfigParser
+  OK   wechat_mobile_reader         <- services.wechat_mobile_reader.WechatMobileReader
+  OK   wechat_advanced_reader       <- services.wechat_advanced_reader.WechatAdvancedReader
+  OK   wechat_db_decryptor          <- tools.wechat_db_decryptor.WechatDbDecryptor
+  OK   wechat_memory_dumper         <- tools.wechat_memory_dumper.WechatMemoryDumper
+  OK   wechat_auto_importer         <- WechatAutoImporter(extractor,reader)
+  OK   wechat_access_manager        <- WechatAccessManager()
+
+[Step2] register_all_methods(auto_importer, services) 真实调用
+  返回注册数 n = 7
+  METHODS_40 目录总量 = 40（目录≠实际注册数）
+  auto_importer._methods 实际键数 = 7
+  分类分布: {"A": ["A01_self_decrypt", "A02_memory_dump"], "B": ["B01_screenshot_ocr"], "C": ["C01_image"], "D": ["D01_clip_history"], "E": ["E01_backup"], "F": ["F01_hook"]}
+
+[Step3] 逐个真实运行 availability_check()（已先读源码确认全部为只读检测，无副作用）
+  A01_self_decrypt       cat=A available=True reason=解密链路就位：引擎=sqlcipher3，本地1个.db，微信pid=7964在跑（key需run_full_pipeline实取）
+  A02_memory_dump        cat=A available=True reason=微信pid=7964在跑，OpenProcess(vm_read)成功（管理员=False, SeDebug=False）；可只读内存dump
+  B01_screenshot_ocr     cat=B available=True reason=微信窗口已找到
+  C01_image              cat=C available=True reason=
+  D01_clip_history       cat=D available=True reason=
+  E01_backup             cat=E available=False reason=未检测到 adb 设备（adb 已就绪，但手机未连/未授权/USB调试未开）
+  F01_hook               cat=F available=False reason=F类方法有封号风险，需用户确认后启用
+
+[Step4] 汇总
+  注册总数 = 7
+  真实可用数 = 5 : ['A01_self_decrypt', 'A02_memory_dump', 'B01_screenshot_ocr', 'C01_image', 'D01_clip_history']
+  不可用数   = 2 : ['E01_backup', 'F01_hook']
+  跳过后     = 0 : []
+
+DETAIL_UNAVAILABLE:
+    ('E01_backup', 'E', '未检测到 adb 设备（adb 已就绪，但手机未连/未授权/USB调试未开）', 'WechatMobileReader')
+    ('F01_hook', 'F', 'F类方法有封号风险，需用户确认后启用', 'WechatAdvancedReader')
+
+[完成]

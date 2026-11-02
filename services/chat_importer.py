@@ -50,6 +50,67 @@ _OCCUPATION_PATTERNS = [
     re.compile(r"我是([\u4e00-\u9fa5]{1,8}?(?:师|员|工程师|经理|医生|老师|护士|会计|律师|设计师|程序员|运营|编辑|记者|警察|军人|公务员))"),
 ]
 
+# ------------------------------------------------------------------ #
+# r1 (2026-11-03): 隐式职业信号（保守召回，防误报）
+# 原则：
+#   - 只在 received（对方自述）里找；显式模式全部 miss 后才启用。
+#   - 必须是"我"自述；排除第三人称（我爸/我妈/他/她/客户/老师…）。
+#   - 排除问句、排除孤立碎片（"上班呗"/"要上班"这种无机构/无身份的泛词）。
+#   - 工作作息词（加班/开会/出差/打卡/同事/领导/老板/客户/项目/工资）
+#     仅作邻近增强，不单独判职业。
+# ------------------------------------------------------------------ #
+
+# 学生/在校自述（高置信：直接自报身份）
+_STUDENT_SELF_PATTERNS = [
+    re.compile(r"我在(上学|上课|读书|自习|考研|考公|考编|专升本|专插本)"),
+    re.compile(r"我是(?:一|个|名)?(学生|大学生|本科生|专科生|研究生|博士生|应届生)"),
+    re.compile(r"我(?:的)?(?:专升本|专插本|考研)(?:是|在|要|准备|网)"),
+]
+
+# 职场隐式自述（必须抓到具体机构/职业名词；不抓泛词）
+_IMPLICIT_WORK_PATTERNS = [
+    re.compile(r"我在([\u4e00-\u9fa5A-Za-z]{2,15}?)(?:公司|单位|工厂|厂|集团|机构|医院|学校|律所|事务所)(?:上班|工作|干活)"),
+    re.compile(r"我干([\u4e00-\u9fa5]{2,10}?)(?:这行|这一行)"),
+    re.compile(r"做([\u4e00-\u9fa5]{2,10}?)(?:这行|这一行)(?:的)?"),
+    re.compile(r"职业是([\u4e00-\u9fa5]{2,15})"),
+]
+
+# 句子里出现这些词时，命中值大概率不是"她"的职业（第三人称/他人指代）
+_OCC_EXCLUDE_WORDS = (
+    "我爸", "我妈", "我弟", "我姐", "我哥", "我妹", "我爷", "我奶",
+    "我老公", "我对象", "我朋友", "我同学", "他", "她", "他们", "她们",
+    "客户", "老师", "医生", "老板", "领导", "同事",
+)
+
+# 工作作息辅助词（仅用于邻近增强，不单独判职业）
+_WORK_SCENE_WORDS = (
+    "加班", "开会", "出差", "打卡", "同事", "领导", "老板", "客户",
+    "项目", "工资", "返工", "送货", "订单",
+)
+
+
+def _occupation_candidate_ok(text: str, captured: str) -> bool:
+    """保守过滤：剔除明显误报。返回 True 表示候选可用。"""
+    if not captured:
+        return False
+    c = captured.strip()
+    # 泛词/碎片：太短或无实义
+    if len(c) < 2:
+        return False
+    if c in ("上班", "工作", "干活", "做事", "上班呗", "呗", "嘛", "啊", "呢"):
+        return False
+    # 问句（句尾带？/?）不算自述
+    stripped = text.strip()
+    if stripped.endswith(("?", "？")):
+        return False
+    # 第三人称：整句在说别人的工作，不是她自己
+    # 注意：仅当句子里同时出现第三人称词 AND 没有"我"主语时才排除
+    if "我" not in text:
+        for w in _OCC_EXCLUDE_WORDS:
+            if w in text:
+                return False
+    return True
+
 # 生日关键词（用于上下文推断，不只是硬匹配）
 _BIRTHDAY_HARD_PATTERNS = [
     re.compile(r"我生日是\s*(\d{1,2}月\d{1,2}[日号])"),
@@ -237,6 +298,9 @@ def _extract_occupation_birthday(received_texts: list[str], all_messages: list[d
     兼容两种调用：
     - 旧版：只传 received_texts（list[str]）——只做硬正则匹配
     - 新版：传 all_messages（list[dict]，含 direction + content + created_at）——聪明版生日推断
+
+    r1 (2026-11-03)：显式模式 miss 后，追加保守隐式信号（学生自述 / 职场隐式自述），
+    提高召回但不误报；辅助场景词不单独判职业。
     """
     occ = None
     occ_ev = None
@@ -266,6 +330,42 @@ def _extract_occupation_birthday(received_texts: list[str], all_messages: list[d
                     break
         if occ and bd:
             break
+
+    # r1：隐式信号（显式模式 miss 才启用；保守过滤；只看 received）
+    if occ is None:
+        for text in received_texts:
+            if not text:
+                continue
+            hit = None
+            # 1) 学生/在校自述（高置信）
+            for pat in _STUDENT_SELF_PATTERNS:
+                m = pat.search(text)
+                if m:
+                    captured = m.group(0)
+                    if _occupation_candidate_ok(text, captured):
+                        # 归一成"学生（专升本在读）"/"学生"
+                        if "专升本" in text or "专插本" in captured or "专插本" in text:
+                            hit = "学生（专升本在读）"
+                        elif "考研" in captured:
+                            hit = "学生（考研备考）"
+                        elif "考公" in captured or "考编" in captured:
+                            hit = "学生（考公考编）"
+                        else:
+                            hit = "学生"
+                        break
+            # 2) 职场隐式自述（保守：必须抓到具体名词）
+            if hit is None:
+                for pat in _IMPLICIT_WORK_PATTERNS:
+                    m = pat.search(text)
+                    if m:
+                        captured = m.group(1).strip()
+                        if _occupation_candidate_ok(text, captured):
+                            hit = captured
+                            break
+            if hit is not None:
+                occ = hit
+                occ_ev = text[:80]
+                break
 
     # 新版聪明版生日推断（如果传了 all_messages）
     if all_messages:

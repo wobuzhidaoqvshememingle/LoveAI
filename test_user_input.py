@@ -1,0 +1,21 @@
+import sys
+sys.path.insert(0, '.')
+from services.safety_filter import SafetyFilter
+
+sf = SafetyFilter()
+
+user_text = '小骚逼，你的逼水好多呀'
+print('【用户说的】')
+print(f'  {user_text}')
+print()
+
+encoded = sf.encode(user_text)
+print('【发给云端的（encode后）】')
+print(f'  {encoded}')
+print()
+
+membrane = sf._build_membrane()
+print('【加上角色包装后完整prompt】')
+print(membrane)
+print()
+print(encoded)
