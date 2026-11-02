@@ -1,0 +1,41 @@
+=== DB mode=ro === F:\LoveAI_Portable\LoveAI-v2\data\loveai.db
+integrity_check= ok
+TABLE_COUNT= 39
+_startup_probe_exists= False
+chat_messages_total= 24489
+danju_msgs= 11608
+danju_by_dir= [{'direction': 'received', 'c': 4190}, {'direction': 'sent', 'c': 7418}]
+deception_empty_pid= 0
+loyalty_total= 28
+danju_total_score= 73.9
+ae_recalc_id62= [{'id': 62, 'event_type': 'recalc', 'total_before': 68.0, 'total_after': 73.9, 'stage_before': 6, 'stage_after': 7}]
+stage_log_danju= [{'id': 13, 'person_id': '0d3d74cd', 'stage_from': 6, 'stage_to': 7, 'score_at': 73.9, 'changed_at': '2026-11-02 20:22:30'}]
+stage_log_id13= [{'id': 13, 'person_id': '0d3d74cd', 'stage_from': 6, 'stage_to': 7, 'score_at': 73.9, 'changed_at': '2026-11-02 20:22:30'}]
+danju_occupation= 学生（专升本在读）
+danju_birthday= 10月（具体日期未提及）
+danju_user_birthday= 10月5号
+
+=== R4 changed files ===
+CHANGED services/financial_analyzer.py: MATCH=True got=0AA4B2137B0BF502E56B41853CAC6E0DA2088A40FDF9E3CB09E10218CEFFD94D
+CHANGED services/chat_importer.py: MATCH=True got=F8B017B790B0DEE60E9A5E71BA4F50B95BE16882175C15142BE2B223911F6901
+CHANGED services/mood_service.py: MATCH=True got=720F8D185DCE6F135565F6401A9098D5C1F950FF6D1FFFFE23AEBEF48F9C3082
+CHANGED services/affection_engine.py: MATCH=True got=9A529EFB1FE107B59CA3CB38B5E20A1237F5B4DA5048E99BABBB445C66F324AE
+CHANGED data/loveai.db: MATCH=True got=8F998215D0E9EB53FA321D5031B7EE8CE44061DBE6339A735B19E998BD35747C
+CHANGED data/persons/0d3d74cd/persona_extraction_full.json: MATCH=True got=454F0AA57D74E591E774F0F488D3C7442AAE76019ADF3B44EAEC0DD3FC4698B9
+
+=== R4 .bak pre-fix ===
+BAK services/financial_analyzer.py.bak_20261103_r4_llm_schema: MATCH=True got=D77A6E52A5AD471B3D7BC28897BDE7435764DE4D168837D1C1BC3440594CD50A
+BAK services/chat_importer.py.bak_20261103_r4_family_chain: MATCH=True got=9C80645E5E49912EB34CCD246312011C3D9E7AA2B6C48192E7E9A800B4A2186B
+BAK services/mood_service.py.bak_20261103_r4_mood: MATCH=True got=39922BCD1CF6B75836C865E17592C27816306260B351DF5903F09333309867E2
+BAK services/affection_engine.py.bak_20261103_r4_audit: MATCH=True got=73B49A217483A7268250249F9745D673D003AE8FC30B68FD0625D357EB88DB7D
+
+=== R1/R2/R3 frozen regression (prefix) ===
+REG app/application.py: PREFIX_MATCH=True got=6CE22F7DB9B6E9833CD09EC9C5304DD689FABB6DCA5637E4694270F0401F2DF2
+REG app/widgets/settings_dialog.py: PREFIX_MATCH=True got=530F3D4C63CD0152A68208F323CDDF0517DD19440735A46C6883459D950820A3
+REG app/service_facade.py: PREFIX_MATCH=True got=453E6D00784668B5701514B33AECBAB27BAB794E9277450B8C196FA2AFAA0124
+REG services/game_system.py: PREFIX_MATCH=True got=CD02A9F7FA29603A4EEB0FC4812F8D827121CF42E3577684263B12EB62C52020
+REG services/dual_track.py: PREFIX_MATCH=True got=5C1651DB2B7F71AE42C0C9FDA05A2B519728FFCFE15C315404E299A499B7C480
+REG services/chat_retention.py: PREFIX_MATCH=True got=1D786B1F1980C7193BE111D4E89FD75486070EA88BDA7B6F49106FADE71001E6
+REG services/deception_detector.py: PREFIX_MATCH=True got=1747586CA31F9ED0FB4EA3D063DF521E6FDD2D4D1F49BA80D203DC708A286E9D
+REG models/database.py: PREFIX_MATCH=True got=5BA7558080CADDBE4597D726FE6BA1CA7A2E676616C8BBE48B1CCA0EDBC4C176
+REG services/persona_analyzer.py: PREFIX_MATCH=True got=408F4DE0C62B15B373A2AB4FA56C78CDEF38DE9BF585077C88C2BE9764B2AB6B

@@ -139,6 +139,12 @@ class FinancialAnalyzer:
         if self.llm is not None:
             try:
                 report = self._llm_analyze(occupation, signals)
+                # 校验 LLM 输出 schema/值域：消费水平须落在已知枚举、建议上限须为
+                # 合理正数。生产中 LLM 曾返回 unknown/0 直接落库，导致下游
+                # ratio=inf 恒判 dangerous。校验失败置 None，走规则兜底。
+                report = self._validate_llm_report(report)
+                if report is None:
+                    logger.warning("LLM 财务报告校验未通过（消费水平/建议上限非法），走规则兜底")
             except Exception as e:
                 logger.warning("LLM 财务分析失败，走规则兜底: %s", e)
                 report = None
@@ -437,6 +443,65 @@ class FinancialAnalyzer:
     # ------------------------------------------------------------------ #
     # LLM 综合分析
     # ------------------------------------------------------------------ #
+    # LLM 输出消费等级的合法枚举（与 _llm_analyze 的 prompt 约定一致）
+    _VALID_CONSUMPTION_LEVELS = frozenset({"low", "mid", "mid_high", "high"})
+    # 建议金额上限的合理区间（元）：必须为正数，且不超过 100 万
+    # （拒绝 0 / 负数 / NaN / Infinity / 异常天文数字）
+    _LIMIT_MIN = 1.0
+    _LIMIT_MAX = 1_000_000.0
+
+    def _validate_llm_report(self, report: Optional[dict]) -> Optional[dict]:
+        """校验 LLM 返回报告的关键字段 schema/值域。
+
+        生产中 LLM 曾返回 consumption_level="unknown"、suggested_amount_limit=0，
+        未校验直接落库 financial_reports，下游 check_demand_feasibility 因
+        limit<=0 得到 ratio=inf，导致该人物所有礼物/大额需求恒判 dangerous。
+
+        校验规则：
+            - report 必须是 dict；
+            - consumption_level 须为字符串，归一化（strip+lower）后属于
+              {low, mid, mid_high, high}；
+            - suggested_amount_limit 须可解析为 float，且落在
+              [_LIMIT_MIN, _LIMIT_MAX]（0/负数/NaN/Infinity/异常大值均拒绝）；
+            - stress_index 若提供，须为 0-100 的数字。
+
+        Returns:
+            dict: 校验通过的报告（consumption_level 已归一化为小写）；
+                  任一不通过返回 None，由上层走 _estimate_from_signals() 兜底。
+        """
+        if not isinstance(report, dict):
+            return None
+
+        # 1. 消费等级枚举校验 + 归一化
+        level = report.get("consumption_level")
+        if not isinstance(level, str):
+            return None
+        level_norm = level.strip().lower()
+        if level_norm not in self._VALID_CONSUMPTION_LEVELS:
+            return None
+        report["consumption_level"] = level_norm
+
+        # 2. 建议上限数值/范围校验（float 转换失败、NaN、Infinity 均拒绝）
+        try:
+            limit = float(report.get("suggested_amount_limit"))
+        except (TypeError, ValueError):
+            return None
+        if limit != limit or not (self._LIMIT_MIN <= limit <= self._LIMIT_MAX):
+            return None
+
+        # 3. 压力指数若提供须在 0-100
+        stress = report.get("stress_index")
+        if stress is not None:
+            try:
+                stress_f = float(stress)
+            except (TypeError, ValueError):
+                return None
+            if stress_f != stress_f or not (0.0 <= stress_f <= 100.0):
+                return None
+            report["stress_index"] = int(stress_f)
+
+        return report
+
     def _llm_analyze(self, occupation: str, signals: list) -> Optional[dict]:
         """
         调用 LLM 进行综合财务分析，输出结构化 JSON。

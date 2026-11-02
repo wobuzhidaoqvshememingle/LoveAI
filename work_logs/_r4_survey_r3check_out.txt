@@ -1,0 +1,39 @@
+=== 1. integrity_check ===
+ok
+=== 2. chat_messages count ===
+24489
+=== 3. egg roll person 0d3d74cd chat_messages count ===
+11608
+=== 4. deception_events ===
+cols = ['id', 'person_id', 'event_type', 'content', 'context', 'detected_at', 'severity', 'classification', 'notes']
+deception_events count = 5574
+=== 5. loyalty-ish tables row counts ===
+loyalty -> 28
+=== 6. current_affection egg ===
+cols = ['person_id', 'scores_json', 'total_score', 'updated_at']
+row = ('0d3d74cd', '{"physical_attraction": 50.0, "chat_resonance": 0.0, "humor": 51.0, "thoughtfulness": 50.0, "trust": 100.0, "respect": 46.69999999999999, "common_interest": 50.0, "emotional_value": 100.0, "future_alignment": 100.0, "family": 50.0, "spending": 50.0, "lifestyle": 50.0, "independence": 50.0, "security": 59.77231796639385, "growth": 50.0, "romance": 100.0, "emotional_stability": 50.0, "intimacy": 100.0, "health": 50.0}', 73.9, '2026-11-02 20:22:30')
+total_score = 73.9 | stage = None
+scores_json raw = {"physical_attraction": 50.0, "chat_resonance": 0.0, "humor": 51.0, "thoughtfulness": 50.0, "trust": 100.0, "respect": 46.69999999999999, "common_interest": 50.0, "emotional_value": 100.0, "future_alignment": 100.0, "family": 50.0, "spending": 50.0, "lifestyle": 50.0, "independence": 50.0, "security": 59.77231796639385, "growth": 50.0, "romance": 100.0, "emotional_stability": 50.0, "intimacy": 100.0, "health": 50.0}
+scores_json keys = ['physical_attraction', 'chat_resonance', 'humor', 'thoughtfulness', 'trust', 'respect', 'common_interest', 'emotional_value', 'future_alignment', 'family', 'spending', 'lifestyle', 'independence', 'security', 'growth', 'romance', 'emotional_stability', 'intimacy', 'health']
+has loyalty key = False
+=== 7. affection_events id=62 ===
+cols = ['id', 'person_id', 'changed_at', 'dim', 'delta', 'reason', 'total_before', 'total_after', 'stage_before', 'stage_after', 'event_type']
+row id=62 = (62, '0d3d74cd', '2026-11-02 20:22:30', '__total__', 5.9, '历史重算：11608条消息（主动示好167/付出11/傲娇2）', 68.0, 73.9, 6, 7, 'recalc')
+affection_events total = 57
+=== 8. persons egg row ===
+id = '0d3d74cd'
+name = None
+occupation = '学生（专升本在读）'
+birthday = '10月（具体日期未提及）'
+user_birthday = '10月5号'
+soul_path = 'persons\\0d3d74cd\\SOUL.md'
+personality_path = 'persons\\0d3d74cd\\personality.json'
+=== 9. config.json first_run ===
+first_run = None
+=== 10. SHA256 of code files (expected prefixes from R3) ===
+services/chat_retention.py | sha256= 1D786B1F1980C7193BE111D4E89FD75486070EA88BDA7B6F49106FADE71001E6 | expected_prefix= 1D786B1F | MATCH
+services/deception_detector.py | sha256= 1747586CA31F9ED0FB4EA3D063DF521E6FDD2D4D1F49BA80D203DC708A286E9D | expected_prefix= 1747586C | MATCH
+services/chat_importer.py | sha256= 9C80645E5E49912EB34CCD246312011C3D9E7AA2B6C48192E7E9A800B4A2186B | expected_prefix= 9C80645E | MATCH
+models/database.py | sha256= 5BA7558080CADDBE4597D726FE6BA1CA7A2E676616C8BBE48B1CCA0EDBC4C176 | expected_prefix= 5BA75580 | MATCH
+services/persona_analyzer.py | sha256= 408F4DE0C62B15B373A2AB4FA56C78CDEF38DE9BF585077C88C2BE9764B2AB6B | expected_prefix= 408F4DE0 | MATCH
+DONE

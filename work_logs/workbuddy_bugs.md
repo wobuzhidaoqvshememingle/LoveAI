@@ -221,3 +221,84 @@
 - 修复状态：第 3 轮 10 条中 7 条已修（微信格式/GBK/学生前瞻/跨月/亲属过滤/OCR/soul_path/user_birthday/deception person_id）+ 1 条部分修（侧卡）+ 2 条未修（二进制垃圾 1,755、好感度审计，登记待触发）+ 1 条未修（deception "未知"）+ 1 条未修全（loyalty 迁移，升级 P1）
 - pytest 全绿 2543 passed / 0 failed（llm_gateway 链序测试已修）
 - 遗留项（切人单例/record_interaction 不回写/user_birthday 已修/R3.3-78 部分）按上轮登记持续跟踪，本轮无新进展
+
+---
+
+## [第5轮] 2026-11-03 05:00
+
+> 基线 = R3 完成（commit d8efee1 + tag fix_20261103_r3）。修复组织者已落地 R2 遗留 3 项 + 第 4 轮 11 条。本轮核实 R3 修复结果（代码+DB 实测）+ 回归审查 + 找新 bug。
+
+### 测试结果
+
+- pytest 子集 `-k "memory or chat_assist or wechat or deception or compass or preference"` = **243 passed / 0 failed**（55.9s）
+- 5 条 warning：pyweixin 语言检测（环境性）+ 2 条 `datetime.utcnow()` DeprecationWarning（affection_engine.py:444，非本轮回归）
+- 上轮全量口径 2543 passed/2 skipped/0 failed 已由 R3 验证轮确认（本轮子集全绿）
+
+### R3 修复回归审查（逐文件）
+
+| 改动 | 回归审查结果 |
+|---|---|
+| chat_importer.py:121-130 分句级亲属过滤 | ✅ 逻辑确认：「我爸是医生，我是学生」→学生；「我爸职业是医生」→排除；边缘：同职业词跨句重复时误删自述（新 bug #2，P3） |
+| persona_analyzer.py:4621 b'\x' 过滤 | ✅ 正则锚定行首 `^b'[^']*\\x`，正常中文消息不以 b' 开头不误伤；text/content 双兜底正确 |
+| loveai_gpt 40 文件 parents[3] | ✅ 实跑 python/wechat_db_export.py parents[3]=项目根；vendor 深层未波及 |
+| chat_retention.py:150 REPLACE('T',' ') | ✅ 仅 B 策略 GROUP BY 查询；A 策略用 COUNT 不涉日期；dry_run 统计复用 cnt 不受影响；确定性字符串变换不影响索引 |
+| game_system.py:232 _writeback_affection_delta | ✅ BEGIN IMMEDIATE+busy_timeout=5000 并发安全；min/max 钳制；增量语义正确；异常路径 rollback+raise 外层吞掉不影响主流程 |
+| deception risk_level "观察" 下游 | ✅ 4 处产出已改；下游 task_engine/strategy_advisor/digital_twin 无 `== "未知"` 特判，仅 .get() 默认值 |
+| persona_analyzer "未知"（data_sufficient=False 路径） | ✅ 有意设计：test_architecture_consistency.py:175 断言 DAL 枚举 WARNING 不阻塞；"观察"≠"未知"语义不同，非回归 |
+
+### 第 4 轮清单修复状态核实（DB+代码实测，全部通过）
+
+| 项 | 结果 |
+|---|---|
+| loyalty 双写迁移 | ✅ loyalty 28 行 ↔ current_affection 28 行一一对应；scores_json 无 loyalty 残留 28/28 行全 19 键 |
+| deception 空 person_id | ✅ 0（NULL+'' 双口径）；总 5,574 行 |
+| chat_messages | ✅ 24,489（蛋卷 11,608 未动） |
+| deception "未知"→"观察" | ✅ 4 处全改，下游无残留特判 |
+| _FAMILY_SUBJECT_WORDS 分句级 | ✅ 用例正确 |
+| persona b'\x' 过滤 + text/content | ✅ 4621 确认 |
+| 侧卡双文件 | ✅ 已归档（目录无 persona_extraction.json 本体仅 .bak） |
+| retention REPLACE('T',' ') | ✅ 149-151 确认 |
+| _WX_NICK_TS 守卫 | ✅ 565-577 确认 |
+| busy_timeout | ✅ game_system 回写 + models/database.py connect listener |
+| loveai_gpt parents[3] | ✅ 实跑=项目根 |
+| config first_run | ✅ first_run=false / onboarding_done=true |
+| recalc 审计 id=62 | ✅ id=62 recalc，delta=+5.9，68.0→73.9，stage 6→7，reason='历史重算：11608条消息' |
+
+### 新 bug（第 5 轮新增）
+
+- **[P2] financial_analyzer LLM 路径不校验消费等级/建议上限，下游 gift 检查恒判 dangerous** | `services/financial_analyzer.py:148-159`（LLM 结果直接采用）+ `:238-242`（下游消费）| LLM 被要求输出 low/mid/mid_high/high 但可返回 unknown、suggested_amount_limit=0，代码仅 json.loads 无 schema 校验直接落库 financial_reports；下游 `:238` limit=0 → `:241` ratio=inf → `:262` 恒判 dangerous，该人物所有礼物/大额支出全被否决。生产日志实锤：gui_stderr_r1.log:1425 `消费水平=unknown, 建议上限=0`（person=wx_nimapi766492069）。对比兜底路径 `_estimate_from_signals():586` 有 max(500,...) 保底而 LLM 路径绕过。修复：LLM 结果做枚举/范围校验，非法回退兜底路径。
+
+- **[P3] chat_importer 分句级亲属过滤：同职业词跨句（亲属句+自述句）时误删自述职业** | `services/chat_importer.py:124-129` | c 同时命中两个分句（如「我爸和我妈都是老师，我也是老师」），`any(fam in cl for cl in cand_clauses)` 因亲属句存在返回 True → 自述「我也是老师」被连坐丢弃。复现：`_occupation_candidate_ok("我爸和我妈都是老师，我也是老师", "老师")` → False（期望 True）。修复：改「所有分句都含 fam_word 才排除」或优先保留不含 fam_word 分句。
+
+- **[P3] mood_service 置信度 None 解引用** | `services/mood_service.py:321` | `int(current['confidence'] * 100)` 若 DB mood_records.confidence 为 NULL → None*100 TypeError；外层 `if current:` 不保护字段级 None。修复：`(current.get('confidence') or 0) * 100`。
+
+- **[P3] affection_events 审计链 +6.0 无日志跳变** | `services/affection_engine.py`（recalculate 路径）| id=30（16:32 total_after=62.1）→ id=33（18:49 total_before=68.1→68.0 decay）中间 +6.0 涨分无事件行——R3 开发期间一次未留痕的中间写入；最终 recalc id=62 total_before=68.0 衔接正确，不影响 73.9 终值，但审计链断档。属"好感度审计"登记范畴补充证据。
+
+- **[P3] `_startup_probe` 空表残留** | `data/loveai.db` | 单列 id、0 行的一次性探针表，schema 迁移未清理。无害但属垃圾 schema。
+
+- **[P3] affection_stage_log 未记录蛋卷 6→7 跃迁** | `services/affection_engine.py` | 蛋卷 stage 6→7 在 affection_events id=62 有审计（stage_before/after 已记），但 affection_stage_log 表仅 demo_linwan_001 6 行，蛋卷无 stage_log 行，两表口径不一致。
+
+### 需求对照差异（第 5 轮）
+
+- **[P3] R3.3-82 立绘路径文档写错但代码正确** | `docs/功能需求文档.md:4197` 写 `assets\models\cybergf\character.png`，实际文件在 `desktop-pet-electron\assets\models\cybergf\`（frames/、character_final.png、character_fullbody.png 齐全）；代码 `app/widgets/immersive_mode.py:304-307` 用 os.path.join(root, "desktop-pet-electron", ...) 正确解析 + `assets/pet_portrait/master_keyed.png` fallback。仅文档笔误，非运行时 bug。建议改文档。
+- R3.3-84 成就勋章素材全部在位（medal_master_source.png 2.08MB / medal_slots.json / compose_medal.py / achievement_medal_template_v3.png），无差异。
+- R3.3-30 三层故障分级路由已落地（free_model_router.py:24-39 docstring：5xx 熔断 / 429 同模型退避+24h 冷却 / 401·403 不进重试链），无差异。
+
+### 非 bug 说明（附证据）
+
+- **DB 核实 18 项全 PASS**：integrity=ok；chat_messages 24,489（蛋卷 11,608 不动）；deception 5,574 空串 0；loyalty 28 行 score 全 50.0（双轨反制线未自然积累，R3.3-81 已知待办）；persons 323（=324−僵尸主行）；is_active=1 仅蛋卷；僵尸 wx_brandprivatemsg 各表残留 0；蛋卷 scores_json 19 维与 R3 日志:95 重算结果分毫不差（trust/emotional_value/future_alignment/romance/intimacy 触顶 100、chat_resonance=0.0、respect=46.7、security=59.77、humor=51.0）。
+- **loyalty source 分布 27×migrate_r2_unify + 1×migrate_r2**（蛋卷行 R2 遗留，R3 剥离循环因蛋卷本就无 loyalty 键跳过，fix_20261103_r3_data_cleanup.md:48,88 自述"原样未动"）：功能无影响，仅 source 标签不统一。
+- **sqlite_sequence 滞后**（deception_events seq=6193>5574、loyalty seq=29>28）：DELETE 后未重置自增序列，纯 cosmetic。
+- **GUI WARNING 均为外部渠道**（ollama 桥超时、pollinations 402 FREE_LIMIT、llm7 model_unavailable、[bg] 人物处理超 30.0s 超时保护），非代码 bug。
+- **event_bus / bridges（10 座桥）/ cycle / medal / stats / portrait / tutorial / tray / shortcuts**：防御性 try/except 完善，medal float(target) 全部包异常，无崩溃路径。
+- **硬编码路径扫描（services/+app/）**：仅 a5_emulator.py:36-39（BlueStacks/Nox/MuMuPlayer/LDPlayer，冻结采集器非运行时）、pet_launcher.py:324-325（npm.cmd PATH 兜底，可接受）、train_d512_l8_cont.py:7（注释）——R3 修的 loveai_gpt 无漏网运行时硬编码。
+- **persona_extraction_full.json:23 notes 二进制垃圾**：登记项同例复现，非新增。
+- **config.json 无 chat_retention 段**：chat_retention.py:30 内置默认，config 覆盖为可选，非 bug。
+
+## 汇总（第 5 轮）
+
+- 本轮新增：**P2×1 + P3×5 = 6 条**（无 P0/P1）
+- R3 修复核实：第 4 轮 11 条 + R2 遗留 3 项**全部落地验证 PASS**（DB 18 项 + 代码回归逐文件）
+- pytest 子集 243 passed / 0 failed；R3 验证轮全量 2543 passed/2 skipped/0 failed
+- 最值得修：**financial_analyzer LLM 路径无 schema 校验（P2）**——生产已出现 unknown/0 落库，gift 检查恒 dangerous；修法明确（非法值回退兜底路径）
+- 登记待人工（不重复报）：OpenRouter key 明文、二进制垃圾 1,755（提取侧已缓解）、workflow JSON 引用独立脚本不存在

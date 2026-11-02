@@ -1073,6 +1073,9 @@ class AffectionEngine:
             person_id, "__total__", round(total_score - total_before, 1),
             recalc_reason, total_before, total_score, event_type="recalc",
         )
+        # W5#6：重算也可能跨阶段（如 62→73），同步补记 affection_stage_log，
+        # 否则跃迁只落在 persons.relationship_stage、阶段日志断档。
+        self._maybe_log_stage_up(person_id, total_before, total_score)
         try:
             self.db.execute(
                 "UPDATE persons SET relationship_stage=:stage WHERE id=:id",

@@ -318,7 +318,7 @@ class MoodService:
 【对方当前心情状态】
 当前状态：{current['emoji']} {current['name']}
 来源：{'手动设置' if current['source'] == 'manual' else '自动检测'}
-置信度：{int(current['confidence'] * 100)}%
+置信度：{int((current.get('confidence') or 0) * 100)}%
 上下文：{current['context'] or '无'}
 """)
 

@@ -118,14 +118,15 @@ def _occupation_candidate_ok(text: str, captured: str) -> bool:
     stripped = text.strip()
     if stripped.endswith(("?", "？")):
         return False
-    # 亲属主体：词级/分句级判断——只排除与亲属主体在同一分句里的候选。
-    # 「我爸职业是医生」说家人→排除"医生"；但「我爸是医生，我是学生」里
-    # "学生"在独立分句、是蛋卷本人自述，不能被同句的"我爸"连坐丢弃。
+    # 亲属主体：词级/分句级判断——仅当候选词出现的每一个分句都绑亲属主体才排除。
+    # 「我爸职业是医生」→排除"医生"；「我爸是医生，我是学生」里"学生"在自述分句→保留；
+    # 「我爸和我妈都是老师，我也是老师」虽亲属分句也提到"老师"，但"我也是老师"是自述
+    # 分句，不能用 any() 被亲属分句连坐丢弃——用 all()：只要有一个自述分句含候选就保留。
     fam_words = [w for w in _FAMILY_SUBJECT_WORDS if w in text]
     if fam_words:
         clauses = [cl for cl in re.split(r"[，。,；;、!！?？\n]+", text) if cl]
         cand_clauses = [cl for cl in clauses if c in cl]
-        if cand_clauses and any(any(w in cl for w in fam_words) for cl in cand_clauses):
+        if cand_clauses and all(any(w in cl for w in fam_words) for cl in cand_clauses):
             return False
     # 第三人称：整句在说别人的工作，不是她自己
     # 注意：仅当句子里同时出现第三人称词 AND 没有"我"主语时才排除

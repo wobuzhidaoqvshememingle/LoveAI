@@ -88,3 +88,25 @@
 - 蛋卷好感度 total=73.9/stage=7（R3 recalc 主动触发校准，68.0→73.9）；验收口径「非 stranger/0」达标
 - 二进制垃圾 1,755 条：聊天行未删（红线），提取侧已缓解；写入方 service_facade.py 冻结区维持登记
 - OpenRouter key 需人工吊销（config.json 内与 docs\_full_pytest_20261031.txt 同源）；workflow JSON 引用的 crawl_love_content.py/clean_and_append.py/train.exe 在当前 portable 布局不存在（旧布局迁移遗留，独立脚本归位问题，已如实标注）
+
+## R4 轮（2026-11-03，WorkBuddy 第 5 轮清单）已修 / 已登记
+
+| # | Bug | 优先级 | 状态 | 修复要点 |
+|---|-----|--------|------|----------|
+| W5-1 | financial_analyzer LLM 路径不校验 schema | P2 | ✅ 已修 | financial_analyzer.py 新增 _validate_llm_report：消费水平 ∈ {low,mid,mid_high,high}（strip+lower 归一）、建议上限 ∈ [1,1e6]（拒 0/负/NaN/Inf/天文数）、stress ∈ [0,100]；校验失败回退 _estimate_from_signals 兜底（max(500)）。生产 bug 复现：LLM 返回 unknown/0 → 落库 limit=0 → 500 元礼物 ratio=999(=inf)/dangerous/feasible=False（gui_stderr_r1.log:1425 实锤）→ 修复后 limit=6765.0、risk=low、feasible=True；合法 LLM 路径透传；12 单测过 |
+| W5-2 | 分句级亲属过滤同职业词跨句连坐 | P3 | ✅ 已修 | chat_importer.py:121-130 `_occupation_candidate_ok` any→all：仅候选词出现的每个分句都绑亲属才排除；「我爸职业是老师，我职业也是老师」None→老师；a/b 回归守住；蛋卷全量 occupation 仍=学生（专升本在读） |
+| W5-3 | mood_service confidence NULL 解引用 | P3 | ✅ 已修 | mood_service.py:321 `int(current['confidence']*100)` → `int((current.get('confidence') or 0)*100)`；临时库 NULL → 置信度：0% 无 TypeError |
+| W5-4 | affection_events +6.0 跳变无事件审计 | P3 | 📋 已登记 | 跳变来源=game_system.py:232 _writeback_affection_delta（F-R2-2 内存分回写，直 UPDATE current_affection 刻意不写 affection_events）；不在本轮所有权未改；登记建议该文件 owner 补 event_type='interaction_writeback' 审计行 |
+| W5-5 | _startup_probe 空表残留 | P3 | ✅ 已修 | 全库唯一单列(id)0 行探针表，整库备份（loveai.db.bak_20261103_r4_startup_probe）后 DROP；其余 17 张 0 行多列业务空表未碰；integrity=ok |
+| W5-6 | affection_stage_log 未记蛋卷 6→7 跃迁 | P3 | ✅ 已修 | affection_engine.py recalculate_from_history 补 _maybe_log_stage_up 调用（原漏调）+ 数据层补记蛋卷 stage_log id=13（6→7@73.9，佐证 recalc id=62）；66 单测过 |
+| R4-补1 | config.json first_run 被外部回写为 True | P3 | 📋 已登记 | 勘察：GUI onboarding 写顶层 onboarding_done=True（main_window.py:334）而非 app.first_run=False，settings_dialog 每次保存全量重写 config.json → 应用运行时行为；config.json 本轮只读未改；建议 config_service owner 对齐 first_run 与 onboarding_done |
+| R4-补2 | persona_extraction_full.json layer-1 notes 被垃圾尾部污染 | P3 | ✅ 已修 | 用 R3 过滤后代码重跑 _rerun_persona_full.py 刷新：零 b'\x 垃圾命中、total=11,608、occupation/birthday/user_birthday 有值（1,921B，SHA256 454f0aa5…） |
+| R3.3-82 | 立绘路径文档笔误（代码正确） | P3 | ✅ 已修 | docs\功能需求文档.md:4197 补 desktop-pet-electron\ 前缀（assets\models\cybergf → desktop-pet-electron\assets\models\cybergf）；仅文档，代码未动 |
+
+## R4 验证轮结论（2026-11-03）
+- pytest 全量 **2543 passed / 2 skipped / 0 failed**（exit 0，700s；与基线一致）
+- DB 只读抽查全 PASS：integrity=ok、表数=39（_startup_probe 已 DROP）、chat_messages=24,489、蛋卷 11,608（received 4,190/sent 7,418）、deception 空 person_id=0、loyalty 28、蛋卷 total=73.9、recalc id=62、stage_log 蛋卷 id=13（6→7@73.9）、persons 三字段非空
+- SHA256：6 个改后文件（financial_analyzer 0AA4B213…/chat_importer F8B017B7…/mood_service 720F8D18…/affection_engine 9A529EFB…/loveai.db 8f998215…/persona_extraction_full.json 454f0aa5…）+ 4 个 .bak 全串 MATCH
+- 财务功能抽查：合法透传、非法（unknown/0/负/NaN/超界/中文枚举）全回退兜底（max(500)）；mood confidence=None → 置信度 0% 无 TypeError
+- R1/R2/R3 冻结回归：application/settings_dialog/service_facade/game_system/dual_track/chat_retention/deception_detector/database/persona_analyzer 9 文件哈希未变（无回归）
+- 证据：work_logs\acceptance_evidence_20261103_r4.md；fix md：fix_20261103_r4_financial_schema.md / family_chain.md / mood_audit.md / db_cleanup.md

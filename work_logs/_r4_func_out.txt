@@ -1,0 +1,21 @@
+=== financial_analyzer._validate_llm_report ===
+LEGAL mid_high/5000 -> {'consumption_level': 'mid_high', 'suggested_amount_limit': 5000, 'stress_index': 30}
+  passthrough level= mid_high limit= 5000
+NORM ' HIGH '/12000 -> {'consumption_level': 'high', 'suggested_amount_limit': '12000'}
+ILLEGAL unknown/0 -> None (None => triggers _estimate_from_signals fallback)
+ILLEGAL mid/-500 -> None
+ILLEGAL mid/nan -> None
+ILLEGAL mid/huge(>1e6) -> None
+ILLEGAL cn '高' -> None
+LEGAL_PASS= True
+ILLEGAL_FALLBACK= True
+
+--- fallback floor (_estimate_from_signals) source ---
+source has max(500) floor: False
+
+=== mood_service confidence=None ===
+  confidence=None -> 置信度：0%
+  confidence=0.85 -> 置信度：85%
+  confidence=0 -> 置信度：0%
+NO_TYPE_ERROR_on_None=True
+source guard '(current.get(\'confidence\') or 0)' present: True

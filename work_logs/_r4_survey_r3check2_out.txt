@@ -1,0 +1,32 @@
+=== A. deception_events person_id distribution ===
+('0d3d74cd', 5430)
+('wx_wxid_6bmv0d6wv4o721', 25)
+('wx_notifymessage', 18)
+('wx_qqwanggou001', 18)
+('wx_wxid_2pc3gg1k99wv22', 10)
+('wx_wxid_3ft55narw6xb12', 10)
+('wx_wxid_848vw6dccctn22', 10)
+('wx_nimapi766492069', 9)
+('wx_wxid_7pj0c8qx1yfw12', 9)
+('wx_wxid_bcf6q0y58wxe22', 7)
+('wx_wxid_02crm7hn3zdr22', 6)
+('wx_wxid_408erh478fc522', 6)
+('wx_D745839716', 5)
+('wx_wxid_6xznk6llu8e722', 5)
+('wx_wangxiaodong6413', 3)
+('wx_wxid_6bx80r7qxck312', 2)
+('wx_wxid_3quve2xkw54u22', 1)
+--- person_id = 0 (int) --- 0
+--- person_id = "0" (text) --- 0
+--- person_id IS NULL --- 0
+--- person_id not matching a real person ---
+0
+--- sample 3 rows ---
+(6193, 'wx_wxid_bcf6q0y58wxe22', 'late_night', '2026-08-24 02:59:53')
+(6192, 'wx_wxid_bcf6q0y58wxe22', 'late_night', '2026-08-24 02:59:09')
+(6191, 'wx_wxid_bcf6q0y58wxe22', 'late_night', '2026-08-24 02:44:00')
+=== B. config.json structure, search first_run ===
+top-level keys: ['app', 'ui', 'pet', 'llm', 'wechat', 'training', 'reply', 'privacy', 'notification', 'data', 'shortcuts', 'window', 'startup', 'background', 'chat_retention']
+KEY MATCH: /app/first_run = True
+KEY MATCH: /background/recent_messages_per_run = 50
+DONE
