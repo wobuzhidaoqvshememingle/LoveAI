@@ -110,3 +110,27 @@
 - 财务功能抽查：合法透传、非法（unknown/0/负/NaN/超界/中文枚举）全回退兜底（max(500)）；mood confidence=None → 置信度 0% 无 TypeError
 - R1/R2/R3 冻结回归：application/settings_dialog/service_facade/game_system/dual_track/chat_retention/deception_detector/database/persona_analyzer 9 文件哈希未变（无回归）
 - 证据：work_logs\acceptance_evidence_20261103_r4.md；fix md：fix_20261103_r4_financial_schema.md / family_chain.md / mood_audit.md / db_cleanup.md
+
+## R5 轮（2026-11-03，WorkBuddy 第 6 轮清单 8 条 + R4 登记可修项）已修
+
+| # | Bug | 优先级 | 状态 | 修复要点 |
+|---|-----|--------|------|----------|
+| W6-1 | financial_reports 存量脏数据（4 person 最新行 limit=0 → ratio=inf 恒 dangerous；12 人中文枚举与 R4 约定不一致） | P1 | ✅ 已修 | 迁移 37 行：枚举映射 中→mid/中高→mid_high/低→low/无→mid/unknown→mid（34 行）+ limit=0 按 _estimate_from_signals([]) 重算=6765（13 行）+ **同步重建 report_json 同名键**（关键：get_latest_report 用 report_json update() 覆盖列值，只改列会被读回）；4 坏 person 修复后 limit=6765、ratio(500)=0.074→low；14 单测绿 |
+| W6-2 | R4 两个核心修复无单测覆盖 | P2 | ✅ 已修 | test_financial_analyzer.py 补 invalid 用例（unknown/0/-100/NaN/1e9/中文枚举→兜底，12+2=14 绿）；新建 tests/test_chat_importer_occupation.py 5 用例（学生/家人排除/连坐端到端/网课/上课场景，5/5 绿） |
+| W6-3 | huggingface_ssh 注册表矛盾（priority=1+enabled_by_default=True 但占位不可达 exit=255） | P2 | ✅ 已修 | registry.py：enabled_by_default True→False、priority 1→80 + 注释口径（防 Web UI/admin 实例化抢占可达端点）；注册表断言 + gateway 14 测试绿；文档「待统一」自注收口 |
+| W5-4 | game_system `_writeback_affection_delta` 直 UPDATE 不写 affection_events（62.1→68.1 断链） | P1 | ✅ 已修 | 既有 BEGIN IMMEDIATE 事务内（UPDATE 后 commit 前）补 INSERT affection_events event_type=interaction_writeback（dim=__total__/delta/总前后/stage 前后）；事务边界与 busy_timeout 不变；TDD 复现 62.1→66.0 断言事件行 |
+| W6-4 | affection_stage_log 无 UNIQUE 约束（幂等纯靠应用层） | P3 | ✅ 已修 | _maybe_log_stage_up 改 INSERT OR IGNORE + __init__ 幂等建唯一索引 idx_stage_log_person_stage(person_id,stage_to)；生产库 dedupe（删 4 行 demo 重复，保留 7/11/13）；语义=同阶段只记首次 |
+| W6-5 | Onboarding 双写标记不一致（onboarding.py 写 data/onboarding_done.json vs main_window 读/写 config.json 顶层）+ first_run 回写 True | P3 | ✅ 已修 | 统一 config.json 顶层 onboarding_done 为唯一源；onboarding.py is_first_run 改读 live config；main_window 引导关闭后经存活 ConfigService 同时写 app.first_run=False（根因=内存快照陈旧覆盖盘上修改，已收口）；临时 config 副本模拟 30 次保存不回写；12 onboarding 测试绿 |
+| W6-6 | affection_snapshots 无蛋卷快照（14 行全 demo） | P3 | ✅ 已修 | take_daily_snapshot 原无生产调用方→接入 apply_daily_decay 末尾（衰减即真实 person 快照时机）；蛋卷补快照 2026-11-03/73.9（19 键无 loyalty） |
+| W6-7 | ocr_franken.py:37-38 focr.exe 硬编码绝对路径 | P3 | ✅ 已修 | 四层解析：env OCR_FOCR_EXE → PATH focr → 随包 tools\franken_ocr\focr.exe（runtime_paths.app_root 冻结感知）→ 旧 F:/G: 绝对路径保留为可配置回退；模拟候选链验证 |
+| W6-8 | R3.3-46 文档/实现命名漂移（文档 superstition_handler.py + superstition_scripts.md vs 实际 superstition_playalong.py + belief_bridge.json） | P3 | ✅ 已修（文档） | 功能需求文档 R3.3-46 段补实现现状标注（playalong.py 惰性加载 knowledge/belief_bridge.json，冻结区文件已在位）；仅改文档 |
+| A3 | 外部并发会话核实（冻结区 mtime、config mtime） | — | 📋 已登记 | R5 复核 20 文件全部 mtime ≤ R4 提交 05:42:58，无新异常；维持记录不修 |
+
+## R5 验证轮结论（2026-11-03）
+- pytest 全量 **2550 passed / 2 skipped / 0 failed**（= 基线 2543 + occupation 5 + financial 2，精确符合）
+- DB 只读抽查全 PASS：integrity=ok、表数 39、chat_messages=24,489、蛋卷 11,608、total=73.9、deception 空=0、loyalty 28、stage_log 3 行（id 7/11/13）+ 唯一索引在位、snapshot 蛋卷 2026-11-03/73.9、financial limit≤0=0 + 枚举全标准（low32/mid41/mid_high2）、4 原坏 person 均 limit=6765/ratio=0.074
+- SHA256：9 个改后文件（game_system/affection_engine/ocr_franken/onboarding/main_window/registry/test_financial_analyzer/loveai.db=52DD2006/docs=22F4598B）+ 7 个 .bak 全串 MATCH；config_service 未改（前后一致）
+- 功能抽查：financial 透传+回退无回归；focr 四层候选链；registry ssh=False/80、zero_config top3=llm7/pollinations/ollama；onboarding 双写在位、live config first_run=false/onboarding_done=true 一致
+- R1-R4 冻结回归：10 文件哈希未变（无回归）
+- 说明：affection_events 生产库 interaction_writeback 行=0（未来写路径，TDD 临时库复现+单测覆盖，下次真实 record_interaction 自然产生，非回归）；DB 改前值两记录不一致系两代理先后写不同表，最终 52DD2006 一致
+- 证据：work_logs\acceptance_evidence_20261103_r5.md；fix md：fix_20261103_r5_financial_data.md / importer_tests_focr.md / audit_chain.md / onboarding_registry.md

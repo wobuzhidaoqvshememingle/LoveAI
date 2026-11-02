@@ -141,8 +141,17 @@ FREE_PROVIDER_CATALOG: list[dict] = [
         "free_tier_note": "零配置免费，无需注册无需 Key，SSH 直连 (experimental)",
         "is_zero_config": True,
         "needs_verify": False,
-        "enabled_by_default": True,
-        "priority": 1,
+        # R5(W6-3) 口径收口（原"待统一"）：
+        #   ssh_chat 是 best-effort 占位——health_check 跑 `ssh ... exit`，
+        #   非交互模式下 chat.hf.co 返回 rc=255（2026-10-10 实测不可达，见
+        #   services/hf_ssh_channel.py disabled 占位）。网关启动自动注册只挑
+        #   verified_ok（gateway/app/main.py），本条目实为 needs_ssh 本就不会被
+        #   自动路由；但若被 Web UI/admin 经 catalog_to_provider_config 实例化，
+        #   旧值 enabled_by_default=True + priority=1 会让不可达端点抢占所有可达
+        #   端点。故：默认禁用 + priority 沉底（80，与其它 disabled 占位同档），
+        #   用户确需可在后台手动开启。
+        "enabled_by_default": False,
+        "priority": 80,
         "cost_tier": "free",
     },
     {

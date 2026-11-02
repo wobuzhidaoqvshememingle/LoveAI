@@ -302,3 +302,79 @@
 - pytest 子集 243 passed / 0 failed；R3 验证轮全量 2543 passed/2 skipped/0 failed
 - 最值得修：**financial_analyzer LLM 路径无 schema 校验（P2）**——生产已出现 unknown/0 落库，gift 检查恒 dangerous；修法明确（非法值回退兜底路径）
 - 登记待人工（不重复报）：OpenRouter key 明文、二进制垃圾 1,755（提取侧已缓解）、workflow JSON 引用独立脚本不存在
+
+---
+
+## [第6轮] 2026-11-03 06:00
+
+> 基线 = R4 完成（commit 82e41ce + tag fix_20261103_r4，工作树干净）。R4 已闭环第 5 轮 6 条 + 文档笔误。本轮核实 R4 修复结果 + 回归审查 + 找新 bug。
+
+### 测试结果
+
+- pytest 子集 `-k "memory or chat_assist or wechat or deception or compass or preference"` = **243 passed / 0 failed**（22.2s）
+- 唯一 warning：affection_engine.py:444 `datetime.utcnow()` DeprecationWarning（非本轮回归）
+
+### R4 修复回归审查（逐文件）
+
+| 改动 | 回归审查结果 |
+|---|---|
+| financial_analyzer.py:453-503 _validate_llm_report | ✅ 校验逻辑正确（dict 类型→consumption_level strip+lower 查枚举→limit float+NaN+[1,1e6] 区间→stress 0-100）；兜底真被调用（:145 校验→:152-153 失败回退 _estimate_from_signals）；合法值透传无误判（test 用 mid_high/5000/40 通过）；consumption_level 下游不读（check_demand_feasibility:244-250 只读 limit 算 ratio，枚举仅展示字段）——**但存量脏数据未清，见新 bug #1（P1）** |
+| chat_importer.py:129 any→all | ✅ 逻辑正确；回归用例手算：「我爸职业是老师，我职业也是老师」→保留老师 ✓；「我爸是医生」→排除 ✓；「我爸是医生，我在专升本」→医生排除/专升本保留 ✓——**但无测试覆盖，见新 bug #2（P2）** |
+| mood_service.py:321 or 0 | ✅ 正确；其余字段级 None 排查：emoji/name 来自 MOOD_TAGS.get 恒存在、source 有 DEFAULT 'manual'（DB 51 行 0 NULL）、context 有 or 守卫——无其他 None 风险 |
+| affection_engine _maybe_log_stage_up + recalc 补记 | ✅ 幂等（:686-687 sb != sa 才 INSERT；recalc 二次跑 before==after 不插）；4 处调用点（:825/:1078/:1516/:1535）全走同一守卫；DB 实测 id=13 在档——**但无 UNIQUE 约束，见新 bug #3（P3）** |
+| persona_extraction_full.json 重跑 | ✅ 1,921B / SHA256 454f0aa5… / 零 b'\x / total=11,608 / 三字段有值 |
+| docs:4196 desktop-pet-electron 前缀 | ✅ 已修（R3.3-82 文档笔误） |
+
+### R4/第 5 轮清单修复状态核实
+
+| 项 | 状态 |
+|---|---|
+| W5-1 financial_analyzer schema 校验（新写入） | ✅ 已修（存量数据问题见新 bug #1） |
+| W5-2 分句连坐 any→all | ✅ 已修 |
+| W5-3 mood NULL confidence | ✅ 已修 |
+| W5-4 +6.0 跳变（game_system 直 UPDATE 不写 events） | ⏳ 已登记仍在（game_system.py:270-274 仍直 UPDATE current_affection 无 INSERT events；62.1→68.1 断链证据见下方） |
+| W5-5 _startup_probe DROP | ✅ 已 DROP（sqlite_master 无此表，表数 39） |
+| W5-6 stage_log 补记 id=13 | ✅ 已补（DB 行 13, 0d3d74cd, 6→7, 73.9） |
+| R4-补1 config first_run 外部回写 | ⏳ 已登记仍在（main_window.py:334 写顶层 onboarding_done；config_service.py:110 每次 set() 全量覆写，settings_dialog 约 30 次 set=30 次全量写盘） |
+| R4-补2 侧卡 JSON 零垃圾重跑 | ✅ 已重跑 |
+| R3.3-82 文档笔误 | ✅ 已修 |
+
+### 新 bug（第 6 轮新增）
+
+- **[P1] R4 只修新写入未清理存量脏数据 → 4 个 person 需求可行性恒判 dangerous** | `services/financial_analyzer.py:244-248`（get_latest_report 直接读行不重校验）| DB 实测 financial_reports 最新行 `suggested_amount_limit=0` 的 person 有 4 个：person_4308df538e92（level='无'）、wx_YONG692282836（level='low'）、wx_Lee512769（level='无'）、wx_nimapi766492069（level='unknown'）。check_demand_feasibility :247 `limit<=0 → ratio=inf` → :268-272 恒 dangerous，任何金额需求全被否决。另有 12 个 person 最新行 consumption_level 为中文枚举（'中'×8/'中高'×1/'低'×1/'无'×2），limit 合法不触发 ratio=inf 但与 R4 新约定不一致。复现：对上述 4 人任一创建需求任务必返回 dangerous。修复：迁移脚本清理旧行（标记/删除/读时重校验触发重算）。
+
+- **[P2] R4 两个核心修复均无单元测试覆盖** | `tests/test_financial_analyzer.py` + `tests/` 无 test_chat_importer* | test_financial_analyzer.py:99-118 只测合法 LLM（mid_high/5000）与 LLM=None 兜底，无 consumption_level="unknown"/limit=0/-100/NaN/1e9 的 invalid 用例验证 _validate_llm_report 返回 None 走兜底；chat_importer any→all 修复无任何测试文件（Get-ChildItem tests -Filter "*chat_importer*" 空）。风险：后续重构静默回退 any() 或放过非法枚举。修复：补 invalid 用例 + 分句过滤参数化测试。
+
+- **[P3] affection_stage_log 无 UNIQUE 约束，幂等纯靠应用层** | `services/affection_engine.py:689-694` | schema 无 UNIQUE(person_id, stage_to)；recalculate_from_history 与 game_system._writeback_affection_delta（直 UPDATE current_affection）并发交错时 total_before 可能读到被改写值，同一次跃迁被两条路径各插一条 stage_log。当前串行调用不触发，无 DB 层兜底。修复：加 UNIQUE 约束或守卫原子化。
+
+- **[P3] Onboarding 双写标记不一致** | `app/widgets/onboarding.py:40`（写 `data/onboarding_done.json`）vs `app/widgets/main_window.py:321,334`（读/写 config.json 顶层 onboarding_done）| main_window 只查 config.json，从不读 data/onboarding_done.json；config.json 被重置/删除但 marker 文件仍在 → 引导再次弹出（反向亦然）。两套标记无同步逻辑。修复：统一单一标记源。
+
+- **[P3] affection_snapshots 无蛋卷快照** | `affection_snapshots` 表 | 14 行全部为 demo_linwan_001（2026-09-27~10-10），真实活跃 person 0d3d74cd 0 行快照——每日快照任务从未对真人对象跑过。复现：`SELECT count(*) FROM affection_snapshots WHERE person_id='0d3d74cd'` = 0。修复：快照任务接真实 person。
+
+- **[P3] focr.exe 运行时硬编码绝对路径** | `services/loveai_gpt/python/ocr_franken.py:37-38` | DEFAULT_FOCR_CANDIDATES 含 `F:\LoveAI_Tools\franken_ocr\focr.exe` 与 `G:\Portable\franken_ocr\focr.exe`；该候选被 `services/vision_collector.py:279` 在 rapidocr 失败时 from ocr_franken import FrankenOCR 真调用（Path.exists() 兜底不存在则跳过，但属不可移植盘符路径）。修复：改 runtime_paths 或环境变量。
+
+### 需求对照差异（第 6 轮新发现）
+
+- **[P2] R3.3-42 自报矛盾仍未收口** | `gateway/app/providers/registry.py:134-147` | 条目 huggingface_ssh：is_zero_config=True, needs_verify=False, enabled_by_default=**True**, priority=**1**（最高）, default_base_url="ssh chat.hf.co"；而 services/hf_ssh_channel.py 是 disabled 占位（exit=255 不可达），实际实现在 gateway/app/providers/ssh_chat.py。文档自注"两处口径矛盾，待统一"——截至本轮仍未统一；priority=1+enabled_by_default=True 可能让网关优先路由到不可达端点。
+
+- **[P3] R3.3-46 文档/实现命名漂移** | `services/superstition_playalong.py` | 需求写"新增 services/superstition_handler.py"+"话术库在 knowledge/superstition_scripts.md"；实际模块为 superstition_playalong.py（detect_superstition/generate_playalong_response/maybe_playalong 三函数齐全），knowledge/superstition_scripts.md 不存在，话术载体实为 knowledge/belief_bridge.json（已存在）。功能在、命名漂移。建议改文档。
+
+- R3.3-33（scam_patterns.py 六模式+SCAM_CHAINS 时序链+detect_scam_stage）、R3.3-45（persona_analyzer.py:4606 PERSONA_LAYERS+:4616 build_persona_6layer）、R3.3-60（task_engine.py:1917/:2072/:2142 三上游）均落地无差异。
+
+### 非 bug 说明（附证据）
+
+- **DB 核实 20 项全 PASS**：表数 39（_startup_probe 已 DROP）；integrity=ok；chat_messages 24,489（蛋卷 received 4,190/sent 7,418=11,608 不动）；deception 5,574 空串 0；loyalty 28↔28 集合相等；scores_json 19 键无 loyalty；蛋卷 total=73.9/recalc id=62（68.0→73.9 stage 6→7）/stage_log id=13（6→7@73.9）；persons 323 is_active 唯一；17 张 0 行空表未碰；persona JSON 1,921B SHA256 454f0aa5 零 b'\x；孤儿行 0（chat/affection/loyalty/ca/deception 的 person_id LEFT JOIN 全空）；WAL=0B 已 checkpoint。
+- **sqlite_sequence 落差**（chat seq=1,089,422 vs 24,489 等）：历史 purge/删除所致（bak_20261102_before_groupchat_purge 佐证），非异常。
+- **W5-4 补充证据（已登记范畴）**：affection_events 蛋卷 id=30（16:32 total_after=62.1）→ id=33（18:49 total_before=68.1）中间 +6.0 无轨迹；唯一 recalc id=62 是 68.0→73.9。即 62.1→68.1 与 68.0→73.9 两段中前者完全无审计。登记项同源，不重复报。
+- **config.json**：mtime=2026-11-03 04:23:15（01:02:46 异常 mtime 已被后续回写覆盖）；first_run=false / onboarding_done=true；无 chat_retention 段（走模块内默认 keep 500/max_age 180）；openrouter_key 在 llm.free.openrouter_key（人工项）。
+- **persona 目录**：persona_extraction_full.json=1,921B（mtime 05:26:15）；persona_extraction.json.bak_20261103_r3_sidecard=1,461B 仍在（R3 备份未删）。
+- **硬编码路径扫描**：除 ocr_franken.py（新 bug #6）外命中均为 vendored/build 文件或注释（rag_service.py:268、utils.py:500-502），非 LoveAI 业务运行时路径。
+- **GUI WARNING 均为外部渠道**（free_model_router 超时/model_unavailable/pollinations 402），无 Traceback。
+- **emotion_analyzer / voice_pipeline**：.get() 带默认值 + except 兜底，无 None/枚举问题。
+
+## 汇总（第 6 轮）
+
+- 本轮新增：**P1×1 + P2×2 + P3×4 = 7 条**（新 bug 6 条 + 需求差异 P2×1/P3×1 计 2，合计 7）
+- R4 修复核实：6+2 项**全部落地验证 PASS**（DB 20 项 + 代码回归逐文件）；pytest 子集 243 passed / 0 failed
+- 最值得修：**financial_reports 存量脏数据（P1）**——R4 修了新写入但 4 个 person 最新行 limit=0 仍恒判 dangerous；修法明确（迁移清理或读时重校验）
+- 登记待人工/跟进（不重复报）：W5-4 +6.0 跳变（已登记，62.1→68.1 补充证据）、config first_run 回写（已登记，settings_dialog 30 次全量写盘确认）、二进制垃圾 1,755 红线、OpenRouter key、workflow JSON 脚本

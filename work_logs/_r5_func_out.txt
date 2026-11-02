@@ -1,0 +1,14 @@
+=== registry ===
+ssh entry= NOT FOUND
+ssh enabled_by_default=False: False
+ssh priority=80: False
+zero_config top3= ['llm7', 'pollinations', 'ollama']
+
+=== focr path chain ===
+candidates= ['focr', 'F:\\LoveAI_Portable\\LoveAI-v2\\tools\\franken_ocr\\focr.exe', 'F:\\LoveAI_Tools\\franken_ocr\\focr.exe', 'G:\\Portable\\franken_ocr\\focr.exe']
+env-first head= X:\custom\focr.exe OK= True
+bundled tools exists= True
+old F:/G:/ fallback retained= True True
+
+=== financial validator ===
+legal passthrough= True illegal->None= True

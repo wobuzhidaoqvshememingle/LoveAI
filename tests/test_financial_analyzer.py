@@ -117,6 +117,50 @@ class TestFinancialAnalyzer(unittest.TestCase):
         self.assertIn("consumption_level", report)
         self.assertGreaterEqual(report["stress_index"], 0)
 
+    def test_validate_llm_report_invalid_falls_back(self) -> None:
+        """_validate_llm_report 对非法输入返回 None（触发 _estimate_from_signals 兜底）。
+
+        R4/R5 回归：unknown/0、负上限、NaN、超上限(>1e6)、中文枚举一律拒绝；
+        合法输入放行且归一化（大小写/空白）。
+        """
+        fa = FinancialAnalyzer(self.db, llm=None)
+        invalid_inputs = [
+            {"consumption_level": "unknown", "suggested_amount_limit": 0},
+            {"consumption_level": "mid", "suggested_amount_limit": -100},
+            {"consumption_level": "mid", "suggested_amount_limit": float("nan")},
+            {"consumption_level": "mid", "suggested_amount_limit": 1e9},
+            {"consumption_level": "中", "suggested_amount_limit": 5000},
+            {"consumption_level": "低", "suggested_amount_limit": 5000},
+        ]
+        for bad in invalid_inputs:
+            self.assertIsNone(
+                fa._validate_llm_report(dict(bad)),
+                f"非法输入应被拒绝并回退兜底: {bad}",
+            )
+        # 合法输入放行并归一化
+        ok = fa._validate_llm_report(
+            {"consumption_level": " HIGH ", "suggested_amount_limit": 8000,
+             "stress_index": 50}
+        )
+        self.assertIsNotNone(ok)
+        self.assertEqual(ok["consumption_level"], "high")
+        self.assertEqual(ok["suggested_amount_limit"], 8000.0)
+
+    def test_generate_report_bad_llm_falls_back_with_floor(self) -> None:
+        """LLM 返回 unknown/0 时 generate_report 须回退兜底，limit 有保底（不再 0/inf）。"""
+        llm = MagicMock()
+        llm.chat.return_value = (
+            '{"consumption_level":"unknown","suggested_amount_limit":0,'
+            '"stress_index":50,"summary":"无法判断"}'
+        )
+        fa = FinancialAnalyzer(self.db, llm=llm)
+        report = fa.generate_report("p1")
+        self.assertIn(report["consumption_level"],
+                      ("low", "mid", "mid_high", "high"))
+        self.assertGreater(report["suggested_amount_limit"], 0)
+        feas = fa.check_demand_feasibility("p1", 500.0, "一杯奶茶")
+        self.assertNotEqual(feas["risk_level"], "dangerous")
+
     # ------------------------------------------------------------------ #
     # 需求可行性分档
     # ------------------------------------------------------------------ #

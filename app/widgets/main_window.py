@@ -329,13 +329,20 @@ class MainWindow(QMainWindow):
             except Exception as e:
                 logger.warning("OnboardingWizard 弹出失败（降级为静默跳过）: %s", e)
             # 写标记（ConfigService.set 会即时落盘）
+            # R5 单一标记源收口：config.json 顶层 onboarding_done 为唯一源；
+            # 同时经同一份内存 ConfigService 把 app.first_run 收口为 False，
+            # 后续 settings_dialog 全量写盘（约 30 次/会话）dump 的是这份内存，
+            # 不会再把 first_run 回写成 True。
             try:
                 if cfg is not None:
                     cfg.set("onboarding_done", True)
+                    cfg.set("app.first_run", False)
             except Exception:
-                # 兜底走 facade 公开 API
+                # 兜底走 facade 公开 API（set_config_value 内部 json.loads，
+                # "true"/"false" 会被解析为 bool）
                 try:
                     self._facade.set_config_value("onboarding_done", "true")
+                    self._facade.set_config_value("app.first_run", "false")
                 except Exception:
                     pass
         except Exception as e:

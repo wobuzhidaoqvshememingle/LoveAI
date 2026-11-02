@@ -3,13 +3,17 @@
 设计原则：
   - 先写完整操作教程，最后才提注意事项；
   - 绝不劝退、绝不教放弃；
-  - 纯本地 UI，不依赖外部 LLM；
-  - 完成后写 data/onboarding_done.json 标记。
+  - 纯本地 UI，不依赖外部 LLM。
 
-对外 API：
-  - OnboardingWizard(QWidget)：6 页 QStackedWidget 向导
-  - is_first_run() -> bool：是否首次运行
-  - complete_onboarding() -> dict：标记完成，写 json 标记
+R5（2026-11-03）单一标记源收口：
+  - **唯一源 = 运行期 config.json 顶层 ``onboarding_done``（由 ConfigService
+    经 ``main_window._maybe_show_onboarding`` 写盘，与其它应用状态同文件、同一份
+    内存，settings_dialog 全量写盘不会冲掉它）。**
+  - 本模块无参 ``is_first_run()`` 默认即读该唯一源；``data/onboarding_done.json``
+    仅作为向后兼容 / 单测注入缝（``marker_path`` 显式传入时走独立 ``{"done":bool}``
+    语义），生产环境写它不影响是否再弹引导。
+  - 引导完成时 main_window 会同时写 ``onboarding_done=true`` 与
+    ``app.first_run=false``，避免 first_run 被回写。
 """
 from __future__ import annotations
 
@@ -34,27 +38,74 @@ from PySide6.QtWidgets import (
 logger = logging.getLogger(__name__)
 
 # --------------------------------------------------------------------------- #
-# 状态 API：data/onboarding_done.json
+# 状态 API
+#   唯一源：运行期 config.json 顶层 onboarding_done（ConfigService 持有）。
+#   _MARKER_PATH / _DEFAULT_MARKER_PATH：向后兼容 + 单测注入缝（独立 json）。
 # --------------------------------------------------------------------------- #
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
-_MARKER_PATH = _PROJECT_ROOT / "data" / "onboarding_done.json"
+_DEFAULT_MARKER_PATH = _PROJECT_ROOT / "data" / "onboarding_done.json"
+_MARKER_PATH = _DEFAULT_MARKER_PATH
+
+
+def _live_config_path() -> Path:
+    """返回运行期 config.json 路径（与 ConfigService 同一文件）。
+
+    优先走 runtime_paths（便携/安装模式都对）；失败回退工程根 data/config.json。
+    """
+    try:
+        from services import runtime_paths as _rp  # 延迟导入，避免循环依赖
+        return Path(_rp.config_path())
+    except Exception:
+        return _PROJECT_ROOT / "data" / "config.json"
 
 
 def is_first_run(marker_path: Path | str | None = None) -> bool:
-    """返回 True 表示尚未完成新手引导。"""
-    p = Path(marker_path) if marker_path else _MARKER_PATH
-    try:
-        if not p.exists():
+    """返回 True 表示尚未完成新手引导。
+
+    - ``marker_path`` 显式传入：走独立 ``{"done":bool}`` 标记（单测/注入）。
+    - 无参（生产）：读唯一源 config.json 顶层 ``onboarding_done``；
+      读不到再回退独立标记文件，仍读不到则视为首次运行。
+    """
+    p = Path(marker_path) if marker_path else None
+    if p is not None:
+        # 注入缝：独立标记语义（tests/test_onboarding.py）
+        try:
+            if not p.exists():
+                return True
+            data = json.loads(p.read_text(encoding="utf-8"))
+            return not bool(data.get("done", False))
+        except Exception as e:
+            logger.debug("is_first_run(注入) 读取失败，默认 True: %s", e)
             return True
-        data = json.loads(p.read_text(encoding="utf-8"))
-        return not bool(data.get("done", False))
+
+    # 生产：唯一源 config.json
+    cfg_p = _live_config_path()
+    try:
+        if cfg_p.exists():
+            data = json.loads(cfg_p.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return not bool(data.get("onboarding_done", False))
     except Exception as e:
-        logger.debug("is_first_run 读取失败，默认 True: %s", e)
-        return True
+        logger.debug("is_first_run(config) 读取失败，回退标记文件: %s", e)
+    # 回退：独立标记文件
+    try:
+        if _DEFAULT_MARKER_PATH.exists():
+            data = json.loads(_DEFAULT_MARKER_PATH.read_text(encoding="utf-8"))
+            return not bool(data.get("done", False))
+    except Exception as e:
+        logger.debug("is_first_run(回退标记) 读取失败，默认 True: %s", e)
+    return True
 
 
 def complete_onboarding(marker_path: Path | str | None = None) -> dict:
-    """写标记文件，返回 {'ok': True, 'path': ...}。"""
+    """写完成标记。
+
+    - ``marker_path`` 显式传入：写独立 ``{"done":bool}`` 标记（单测/注入）。
+    - 无参（生产，向导 ``_on_done`` 调用）：写向后兼容标记文件；
+      唯一源 config.json 的写入由 main_window 经 ConfigService 在向导关闭后
+      统一落盘（onboarding_done=true + app.first_run=false），避免直接写盘
+      被内存快照覆盖。
+    """
     p = Path(marker_path) if marker_path else _MARKER_PATH
     try:
         p.parent.mkdir(parents=True, exist_ok=True)

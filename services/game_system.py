@@ -272,6 +272,28 @@ class GameSystem:
                 "updated_at = datetime('now') WHERE person_id = :pid",
                 {"t": new_total, "sj": json.dumps(scores, ensure_ascii=False), "pid": pid},
             )
+            # W5-4（P1）：回写同步写一条 affection_events 审计行（同一事务，随 commit 落库），
+            # 消除"62.1→68.1 回写无事件"的审计断链。字段对齐 affection_engine._log_event。
+            _old_total = float(row[0] or 0)
+            conn.execute(
+                "INSERT INTO affection_events "
+                "(person_id, changed_at, dim, delta, reason, total_before, total_after, "
+                " stage_before, stage_after, event_type) "
+                "VALUES (:pid, datetime('now'), '__total__', :delta, :reason, "
+                " :tb, :ta, :sb, :sa, 'interaction_writeback')",
+                {
+                    "pid": pid,
+                    "delta": round(float(da), 2),
+                    "reason": (
+                        f"互动回写 affinity{float(da):+.1f}"
+                        f"/intimacy{float(di):+.1f}/trust{float(dt):+.1f}"
+                    )[:300],
+                    "tb": round(_old_total, 1),
+                    "ta": round(float(new_total), 1),
+                    "sb": max(0, min(9, int(_old_total // 10))),
+                    "sa": max(0, min(9, int(float(new_total) // 10))),
+                },
+            )
             conn.commit()
             logger.debug(
                 "game_system 回写好感度：pid=%s da=%s di=%s dt=%s total=%.1f",

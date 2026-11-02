@@ -354,6 +354,15 @@ class AffectionEngine:
             dual_track.ensure_loyalty_table(self.db)
         except Exception as e:  # noqa: BLE001
             logger.warning("loyalty 表初始化失败（读写时会再试）: %s", e)
+        # W6-4：affection_stage_log 防重复写（person_id+stage_to 唯一，同一阶段只记首次到达）。
+        # 若历史库有重复行需先 dedupe，否则建索引失败；这里失败仅告警不阻断启动。
+        try:
+            self.db.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_stage_log_person_stage "
+                "ON affection_stage_log(person_id, stage_to)"
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.debug("stage_log 唯一索引创建失败（可能有重复行）: %s", e)
         # R3.3-81：分析→delta 推理层（替代旧"关键词→固定delta"机械打分）。
         # 懒加载导入，失败不影响引擎启动（退化为空报告=无变化）。
         self._reasoner = None
@@ -686,8 +695,10 @@ class AffectionEngine:
         sb, sa = self.get_stage(total_before), self.get_stage(total_after)
         if sb != sa:
             try:
+                # W6-4：INSERT OR IGNORE + UNIQUE(person_id, stage_to) 防并发/重复写行
+                # （同一阶段只记首次到达；重算回退再进入已达阶段时静默跳过）。
                 self.db.execute(
-                    "INSERT INTO affection_stage_log "
+                    "INSERT OR IGNORE INTO affection_stage_log "
                     "(person_id, stage_from, stage_to, score_at) "
                     "VALUES (:pid, :sf, :st, :sc)",
                     {"pid": person_id, "sf": sb, "st": sa, "sc": round(total_after, 1)},
@@ -1227,6 +1238,12 @@ class AffectionEngine:
             f"沉默{days_silent}天，高分维度缓慢向中性回归{self.DECAY_RATIO*100:.1f}%",
             total_before, total_after, event_type="decay",
         )
+        # W6-6：每日衰减即真实 person 的快照时机（此前 take_daily_snapshot 无生产调用方，
+        # 导致真实人物无快照曲线）。衰减后落一条当日快照，失败不阻断主流程。
+        try:
+            self.take_daily_snapshot(person_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("衰减后写快照失败（忽略）: %s", exc)
         logger.info("好感度衰减 person=%s 沉默%d天", person_id, days_silent)
 
     def take_daily_snapshot(self, person_id: str) -> None:

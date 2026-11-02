@@ -27,16 +27,42 @@ OCR 从 `c/pet/pet_ocr.c` 模板匹配升级为深度学习 OCR。
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
 
-DEFAULT_FOCR_CANDIDATES = [
-    "focr",  # PATH 内
-    str(Path(__file__).resolve().parents[3] / "tools" / "franken_ocr" / "focr.exe"),
-    r"F:\LoveAI_Tools\franken_ocr\focr.exe",
-    r"G:\Portable\franken_ocr\focr.exe",
-]
+
+def _resolve_app_root() -> Path:
+    """冻结感知的仓库/包根：优先 runtime_paths（与 ocr_auto_router 一致），
+    失败（深目录直接 import、runtime_paths 不可导入）回退 __file__ 推导。"""
+    try:
+        from services.runtime_paths import app_root as _ar
+        return Path(_ar())
+    except Exception:
+        # services/loveai_gpt/python/ocr_franken.py -> parents[3] = 仓库根
+        return Path(__file__).resolve().parents[3]
+
+
+def _default_focr_candidates() -> list[str]:
+    """focr.exe 候选解析顺序（谁存在用谁，见 _find_focr）：
+      1) 环境变量 OCR_FOCR_EXE（最高优先，可配置/外部工具固定位置）；
+      2) PATH 内 focr；
+      3) 随包/仓库 tools\\franken_ocr\\focr.exe（冻结感知 runtime_paths）；
+      4) 旧绝对路径 F:\\ / G:\\（可配置回退，保留本机既有安装位置）。
+    """
+    cands: list[str] = []
+    ev = os.environ.get("OCR_FOCR_EXE")
+    if ev:
+        cands.append(ev)
+    cands.append("focr")  # PATH 内
+    cands.append(str(_resolve_app_root() / "tools" / "franken_ocr" / "focr.exe"))
+    cands.append(r"F:\LoveAI_Tools\franken_ocr\focr.exe")
+    cands.append(r"G:\Portable\franken_ocr\focr.exe")
+    return cands
+
+
+DEFAULT_FOCR_CANDIDATES = _default_focr_candidates()
 
 # 权重目录提示（focr 运行时按环境变量/工作目录查找 int8 权重）
 WEIGHTS_HINT = ("int8 权重约 4.16GB，需与 focr.exe 同目录或按 franken_ocr "
