@@ -29,8 +29,9 @@ deep_analysis.py — 波3 #65-72 / #80-90 分析深化框架
 import json
 from pathlib import Path
 
-DATA = r"F:\LoveAI_Portable\LoveAI-v2\data\distill_20261026.jsonl"
-OUT = r"F:\LoveAI_Portable\LoveAI-v2\data\deep_analysis_report_20261026.json"
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+DATA = str(_PROJECT_ROOT / "data" / "distill_20261026.jsonl")
+OUT = str(_PROJECT_ROOT / "data" / "deep_analysis_report_20261026.json")
 
 # 各机制的检测关键词
 CHECKS = {

@@ -4618,7 +4618,9 @@ def build_persona_6layer(person_id: str, chat_messages: list = None) -> dict:
     msgs = chat_messages or []
     out = {"person_id": person_id, "layers": {}}
     try:
-        texts = " ".join(str(m.get("text", "")) for m in msgs[:200])
+        _raw_texts = [str(m.get("text") or m.get("content", "")) for m in msgs[:200]]
+        # R3 画像层二进制垃圾缓解：跳过形如 b'\x..' 的二进制 repr，不进入画像 notes（不删聊天行）
+        texts = " ".join(t for t in _raw_texts if not re.match(r"^b'[^']*\\x", t))
         out["layers"][0] = {"rules": [x for x in ["从不主动道歉", "生气就冷战"] if x in texts] or ["(待观察)"]}
         out["layers"][1] = {"identity": "(24维画像见 analyze_persona)", "notes": texts[:50]}
         out["layers"][2] = {"catchphrases": [w for w in ["哈哈","哦","嗯"] if w in texts]}

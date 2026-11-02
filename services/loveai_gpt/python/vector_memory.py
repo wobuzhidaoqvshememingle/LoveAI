@@ -29,13 +29,14 @@ _VENDOR = Path(__file__).resolve().parent / "vendor"
 if _VENDOR.exists():
     sys.path.insert(0, str(_VENDOR))
 
-os.environ.setdefault("HF_HOME", r"F:\LoveAI_Portable\LoveAI-v2\models\hf_cache")
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+os.environ.setdefault("HF_HOME", str(_PROJECT_ROOT / "models" / "hf_cache"))
 
 MODEL_REPO = "Xenova/bge-small-zh-v1.5"
 MODEL_FILE = "onnx/model_quantized.onnx"
 TOKENIZER_FILE = "tokenizer.json"
 EMBED_DIM = 512
-DB_PATH = Path(r"F:\LoveAI_Portable\LoveAI-v2\data\vector_memory.db")
+DB_PATH = _PROJECT_ROOT / "data" / "vector_memory.db"
 
 
 class BgeSmallZhEmbedder:
@@ -102,7 +103,7 @@ class VectorMemory:
             db.load_extension(loadable_path())
         except Exception:
             # sqlite_vec 加载失败时尝试相对路径回退（如实：扩展必需）
-            db.load_extension(r"F:\LoveAI_Portable\LoveAI-v2\services\loveai_gpt\python\vendor\sqlite_vec\vec0.dll")
+            db.load_extension(str(_PROJECT_ROOT / "services" / "loveai_gpt" / "python" / "vendor" / "sqlite_vec" / "vec0.dll"))
         return db
 
     def _init_db(self):

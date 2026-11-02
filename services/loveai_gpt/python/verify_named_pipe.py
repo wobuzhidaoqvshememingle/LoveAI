@@ -5,8 +5,9 @@
 import threading, time, io, sys, struct
 from PIL import Image, ImageDraw
 import win32pipe, win32file, pywintypes
+from pathlib import Path
 
-LOG_PATH = r"C:\Users\87433\Doubao\chats\2026-10-04\new-chat-28\LoveAI-v2\services\loveai_gpt\python\named_pipe_verify.log"
+LOG_PATH = str(Path(__file__).resolve().parents[3] / "services" / "loveai_gpt" / "python" / "named_pipe_verify.log")
 
 def log(m):
     line = "[%s] %s" % (time.strftime("%H:%M:%S"), m)

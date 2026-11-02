@@ -4,7 +4,7 @@
 import torch, json, struct, argparse
 from pathlib import Path
 
-PROJ = Path(r"F:\LoveAI_Portable\LoveAI-v2")
+PROJ = Path(__file__).resolve().parents[3]
 CKPT_DIR = PROJ / "models/loveai_gpt"
 OUT = CKPT_DIR / "weights_c_v4.bin"
 TOK = CKPT_DIR / "tokenizer_char.json"

@@ -1,0 +1,103 @@
+=== .bak pre-fix hash check ===
+BAK services\chat_retention.py.bak_20261103_r3_ts_sep: MATCH=True got=F594C1F0C8AF7BB07B4309D4C22CA44513DF56FB7AB6F4C34AAA6BF15806234B
+BAK services\deception_detector.py.bak_20261103_r3_enum: MATCH=True got=2DA4B3200998E19BCC856272A69E044A7720629E151E9F2B5201948006F0567E
+BAK services\chat_importer.py.bak_20261103_r3_family: MATCH=True got=23BCF498CCDF11EAC7AC0C6A0EF04890AEDE37E57AEDED51EC8209A4F7E84EA7
+BAK services\chat_importer.py.bak_20261103_r4_nickts: MATCH=True got=E257DB24FCFE5601F111D9A0A292B40EB38D06D89812EF0923DECE4575151AA7
+BAK models\database.py.bak_20261103_r3_busy_timeout: MATCH=True got=8E7C12688FA20A3B2A2E27668F317586470063B9D05D8099C483F7BB1C7E2ECA
+BAK services\persona_analyzer.py.bak_20261103_r3_6layer: MATCH=True got=207EA0E5BDDCDD2DA51C59B943FEBEC8B72711948216D242F626E9B94E43883E
+--- loveai_gpt .bak spot (pre-fix prefix/suffix) ---
+GPTBAK services\loveai_gpt\c\auto_compare.py.bak_20261103_r3_paths: matchP=True matchS=True got=A5022E03BBA25D01206BEFE824AFE0C15961239085FCB18033144F17EDBA3D8A
+GPTBAK services\loveai_gpt\python\analyze_corpus.py.bak_20261103_r3_paths: matchP=True matchS=True got=3A70571F059AB94CBAC8B21DE73A4E04BF30369A734E1B206FB0CC122E86ED45
+GPTBAK services\loveai_gpt\pipelines\daily_retrain_workflow.json.bak_20261103_r3_paths: matchP=True matchS=True got=39BA649546C93B244B3107EB0D55E69A5A562F3ED1C47A794AE6EC3EBB912B68
+--- count .bak_20261103_r3* files ---
+loveai_gpt .bak_20261103_r3* count= 39
+
+=== DIFF spot-check (.bak vs current) ===
+
+### DIFF services\loveai_gpt\c\auto_compare.py  (+2 lines net)
+     
+    -C_DIR = Path(r"F:\LoveAI_Portable\LoveAI-v2\services\loveai_gpt\c")
+    -DATA_DIR = Path(r"F:\LoveAI_Portable\LoveAI-v2\data")
+    +# 由本文件位置推导项目根（LoveAI-v2）：c -> loveai_gpt -> services -> LoveAI-v2
+    +PROJECT_ROOT = Path(__file__).resolve().parents[3]
+    +C_DIR = Path(__file__).resolve().parent
+    +DATA_DIR = PROJECT_ROOT / "data"
+     DEFAULT_EXE = C_DIR / "test_gpt_c_arg.exe"
+    -DEFAULT_WEIGHTS = [r"F:\LoveAI_Portable\LoveAI-v2\models\loveai_gpt\weights_c_v4.bin"]
+    +DEFAULT_WEIGHTS = [PROJECT_ROOT / "models" / "loveai_gpt" / "weights_c_v4.bin"]
+     
+
+### DIFF services\loveai_gpt\python\analyze_corpus.py  (+2 lines net)
+     
+    -DATA = r"F:\LoveAI_Portable\LoveAI-v2\data\training\all_training.jsonl"
+    -OUT_LABELS = r"F:\LoveAI_Portable\LoveAI-v2\data\emotion_labels_20261026.json"
+    -OUT_PHRASES = r"F:\LoveAI_Portable\LoveAI-v2\data\phrase_bank_candidates_20261026.jsonl"
+    +# 由本文件位置推导项目根（LoveAI-v2）：python -> loveai_gpt -> services -> LoveAI-v2
+    +PROJECT_ROOT = Path(__file__).resolve().parents[3]
+    +DATA = str(PROJECT_ROOT / "data" / "training" / "all_training.jsonl")
+    +OUT_LABELS = str(PROJECT_ROOT / "data" / "emotion_labels_20261026.json")
+    +OUT_PHRASES = str(PROJECT_ROOT / "data" / "phrase_bank_candidates_20261026.jsonl")
+     
+
+### DIFF services\loveai_gpt\python\_verify_franken_fallback.py  (+2 lines net)
+     import sys
+    +from pathlib import Path
+     
+    -PYDIR = r"F:\LoveAI_Portable\LoveAI-v2\services\loveai_gpt\python"
+    +_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+    +PYDIR = str(Path(__file__).resolve().parent)
+     sys.path.insert(0, PYDIR)
+     
+    -PNG = r"F:\LoveAI_Portable\LoveAI-v2\tools\franken_ocr\test_wechat.png"
+    +PNG = str(_PROJECT_ROOT / "tools" / "franken_ocr" / "test_wechat.png")
+     img = Image.open(PNG).convert("RGB")
+
+### DIFF services\loveai_gpt\python\vector_memory.py  (+1 lines net)
+     
+    -os.environ.setdefault("HF_HOME", r"F:\LoveAI_Portable\LoveAI-v2\models\hf_cache")
+    +_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+    +os.environ.setdefault("HF_HOME", str(_PROJECT_ROOT / "models" / "hf_cache"))
+     
+     EMBED_DIM = 512
+    -DB_PATH = Path(r"F:\LoveAI_Portable\LoveAI-v2\data\vector_memory.db")
+    +DB_PATH = _PROJECT_ROOT / "data" / "vector_memory.db"
+     
+                 # sqlite_vec 加载失败时尝试相对路径回退（如实：扩展必需）
+    -            db.load_extension(r"F:\LoveAI_Portable\LoveAI-v2\services\loveai_gpt\python\vendor\sqlite_vec\vec0.dll")
+    +            db.load_extension(str(_PROJECT_ROOT / "services" / "loveai_gpt" / "python" / "vendor" / "sqlite_vec" / "vec0.dll"))
+             return db
+
+### DIFF services\loveai_gpt\python\teacher_generate.py  (+1 lines net)
+     
+    -GGUF = r"F:\LoveAI_Portable\LoveAI-v2\models_local\qwen2.5-0.5b-instruct-q4_k_m.gguf"
+    -SEED_FILE = r"F:\LoveAI_Portable\LoveAI-v2\data\train_v4.jsonl"  # 从现有数据抽 seed
+    -OUT_FILE = r"F:\LoveAI_Portable\LoveAI-v2\data\distill_20261026.jsonl"
+    +_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+    +GGUF = str(_PROJECT_ROOT / "models_local" / "qwen2.5-0.5b-instruct-q4_k_m.gguf")
+    +SEED_FILE = str(_PROJECT_ROOT / "data" / "train_v4.jsonl")  # 从现有数据抽 seed
+    +OUT_FILE = str(_PROJECT_ROOT / "data" / "distill_20261026.jsonl")
+     PROMPT_TPL = """你是蛋卷，一个温柔体贴的恋爱陪伴 AI。用口语化、自然、关心人的语气回复用户。
+
+### DIFF services\loveai_gpt\python\ocr_franken.py  (+0 lines net)
+         "focr",  # PATH 内
+    -    r"F:\LoveAI_Portable\LoveAI-v2\tools\franken_ocr\focr.exe",
+    +    str(Path(__file__).resolve().parents[3] / "tools" / "franken_ocr" / "focr.exe"),
+         r"F:\LoveAI_Tools\franken_ocr\focr.exe",
+     # 本机实测权重路径（第四批任务1 下载，hf-mirror 三分片重组）
+    -DEFAULT_FOCR_MODEL_DIR = Path(r"F:\LoveAI_Portable\LoveAI-v2\tools\franken_ocr\models")
+    +DEFAULT_FOCR_MODEL_DIR = Path(__file__).resolve().parents[3] / "tools" / "franken_ocr" / "models"
+     
+
+=== workflow JSON ===
+workflow json.load OK; top keys= ['name', 'nodes', 'connections', 'active', 'settings', 'pinData', 'versionId']
+residual old prefix 'new-chat-28' present= False
+new root 'F:\\LoveAI_Portable\\LoveAI-v2' present= False
+
+=== residual functional path grep in loveai_gpt (exclude .bak) ===
+old dead-prefix files (new-chat-28 / Doubao\chats): 0 []
+non-derived F:\LoveAI_Portable literal lines: 1
+    ('F:\\LoveAI_Portable\\LoveAI-v2\\services\\loveai_gpt\\python\\train_d512_l8_cont.py', 7, '- 日志：F:\\LoveAI_Portable\\LoveAI-v2\\_train_d512_cont.log（追加式）')
+
+=== preserved external paths check ===
+ocr_franken external Focr: {'F:\\LoveAI_Tools': True, 'G:\\Portable': True}
+wechat_db_export external WeChat: {'F:\\WeChat Files': True, 'F:\\xwechat_files': True}

@@ -57,8 +57,34 @@
 - R1 回归：application.py/settings_dialog.py 哈希与 R1 后基线一致（未在 R2 被改）
 - 证据文件：work_logs\acceptance_evidence_20261103_r2.md
 
+## R3 轮（2026-11-03，R2 遗留 3 项 + WorkBuddy 第 4 轮清单 11 条）已修
+
+| # | Bug | 优先级 | 状态 | 修复要点 |
+|---|-----|--------|------|----------|
+| R2 遗留 | deception_events 619 空 person_id 老数据 | P1 | ✅ 已修 | CSV 导出备份（92.6KB）→ DELETE 619（588 late_night+31 interest_reaction）；空串=0、总 6,193→5,574 |
+| R2 遗留 | scores_json 残留 loyalty（28 行 20 维） | P1/P2 | ✅ 已修 | 逐行 UPSERT loyalty 表（source=migrate_r2_unify）+ 剥离 scores_json.loyalty；0 残留；loyalty 表 29→28 行（清僵尸后）与 current_affection 一一对应；total_score 列未动 |
+| R2 遗留 | wx_brandprivatemsg@hardcode 僵尸账号 | P2 | ✅ 已修 | 动态扫描含 person_id 表逐表 CSV 备份后 DELETE 19 行（chat 8/current_affection 1/financial_reports 3（额外发现）/affection_events 5/loyalty 1/persons 1）；chat_messages 24,497→24,489（蛋卷 11,608 不动） |
+| R2 遗留 | R3.3-81 审计链主动触发 | P3 | ✅ 已修 | 整库备份后调 recalculate_from_history(蛋卷)：total 68.0→73.9（stage 6→7）、affection_events 新增 recalc id=62（68.0→73.9）、loyalty 表不变、11,608 不动 |
+| R4-1 | loyalty 双写迁移不完整（=R2 遗留 2，同修） | P1 | ✅ 已修 | 同上 |
+| R4-2 | _FAMILY_SUBJECT_WORDS 句子级过滤误伤 | P1 | ✅ 已修 | :121-130 改分句级：仅候选词所在分句含亲属主体词才排除；「我爸是医生，我是学生」→学生；家人职业/场景误报仍排除；蛋卷 occupation 回归守住 |
+| R4-3 | 画像层二进制 repr 垃圾污染 | P2 | ✅ 缓解+登记 | persona_analyzer.py:4621 提取侧加 b'\x…' 过滤（notes 不再混入垃圾）；写入方 service_facade.py 仍冻结，聊天行未删（11,608 红线） |
+| R4-4 | 侧卡双文件并存不一致 | P2 | ✅ 已修 | 勘察确认运行时代码无人读 persona_extraction.json（侧卡读 persona_profile.json）→ 蛋卷旧快照原子改名归档 .bak_20261103_r3_sidecard；代码 0 改动；full 保留有值 |
+| R4-5 | chat_retention 日期分隔符 T vs 空格 | P3 | ✅ 已修 | :150 B 策略 SQL 对 created_at 做 REPLACE('T',' ') 归一化；副本库构造同日边界 T/空格消息验证命中且不误删 |
+| R4-6 | _WX_NICK_TS 误匹配「好的 12:30」 | P2 | ✅ 已修 | :565-577 加守卫：昵称须为已知联系人或时间带完整日期才认作说话人行；短消息 content 保留 |
+| R4-7 | build_persona_6layer 只读 m["text"] | P3 | ✅ 已修 | persona_analyzer.py:4621 → m.get("text") or m.get("content","")，并叠加二进制 repr 过滤 |
+| R4-8 | database.py 无 busy_timeout | P1/P2 | ✅ 已修 | 既有 connect listener 补 PRAGMA busy_timeout=5000；实测连接返回 5000 |
+| R4-9 | loveai_gpt 硬编码旧开发机路径（40 文件） | P3 | ✅ 已修 | services/loveai_gpt/ 下 35 个离线 .py + 点名 2 脚本 + workflow JSON 前缀：统一改 Path(__file__).resolve().parents[3] 推导/根前缀修正；保留 vendored shebang、外部工具路径、docstring 示例串；全部 py_compile exit=0 |
+| R4-10 | config.json 明文 OpenRouter key | — | 📋 登记待用户 | data/config.json（已 gitignore）内 sk-or-v1-… 仅登记，未删未改；请用户在 OpenRouter 后台吊销/轮换 |
+| R4-11 | config.json first_run=true 与 onboarding_done=true 矛盾 | P3 | ✅ 已修 | 备份后仅改 first_run true→false（逐字节比对其余全同），key 未读取未动；JSON 合法 |
+| R3 补 | deception risk_level「未知」→「观察」 | P2 | ✅ 已修 | :740/:1265/:1297/:1381 四处产出改「观察」（对齐 data_pool 枚举 低/中/高/观察）；下游全量 grep 无 ==「未知」特判，digital_twin/strategy_advisor/task_engine 均 data_sufficient=False 提前返回，行为等价；19 单测绿 |
+
+## R3 验证轮结论（2026-11-03）
+- pytest 全量 **2543 passed / 2 skipped / 0 failed**（与 R2 基线一致；2 skip 为无 C 编译器环境性）
+- DB 只读抽查全 PASS：integrity=ok、chat_messages=24,489（−8=僵尸清理预期）、蛋卷 11,608、deception 空串=0、loyalty 28 行一一对应、蛋卷 total=73.9/stage=7/recalc id=62、僵尸各表残留=0、40 表
+- SHA256：7 个点名文件 + loveai_gpt 抽查 9 文件 + 9 个 .bak 实算与 fix md 记录逐项一致；R1/R2 冻结文件哈希未变（无回归）
+- 证据：work_logs\acceptance_evidence_20261103_r3.md；fix md：fix_20261103_r3_data_cleanup.md / family_subject.md / small_fixes.md / risk_enum.md / ts_separator.md / sidecard_unify.md
+
 ## 说明
-- birthday 已写回 persons（蛋卷=10月，具体日期聊天未提及）；occupation 已增强提取写回「学生（专升本在读）」——字段非空达标
-- "用户生日 10月5号"已落地 persons.user_birthday（蛋卷行，源自 persona_extraction.json 证据值「10月5号」）
-- llm_gateway.py 未改：注入逻辑已存在；R2 修的是 4 个测试未 mock _call_free 的回归（tests/test_llm_gateway_v2.py、tests/test_model_gaps.py 补 mock）
-- 冻结区 wechat_*.py×17、knowledge\、boost_glide_planner.py 本轮未动；1,755 条二进制垃圾写入方在 service_facade.py（冻结），仅登记
+- 蛋卷好感度 total=73.9/stage=7（R3 recalc 主动触发校准，68.0→73.9）；验收口径「非 stranger/0」达标
+- 二进制垃圾 1,755 条：聊天行未删（红线），提取侧已缓解；写入方 service_facade.py 冻结区维持登记
+- OpenRouter key 需人工吊销（config.json 内与 docs\_full_pytest_20261031.txt 同源）；workflow JSON 引用的 crawl_love_content.py/clean_and_append.py/train.exe 在当前 portable 布局不存在（旧布局迁移遗留，独立脚本归位问题，已如实标注）

@@ -118,10 +118,14 @@ def _occupation_candidate_ok(text: str, captured: str) -> bool:
     stripped = text.strip()
     if stripped.endswith(("?", "？")):
         return False
-    # 亲属主体：「我爸职业是医生」「我妈在XX上班」说的是家人，不是蛋卷本人
-    # （即便句子含"我"也排除，堵住「我X职业是Y」绕过过滤的漏洞）
-    for w in _FAMILY_SUBJECT_WORDS:
-        if w in text:
+    # 亲属主体：词级/分句级判断——只排除与亲属主体在同一分句里的候选。
+    # 「我爸职业是医生」说家人→排除"医生"；但「我爸是医生，我是学生」里
+    # "学生"在独立分句、是蛋卷本人自述，不能被同句的"我爸"连坐丢弃。
+    fam_words = [w for w in _FAMILY_SUBJECT_WORDS if w in text]
+    if fam_words:
+        clauses = [cl for cl in re.split(r"[，。,；;、!！?？\n]+", text) if cl]
+        cand_clauses = [cl for cl in clauses if c in cl]
+        if cand_clauses and any(any(w in cl for w in fam_words) for cl in cand_clauses):
             return False
     # 第三人称：整句在说别人的工作，不是她自己
     # 注意：仅当句子里同时出现第三人称词 AND 没有"我"主语时才排除
@@ -561,12 +565,17 @@ class ChatImporter:
             # 微信导出：昵称在前、时间在后   蛋卷 12:00 / 蛋卷 2026-10-05 00:00:03
             nick_ts = _WX_NICK_TS.match(stripped)
             if nick_ts and len(stripped) < 40:
-                flush()
-                pending_nick = None
                 speaker = nick_ts.group(1).strip()
-                cur_direction = self._classify(speaker, me_set, other_set) or "received"
-                cur_time = self._norm_ts(_join_ts(nick_ts.group(2), nick_ts.group(3)))
-                continue
+                known_dir = self._classify(speaker, me_set, other_set)
+                has_date = bool(nick_ts.group(2))  # group2=可选日期前缀
+                # 严格化：仅当"昵称"是已知联系人，或时间带完整日期时，才认作「昵称 时间」行；
+                # 否则像「好的 12:30」这类正文末尾带裸时间的短消息，不当昵称行，落回 content。
+                if known_dir or has_date:
+                    flush()
+                    pending_nick = None
+                    cur_direction = known_dir or "received"
+                    cur_time = self._norm_ts(_join_ts(nick_ts.group(2), nick_ts.group(3)))
+                    continue
 
             # 微信导出：时间在前、昵称在后（旧格式3，修复 group(2) 取秒丢时间戳 bug）
             ts_tail = _WX_TS_TAIL.match(stripped)

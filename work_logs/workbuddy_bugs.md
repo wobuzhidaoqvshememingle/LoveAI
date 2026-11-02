@@ -131,3 +131,93 @@
 - 最紧急：**微信导出格式解析失效（P1）**——R1 轮 P1-7 刚接通的 GUI 导入功能实际不可用；**occupation 第三人称误安（P1）**
 - 数据层新问题：**蛋卷 15.1% 消息是二进制垃圾（P2）**——建议 P0-1 恢复后清理这批脏数据
 - 已修确认：P1-5 探活 ✅ / P1-6 retention cfg ✅（keep 默认值未改）/ P1-7 导入链路 ✅（暴露格式3 bug）/ P2-8 occupation DB ✅（规则有漏洞）/ P2-9 单测 ✅
+
+---
+
+## [第4轮] 2026-11-03 04:00
+
+> 第 3 轮清单由修复循环组织者处理中，本轮以代码实测核实修复状态 + 找第 3 轮之外的新 bug + 回归审查。
+
+### 测试结果
+
+- **2543 passed / 2 skipped / 0 failed**（795s）——上轮 4 failed **全部转绿**（llm_gateway 4 链序测试已修）
+- 2 skipped 为 C 编译链路未接入（test_ai_detect_c / test_multi_factor_c），非回归
+
+### 第 3 轮清单修复状态核实（逐条，代码实测）
+
+| 第 3 轮项 | 状态 | 证据 |
+|---|---|---|
+| 微信导出格式解析（格式3合并成1条） | ✅ 已修 | chat_importer.py:39-41 三个正则（_WX_TS_ONLY/_WX_TS_TAIL/_WX_NICK_TS），:549-579 三分支处理，:558 _join_ts 完整拼接日期+时间不再丢秒 |
+| GBK 编码回退（import_file utf-8 硬编码） | ✅ 已修 | chat_importer.py:456-469 _read_text_auto：utf-8 严格失败→gb18030→utf-8+replace 三层兜底 |
+| 学生自述误报（场景词） | ✅ 已修 | chat_importer.py:73 「我在上课(?![的时间])」否定前瞻 |
+| "明天我生日"跨月进位（13月） | ✅ 已修 | chat_importer.py:211-216 `date(y,m,d)+timedelta(days=1)`，自动处理 31→1、12→1 |
+| occupation 第三人称漏洞 | ✅ 已修（有副作用） | chat_importer.py:95-98 _FAMILY_SUBJECT_WORDS，:123-125 整句含亲属词即 return False——过度过滤见新 bug #2 |
+| OCR 硬编码 F:\ 路径 | ✅ 已修 | ocr_auto_router.py:21-31 改用 models_local_dir() |
+| deception risk_level="未知" 枚举 | ❌ **未修** | deception_detector.py:740,1265,1297,1381 仍写"未知"；data_pool.py:42 枚举仅 低/中/高/观察；GUI 日志（gui_stderr_r1.log:1426）持续刷 DAL 枚举校验 WARNING |
+| 蛋卷 1,755 条二进制垃圾 | ❌ **未修（登记未修/待触发）** | DB 实测仍 1,755 行，样本 id=20919 content 仍 `b'(\xb5/\xfd...` |
+| 侧卡 JSON 与 DB 不一致 | ⚠️ 部分修 | persona_extraction_full.json（mtime 03:42）已含 occupation=学生（专升本在读）/birthday/user_birthday；旧 persona_extraction.json（01:25）仍 null，双文件并存未清理 |
+| 好感度 +6 跳变无事件审计 | ❌ **未修（登记未修/待触发）** | 蛋卷 affection_events 仍 7 行全 decay，无正向事件；全局唯一 bonus 在 prod_demo |
+| deception_events person_id 空串 | ✅ 代码已修，历史部分回填 | deception_detector.py:919-922 权威来源修复，:935-940 空串 continue 不入库；DB 空 person_id 从 6,193 降至 619（≤2026-10-05 历史数据） |
+| persons.soul_path 绝对盘符 | ✅ 已修 | DB 现值 `persons\0d3d74cd\SOUL.md`、`persons\0d3d74cd\personality.json`（相对路径） |
+| R3.3-78 loyalty 无独立持久化 | ⚠️ 代码已修，迁移不完整 | 新建 loyalty 表（dual_track.py:203-228），蛋卷已迁移（source=migrate_r2）；但其余 28 个 wx_ 账号 scores_json 仍内嵌 loyalty:50.0 且 loyalty 表无行（见新 bug #1） |
+| user_birthday 无列 | ✅ 已修 | persons 表 cid=17 新增 user_birthday TEXT；蛋卷值=10月5号 |
+| llm_gateway 4 链序测试 | ✅ 已修 | pytest 全绿 2543 passed / 0 failed |
+
+### 新 bug（第 4 轮新增）
+
+- **[P1] loyalty 双写路径迁移不完整：28 个 wx_ 账号 scores_json 仍内嵌 loyalty，与 loyalty 表默认值静默漂移** | `services/affection_engine.py:399-410,608-615` + DB `current_affection`/`loyalty` 表 | 新代码读 loyalty 走 `dual_track.read_loyalty()`（查 loyalty 表），写时把 scores['loyalty'] 转到 `upsert_loyalty()` 并从 scores_json 剥离；但 DB 29 个 current_affection 行中 28 个 wx_ 账号 scores_json 仍含 `"loyalty":50.0`（20 维），loyalty 表仅蛋卷 1 行（id=1, score=50.0, source=migrate_r2）。复现：`SELECT person_id, scores_json FROM current_affection`——蛋卷 19 维，其余 28 行 20 维含 loyalty。若这些账号触发旧路径读 scores_json['loyalty']，与 loyalty 表默认 50.0 漂移；触发 read_loyalty() 则 scores_json 里的 50.0 成死数据。修复：批量迁移剩余 28 行（scores_json 剥离 loyalty + 写 loyalty 表）。
+
+- **[P2] `_FAMILY_SUBJECT_WORDS` 过度过滤，误杀同句中的蛋卷自述职业** | `services/chat_importer.py:123-125` | `_occupation_candidate_ok` 检查整句是否含任何亲属词（我爸/我妈/我对象…），含即 return False。蛋卷同句先说家人再说自己（如"我爸是医生，我在专升本"）时，隐式学生信号 `我在专升本` 被整体否决 → occupation=None（显式"我是学生"不过滤，仍能提取）。复现：`_extract_occupation_birthday(["我爸是医生，我在专升本"])` → None。修复：过滤应在亲属词出现在自述模式匹配位置之前时触发，而非整句子串匹配。
+
+- **[P2] persona 画像层被二进制垃圾文本污染** | `data/persons/0d3d74cd/persona_extraction_full.json:23` | layers[1].notes=`"你已添加了强制四爱过猛成零，以上是打招呼的消息。 大傻逼 b'(\xb5/\xfd..."`——提取器把 DB 里 1,755 条二进制 repr 垃圾当成正常消息读进六层画像。复现：直接读该 json 第 23 行。修复：先清理 1,755 条垃圾再重跑画像。
+
+- **[P2] 侧卡双文件并存且内容不一致，运行时代码读旧文件会拿到 null 画像** | `data/persons/0d3d74cd/persona_extraction.json`（mtime 01:25，occupation/birthday=null，msg_count=500）vs `persona_extraction_full.json`（mtime 03:42，occupation/birthday 有值，total_messages=11608） | 需确认运行时代码读哪个文件；若读旧路径则画像为空。修复：删除旧文件或统一读 full 文件。
+
+- **[P3] chat_retention 日期分隔符不一致（T vs 空格），边界日消息漏删** | `services/chat_retention.py:66`（`strftime("%Y-%m-%d %H:%M:%S")` 空格分隔）vs `services/chat_importer.py:628`（`datetime.isoformat()` T 分隔） | SQLite 字符串比较位置 10 "T"(0x54) > " "(0x20)，同日 T 格式消息被判定比 threshold 新 → B 策略漏删 threshold 当天 00:00-03:00 的消息（保守方向不丢数据，但 retention 执行不彻底）。复现：threshold="2026-05-07 03:00:00"，消息 created_at="2026-05-07T01:00:00" → `last_ts < threshold` 为 False（应为 True）。修复：统一分隔符或 datetime 比较。
+
+- **[P3] `_WX_NICK_TS` 误匹配短消息正文（结尾带时间）** | `services/chat_importer.py:41,562-569` | 正则 `^([^\s:：]{1,20})\s+(?:date\s+)?time\s*$` 会匹配"好的 12:30"这类消息正文，把"好的"当昵称、整行当时间戳头，content 丢失。复现：import 文本含独立一行"好的 12:30" → 解析为 received 消息 at 12:30，content 空。概率低但存在。修复：昵称行需上下文佐证（如下一行确实是内容）。
+
+- **[P3] `build_persona_6layer` 读 `m.get("text")`，脚本直传 DB 行（只有 content）时画像全空** | `services/persona_analyzer.py:4621` | `texts = " ".join(str(m.get("text","")) for m in msgs[:200])`；chat_importer 调用时 :715 塞了 text+content 双 key 生产路径无问题，但 `_rerun_persona_full.py:37`、`_verify_and_rerun.py:75` 直接传 DB 行（只有 content）→ 六层画像全空。修复：`m.get("text") or m.get("content") or ""`。
+
+- **[P3] `models/database.py` 未设 busy_timeout，多线程并发写可能 `database is locked`** | `models/database.py:360-376` | `_install_sqlite_pragmas` 只设 journal_mode=WAL + synchronous=NORMAL，无 `PRAGMA busy_timeout`（默认 0，立刻报锁）。GUI + analyze_chat 后台线程 + 外部脚本并发访问同一 DB 时偶发锁冲突。修复：connect 事件里加 `cur.execute("PRAGMA busy_timeout=5000")`。
+
+- **[P3] loveai_gpt 子模块硬编码旧开发机路径（当前机器不存在）** | `services/loveai_gpt/c/auto_compare.py:25-28`（3 处 F:\ 路径）+ `services/loveai_gpt/python/analyze_corpus.py:10-12`（3 处）+ `services/loveai_gpt/pipelines/daily_retrain_workflow.json:26,40,54,68`（硬编码 `C:\Users\87433\Doubao\chats\2026-10-04\new-chat-28\LoveAI-v2\...`，该路径在 F:\LoveAI_Portable 下不存在） | loveai_gpt 被 app/application.py:323、services/codex_adaptation.py:400,437 运行时引用；auto_compare/analyze_corpus 是独立通宵脚本不在启动链，但 daily_retrain_workflow.json 若被调度执行会直接失败。修复：路径改 runtime_paths 或相对路径。
+
+- **[P3] config.json 明文存储 OpenRouter API key** | `data/config.json:62` | `"openrouter_key": "sk-or-v1-725d0fb...` 明文，无加密/无环境变量兜底。修复：key 移环境变量或加密存储。
+
+- **[P3] config.json 首跑状态矛盾** | `data/config.json:5`（app.first_run=true）与 `:147`（onboarding_done=true）同时为 true | 逻辑矛盾，可能触发重复 onboarding 引导。修复：对齐状态。
+
+### 修复回归审查（第 4 轮）
+
+| 改动文件 | 回归检查结果 |
+|---|---|
+| deception_detector.py (+26/-8) | ✅ person_id 权威来源修复（:919-922 调用方传入>消息自带>空串跳过）逻辑正确，空串 continue 不落库，不影响已有事件查询。无回归 |
+| chat_retention.py (+68) | ✅ keep≤0/max_age≤0 双短路（:126-127）正确，两策略独立禁用；ROW_NUMBER 分批删除正确。无回归（日期分隔符为既有设计不一致，非本轮引入） |
+| chat_importer.py (+181) | ⚠️ 微信三行格式 group 编号正确；timedelta 正确；GBK 三层回退正确；唯一副作用 _FAMILY_SUBJECT_WORDS 过度过滤（新 bug #2） |
+| affection_engine.py (+130) | ✅ pytest 全绿（test_affection_engine 61 warnings 无 failed） |
+| game_system.py (+78) / ocr_auto_router.py (+6) / dual_track.py (+127) | ✅ 全绿，无回归 |
+
+### 需求对照差异（第 4 轮）
+
+- **[P1] R3.3-81 文档声称"已完成"但 DB 证据不支持** | `docs/功能需求文档.md:4161` 状态行"已完成（2026-10-10，交付见 docs\交付_R3.3-81_指标函数化.md）" | 交付文档存在（10,314 bytes），但蛋卷 affection_events 7 行全 decay，无任何 message/bonus/正向事件——"好感/忠诚/任务进度由分析结论驱动"的事件审计链在真实主人物上完全没有正向写入。文档说完成，数据不支持已落地。
+- R3.3-78 验收点 3（reward_loyalty 进目标函数）：文档 :4288 已如实登记"decision_contract.py OBJECTIVE_KEYS 七维仍无 loyalty，与 boost_glide_planner.py 只读勿改铁律冲突，需用户拍板"——非新发现，确认仍未解决。
+- R3.3-32 模型冷却已实现（free_model_router.py:1501 cooldown_snapshot / :1511 get_cooldown_status / :1514-1529 429 分级冷却），无差异。
+
+### 非 bug 说明（附证据）
+
+- **deception "未知"枚举校验只 WARNING 不阻断**：data_pool.py:84-86 枚举失败仅 logger.warning 仍写入 profile，不崩溃但持续刷日志。修法明确：把"未知"改"观察"（枚举内合法值）。
+- **build_persona_6layer 生产路径无 bug**：chat_importer :715 归一化 text+content 双 key，GUI 导入流程六层画像正常工作；仅脚本直传 DB 行时失效（新 bug #6）。
+- **_norm_ts 1900 年回退**：:626-627 纯时间戳（"12:00"）解析 year=1900 后 replace 当前年，正确。
+- **chat_retention VACUUM 时机**：:257-267 仅 not dry_run 时 VACUUM，dry_run 强制跳过，正确。
+- **calibration_runner.py（764 行）**：multiclass_brier/ece_from_records/murphy_decomposition 数值正确，try/except 完善，无 bug。
+- **collectors/base.py / store.py**：Message 标准格式 + 去重逻辑（wechat_msg_id 优先，content+direction 兜底）正确，revokemsg 标记正确，无 bug。
+- **deception_events 剩 619 空 person_id 是历史遗留**：detected_at 集中在 2026-09-22 与 2026-10-05（修复前），新数据不再产生空行。
+- **wx_brandprivatemsg@hardcode 僵尸 person**：is_active=0，8 条 chat_messages，公众号消息自动注册产物；P0微信解密接线报告已登记 content 乱码问题。非新 bug。
+- **affection_engine.py:121 注释过时**：注释仍写"loyalty 并列存储在 scores_json 顶层"，但代码已改走 dual_track.loyalty 表；注释与代码不一致，代码行为正确。
+
+## 汇总（第 4 轮）
+
+- 本轮新增：**P1×1 + P2×3 + P3×7 = 11 条**
+- 修复状态：第 3 轮 10 条中 7 条已修（微信格式/GBK/学生前瞻/跨月/亲属过滤/OCR/soul_path/user_birthday/deception person_id）+ 1 条部分修（侧卡）+ 2 条未修（二进制垃圾 1,755、好感度审计，登记待触发）+ 1 条未修（deception "未知"）+ 1 条未修全（loyalty 迁移，升级 P1）
+- pytest 全绿 2543 passed / 0 failed（llm_gateway 链序测试已修）
+- 遗留项（切人单例/record_interaction 不回写/user_birthday 已修/R3.3-78 部分）按上轮登记持续跟踪，本轮无新进展

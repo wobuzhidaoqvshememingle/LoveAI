@@ -1,0 +1,79 @@
+=== DB OPEN (mode=ro) === F:\LoveAI_Portable\LoveAI-v2\data\loveai.db
+TABLE_COUNT= 40
+TABLES= ['_startup_probe', 'affection_events', 'affection_snapshots', 'affection_stage_log', 'analysis_records', 'behavior_baseline', 'chat_messages', 'chat_outcome_log', 'current_affection', 'deception_events', 'expense_records', 'feedback_records', 'financial_reports', 'giving_records', 'guides', 'long_term_memory', 'loyalty', 'male_mood_cycles', 'medals', 'memories', 'menstrual_cycles', 'mood_patterns', 'mood_records', 'nontext_annotations', 'person_photos', 'person_preferences', 'persons', 'plugin_states', 'prediction_records', 'relationship_events', 'settings', 'sqlite_sequence', 'strategy_history', 'tasks', 'tutorials', 'twin_feedback', 'user_ability', 'user_medals', 'user_profile', 'user_speech_style']
+--- integrity_check ---
+integrity_check= ok
+COLS chat_messages= ['id', 'person_id', 'direction', 'content', 'msg_type', 'emotion', 'emotion_score', 'wechat_msg_id', 'created_at', 'is_withdrawn']
+COLS deception_events= ['id', 'person_id', 'event_type', 'content', 'context', 'detected_at', 'severity', 'classification', 'notes']
+COLS current_affection= ['person_id', 'scores_json', 'total_score', 'updated_at']
+COLS loyalty= ['id', 'person_id', 'score', 'updated_at', 'source']
+COLS affection_events= ['id', 'person_id', 'changed_at', 'dim', 'delta', 'reason', 'total_before', 'total_after', 'stage_before', 'stage_after', 'event_type']
+COLS persons= ['id', 'nickname', 'wechat_nickname', 'gender', 'birthday', 'occupation', 'relationship_stage', 'soul_path', 'portrait_path', 'user_perspective_gender', 'created_at', 'updated_at', 'is_active', 'wxid', 'aliases', 'wxids', 'personality_path', 'user_birthday']
+COLS financial_reports= ['id', 'person_id', 'income_estimate', 'disposable_income', 'consumption_level', 'large_purchase_capacity', 'stress_index', 'suggested_amount_limit', 'raw_signals', 'report_json', 'created_at']
+--- persons matching 0d3d74cd ---
+PERSON_ROW= {'id': '0d3d74cd', 'nickname': '蛋卷', 'occupation': '学生（专升本在读）', 'birthday': '10月（具体日期未提及）', 'user_birthday': '10月5号', 'relationship_stage': 7, 'soul_path': 'persons\\0d3d74cd\\SOUL.md', 'personality_path': 'persons\\0d3d74cd\\personality.json', 'is_active': 1}
+DANJU_PID= '0d3d74cd'
+--- chat_messages ---
+chat_messages_total= 24489
+danju_msgs= 11608
+danju_by_dir= [{'direction': 'received', 'c': 4190}, {'direction': 'sent', 'c': 7418}]
+--- deception_events ---
+deception_total= 5574
+deception_empty_pid= 0
+deception_sample_nonempty= [{'id': 95, 'person_id': '0d3d74cd', 'event_type': 'interest_reaction'}, {'id': 100, 'person_id': '0d3d74cd', 'event_type': 'interest_reaction'}, {'id': 138, 'person_id': '0d3d74cd', 'event_type': 'interest_reaction'}]
+--- current_affection ---
+ca_total= 28
+ca_rows_with_loyalty_key= 0
+danju_scores_json_keycount= 19
+danju_scores_json_keys= ['physical_attraction', 'chat_resonance', 'humor', 'thoughtfulness', 'trust', 'respect', 'common_interest', 'emotional_value', 'future_alignment', 'family', 'spending', 'lifestyle', 'independence', 'security', 'growth', 'romance', 'emotional_stability', 'intimacy', 'health']
+danju_has_loyalty_in_json= False
+danju_ca_total_score= 73.9
+danju_persons_stage= 7
+--- loyalty ---
+loyalty_total= 28
+ca_minus_loyalty= 0
+loyalty_minus_ca= 0
+loyalty_danju= [{'id': 1, 'person_id': '0d3d74cd', 'score': 50.0, 'updated_at': '2026-11-02 19:36:28', 'source': 'migrate_r2'}]
+--- affection_events ---
+ae_total= 57
+ae_danju_recalc= [{'id': 62, 'person_id': '0d3d74cd', 'changed_at': '2026-11-02 20:22:30', 'dim': '__total__', 'delta': 5.9, 'reason': '历史重算：11608条消息（主动示好167/付出11/傲娇2）', 'total_before': 68.0, 'total_after': 73.9, 'stage_before': 6, 'stage_after': 7, 'event_type': 'recalc'}]
+ae_danju_maxid= 62
+--- zombie wx_brandprivatemsg@hardcode ---
+zombie_residual persons= 0
+zombie_residual chat_messages= 0
+zombie_residual current_affection= 0
+zombie_residual financial_reports= 0
+zombie_residual affection_events= 0
+zombie_residual loyalty= 0
+--- persons danju detail ---
+danju_occupation= 学生（专升本在读）
+danju_birthday= 10月（具体日期未提及）
+danju_user_birthday= 10月5号
+danju_soul_path= persons\0d3d74cd\SOUL.md
+danju_personality_path= persons\0d3d74cd\personality.json
+
+=== SHA256 ===
+HASH services/chat_retention.py: got=1D786B1F1980C7193BE111D4E89FD75486070EA88BDA7B6F49106FADE71001E6 exp=1D786B1F1980C7193BE111D4E89FD75486070EA88BDA7B6F49106FADE71001E6 MATCH=True
+HASH services/deception_detector.py: got=1747586CA31F9ED0FB4EA3D063DF521E6FDD2D4D1F49BA80D203DC708A286E9D exp=1747586CA31F9ED0FB4EA3D063DF521E6FDD2D4D1F49BA80D203DC708A286E9D MATCH=True
+HASH services/chat_importer.py: got=9C80645E5E49912EB34CCD246312011C3D9E7AA2B6C48192E7E9A800B4A2186B exp=9C80645E5E49912EB34CCD246312011C3D9E7AA2B6C48192E7E9A800B4A2186B MATCH=True
+HASH models/database.py: got=5BA7558080CADDBE4597D726FE6BA1CA7A2E676616C8BBE48B1CCA0EDBC4C176 exp=5BA7558080CADDBE4597D726FE6BA1CA7A2E676616C8BBE48B1CCA0EDBC4C176 MATCH=True
+HASH services/persona_analyzer.py: got=408F4DE0C62B15B373A2AB4FA56C78CDEF38DE9BF585077C88C2BE9764B2AB6B exp=408F4DE0C62B15B373A2AB4FA56C78CDEF38DE9BF585077C88C2BE9764B2AB6B MATCH=True
+HASH data/loveai.db: got=9E6DDF17509C8EF27A09AA458ED5E292C11B8AB18833AD2532AEA607C20A3B7F exp=9E6DDF17509C8EF27A09AA458ED5E292C11B8AB18833AD2532AEA607C20A3B7F MATCH=True
+HASH data/config.json: got=11C5DD42C94465845D5A698DD51557EB0C5BC07A5977C5C581755002ACBE1824 exp=11C5DD42C94465845D5A698DD51557EB0C5BC07A5977C5C581755002ACBE1824 MATCH=True
+--- R1/R2 regression prefix ---
+REG app/application.py: got=6CE22F7DB9B6E9833CD09EC9C5304DD689FABB6DCA5637E4694270F0401F2DF2 exp_prefix=6CE22F7D PREFIX_MATCH=True
+REG app/widgets/settings_dialog.py: got=530F3D4C63CD0152A68208F323CDDF0517DD19440735A46C6883459D950820A3 exp_prefix=530F3D4C PREFIX_MATCH=True
+REG app/service_facade.py: got=453E6D00784668B5701514B33AECBAB27BAB794E9277450B8C196FA2AFAA0124 exp_prefix=453E6D00 PREFIX_MATCH=True
+REG services/game_system.py: got=CD02A9F7FA29603A4EEB0FC4812F8D827121CF42E3577684263B12EB62C52020 exp_prefix=CD02A9F7 PREFIX_MATCH=True
+REG services/dual_track.py: got=5C1651DB2B7F71AE42C0C9FDA05A2B519728FFCFE15C315404E299A499B7C480 exp_prefix=5C1651DB PREFIX_MATCH=True
+REG services/affection_engine.py: got=73B49A217483A7268250249F9745D673D003AE8FC30B68FD0625D357EB88DB7D exp_prefix=73B49A21 PREFIX_MATCH=True
+--- loveai_gpt batch spot check (prefix/suffix) ---
+GPT services/loveai_gpt/c/auto_compare.py: got=1CE3B8B61EBAE45AF9171DA7FAF25DE97FC0A812E3811E9278C9F0F757E12A57 pre=1CE3B8B6 matchP=True suf=2A57 matchS=True
+GPT services/loveai_gpt/python/analyze_corpus.py: got=59B28AEB67497BB471B2CB42577EA39E1987175FCC457CC6D75C75CBAEDA8315 pre=59B28AEB matchP=True suf=A8315 matchS=True
+GPT services/loveai_gpt/python/_verify_franken_fallback.py: got=C579C0F9C0A43739D58F6A3C2E4D0A8CAE9784E5CA4DE687DB2E356511C007FF pre=C579C0F9 matchP=True suf=07FF matchS=True
+GPT services/loveai_gpt/pipelines/daily_retrain_workflow.json: got=1444ACEEF2DB0B21941633A27F468436696F5BC6FC74355EFD442F1EE90438E5 pre=1444ACEE matchP=True suf=438E5 matchS=True
+GPT services/loveai_gpt/data/_inspect_tok.py: got=1230C37A5B82B0A9593F3CDD27A4D3B3DD7B43B860F8429C1F1DFAEDF5BD1C6E pre=1230C37A matchP=True suf=1C6E matchS=True
+GPT services/loveai_gpt/python/vector_memory.py: got=D236B6821ED554ED3A55C1518331885ADE13FD7EC9414E1271FA83291196C1A6 pre=D236B682 matchP=True suf=1A6 matchS=True
+GPT services/loveai_gpt/python/teacher_generate.py: got=7861312DCE0E6ADCDD998B208BD298F8AE814565F83647558BA34007A8E6D660 pre=7861312D matchP=True suf=D660 matchS=True
+GPT services/loveai_gpt/python/ocr_franken.py: got=A1A6ACA3CCA0875CB61536F2AEB0E39C0823BC3F4EE97A98A20A8E241F7575A3 pre=A1A6ACA3 matchP=True suf=575A3 matchS=True
+GPT services/loveai_gpt/python/wechat_db_export.py: got=490962D1423958F899E545E78FE98132C9BAAB51D98F5FD23A77DF3AEEF9DA5E pre=490962D1 matchP=True suf=DA5E matchS=True

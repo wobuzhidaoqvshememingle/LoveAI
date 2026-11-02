@@ -1,7 +1,9 @@
 """analyze_ocr_template2.py - 统计 OCR 模板条目数（ch_code 结构）"""
 import re
+from pathlib import Path
 
-p = r"C:\Users\87433\Doubao\chats\2026-10-04\new-chat-28\LoveAI-v2\services\loveai_gpt\c\pet\ocr_templates_generated.h"
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+p = str(_PROJECT_ROOT / "services" / "loveai_gpt" / "c" / "pet" / "ocr_templates_generated.h")
 s = open(p, encoding="utf-8", errors="ignore").read()
 
 # 数 OcrTpl 条目：{ ch_code, { 模式

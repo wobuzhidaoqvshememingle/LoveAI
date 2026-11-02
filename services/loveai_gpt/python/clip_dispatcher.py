@@ -12,7 +12,8 @@ import json
 from pathlib import Path
 from dataclasses import dataclass
 
-EMOTION_FILE = Path(r"F:\LoveAI_Portable\LoveAI-v2\data\emotion_labels_20261026.json")
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+EMOTION_FILE = _PROJECT_ROOT / "data" / "emotion_labels_20261026.json"
 
 # 预制片段库骨架：情绪标签 → 片段 ID 列表
 CLIP_LIBRARY = {

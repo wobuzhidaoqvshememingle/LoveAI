@@ -7,9 +7,11 @@ import re
 from collections import Counter
 from pathlib import Path
 
-DATA = r"F:\LoveAI_Portable\LoveAI-v2\data\training\all_training.jsonl"
-OUT_LABELS = r"F:\LoveAI_Portable\LoveAI-v2\data\emotion_labels_20261026.json"
-OUT_PHRASES = r"F:\LoveAI_Portable\LoveAI-v2\data\phrase_bank_candidates_20261026.jsonl"
+# 由本文件位置推导项目根（LoveAI-v2）：python -> loveai_gpt -> services -> LoveAI-v2
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+DATA = str(PROJECT_ROOT / "data" / "training" / "all_training.jsonl")
+OUT_LABELS = str(PROJECT_ROOT / "data" / "emotion_labels_20261026.json")
+OUT_PHRASES = str(PROJECT_ROOT / "data" / "phrase_bank_candidates_20261026.jsonl")
 
 # 读数据
 users = []

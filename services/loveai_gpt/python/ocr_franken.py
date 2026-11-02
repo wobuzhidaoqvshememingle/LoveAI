@@ -33,7 +33,7 @@ from pathlib import Path
 
 DEFAULT_FOCR_CANDIDATES = [
     "focr",  # PATH 内
-    r"F:\LoveAI_Portable\LoveAI-v2\tools\franken_ocr\focr.exe",
+    str(Path(__file__).resolve().parents[3] / "tools" / "franken_ocr" / "focr.exe"),
     r"F:\LoveAI_Tools\franken_ocr\focr.exe",
     r"G:\Portable\franken_ocr\focr.exe",
 ]
@@ -43,7 +43,7 @@ WEIGHTS_HINT = ("int8 权重约 4.16GB，需与 focr.exe 同目录或按 franken
                 "README 配置（FOCR_MODEL_PATH 指向含 unlimited-ocr.v0.7.0.int8.focrq 的目录）")
 
 # 本机实测权重路径（第四批任务1 下载，hf-mirror 三分片重组）
-DEFAULT_FOCR_MODEL_DIR = Path(r"F:\LoveAI_Portable\LoveAI-v2\tools\franken_ocr\models")
+DEFAULT_FOCR_MODEL_DIR = Path(__file__).resolve().parents[3] / "tools" / "franken_ocr" / "models"
 
 
 class FrankenOCR:

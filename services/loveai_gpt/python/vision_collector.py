@@ -50,7 +50,7 @@ class _BITMAPINFO(_ctypes.Structure):
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("vision_collector")
 
-PROJ = Path(r"F:\LoveAI_Portable\LoveAI-v2")
+PROJ = Path(__file__).resolve().parents[3]
 EVENTS_PATH = PROJ / "data" / "events.jsonl"
 
 # ---- 微信未读红点 BGR（#FA5151）----

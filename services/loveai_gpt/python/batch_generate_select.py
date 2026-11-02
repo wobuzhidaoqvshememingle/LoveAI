@@ -11,8 +11,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-EMOTION_FILE = Path(r"F:\LoveAI_Portable\LoveAI-v2\data\emotion_labels_20261026.json")
-TRAIN_DATA = Path(r"F:\LoveAI_Portable\LoveAI-v2\data\training\all_training_cleaned.jsonl")
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+EMOTION_FILE = _PROJECT_ROOT / "data" / "emotion_labels_20261026.json"
+TRAIN_DATA = _PROJECT_ROOT / "data" / "training" / "all_training_cleaned.jsonl"
 FORBIDDEN = ["分手", "出轨", "卖课"]  # 禁忌词（PUA 用词边界单独处理）
 FORBIDDEN_RE = [re.compile(r"(?<![不反非没无])PUA")]  # 否定前缀不误伤
 

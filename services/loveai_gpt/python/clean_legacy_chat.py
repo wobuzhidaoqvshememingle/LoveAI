@@ -5,8 +5,9 @@ clean_legacy_chat.py — 从 legacy chat_history.json 抽真实对话对
 import json
 from pathlib import Path
 
-SRC = r"F:\LoveAI_Portable\LoveAI-v2\tools\legacy_archive\LoveAI_archive_20261009\loveai\chat_history.json"
-OUT = r"F:\LoveAI_Portable\LoveAI-v2\data\distill_legacy_20261026.jsonl"
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+SRC = str(_PROJECT_ROOT / "tools" / "legacy_archive" / "LoveAI_archive_20261009" / "loveai" / "chat_history.json")
+OUT = str(_PROJECT_ROOT / "data" / "distill_legacy_20261026.jsonl")
 
 with open(SRC, "r", encoding="utf-8") as f:
     msgs = json.load(f)

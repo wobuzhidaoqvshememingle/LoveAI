@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-PROJ = Path(r"C:\Users\87433\Doubao\chats\2026-10-04\new-chat-28\LoveAI-v2")
+PROJ = Path(__file__).resolve().parents[3]
 TOK_IN = PROJ / "models/loveai_gpt/tokenizer_char.json"
 TOK_OUT = PROJ / "models/loveai_gpt/vocab_char.txt"
 

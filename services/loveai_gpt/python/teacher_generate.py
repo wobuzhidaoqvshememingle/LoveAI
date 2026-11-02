@@ -14,9 +14,10 @@ import os
 import time
 from pathlib import Path
 
-GGUF = r"F:\LoveAI_Portable\LoveAI-v2\models_local\qwen2.5-0.5b-instruct-q4_k_m.gguf"
-SEED_FILE = r"F:\LoveAI_Portable\LoveAI-v2\data\train_v4.jsonl"  # 从现有数据抽 seed
-OUT_FILE = r"F:\LoveAI_Portable\LoveAI-v2\data\distill_20261026.jsonl"
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+GGUF = str(_PROJECT_ROOT / "models_local" / "qwen2.5-0.5b-instruct-q4_k_m.gguf")
+SEED_FILE = str(_PROJECT_ROOT / "data" / "train_v4.jsonl")  # 从现有数据抽 seed
+OUT_FILE = str(_PROJECT_ROOT / "data" / "distill_20261026.jsonl")
 PROMPT_TPL = """你是蛋卷，一个温柔体贴的恋爱陪伴 AI。用口语化、自然、关心人的语气回复用户。
 
 先写一句"reason:"说明你为什么这么回（用户情绪是什么、你想达到什么效果），然后写"answer:"给出回复。

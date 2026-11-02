@@ -3,7 +3,7 @@
 import torch, torch.nn as nn, json, math, os, time, sys, random
 from pathlib import Path
 
-PROJ = Path(r"C:\Users\87433\Doubao\chats\2026-10-04\new-chat-28\LoveAI-v2")
+PROJ = Path(__file__).resolve().parents[3]
 CKPT = PROJ / "models/loveai_gpt/model_step4000.pt"
 OUT_DIR = PROJ / "models/loveai_gpt"
 DATA = PROJ / "data/training/all_training.jsonl"

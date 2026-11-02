@@ -143,8 +143,11 @@ def run_chat_retention(
         old_persons = []
         if max_age_enabled:
             # 先找出命中的 person_id 列表
+            # F-R3(#5): created_at 可能是 'YYYY-MM-DD HH:MM:SS'(空格) 或 isoformat 的
+            # 'YYYY-MM-DDTHH:MM:SS'(带 T)。字典串比较时 'T'(84)>' '(32)，会让同日更早的
+            # T 分隔消息漏删（保守方向）。这里对 created_at 做 REPLACE('T',' ') 归一化后再比。
             old_persons_sql = (
-                "SELECT person_id, MAX(created_at) AS last_ts, COUNT(*) AS cnt "
+                "SELECT person_id, MAX(REPLACE(created_at, 'T', ' ')) AS last_ts, COUNT(*) AS cnt "
                 "FROM chat_messages GROUP BY person_id "
                 "HAVING last_ts < ? ORDER BY cnt DESC"
             )

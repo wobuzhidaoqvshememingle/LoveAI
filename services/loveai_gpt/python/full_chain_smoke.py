@@ -18,7 +18,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(r"F:\LoveAI_Portable\LoveAI-v2")
+ROOT = Path(__file__).resolve().parents[3]
 PY = ROOT / "services" / "loveai_gpt" / "python"
 RULES = ROOT / "services" / "loveai_gpt" / "c" / "rules"
 PET = ROOT / "services" / "loveai_gpt" / "c" / "pet"

@@ -5,8 +5,10 @@ RapidOCR 已实测可用（见上次输出），franken 本体已由 ocr_franken
 """
 import os
 import sys
+from pathlib import Path
 
-PYDIR = r"F:\LoveAI_Portable\LoveAI-v2\services\loveai_gpt\python"
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+PYDIR = str(Path(__file__).resolve().parent)
 sys.path.insert(0, PYDIR)
 
 import numpy as np
@@ -14,7 +16,7 @@ from PIL import Image
 import vision_collector as vc
 from vision_collector import WeChatVisionCollector
 
-PNG = r"F:\LoveAI_Portable\LoveAI-v2\tools\franken_ocr\test_wechat.png"
+PNG = str(_PROJECT_ROOT / "tools" / "franken_ocr" / "test_wechat.png")
 img = Image.open(PNG).convert("RGB")
 bgr = np.array(img)[..., [2, 1, 0]]
 c = WeChatVisionCollector.__new__(WeChatVisionCollector)

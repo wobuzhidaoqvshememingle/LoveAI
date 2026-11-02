@@ -1,7 +1,9 @@
 """analyze_ocr_template.py - 分析 OCR 模板文件结构（监工验证用）"""
 import re
+from pathlib import Path
 
-p = r"C:\Users\87433\Doubao\chats\2026-10-04\new-chat-28\LoveAI-v2\services\loveai_gpt\c\pet\ocr_templates_generated.h"
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+p = str(_PROJECT_ROOT / "services" / "loveai_gpt" / "c" / "pet" / "ocr_templates_generated.h")
 s = open(p, encoding="utf-8", errors="ignore").read()
 print("总行数:", s.count("\n"))
 print("总大小:", len(s.encode("utf-8")), "bytes")

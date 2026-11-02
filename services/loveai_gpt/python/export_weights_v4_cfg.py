@@ -12,7 +12,7 @@ from pathlib import Path
 
 import torch
 
-PROJ = Path(r"F:\LoveAI_Portable\LoveAI-v2")
+PROJ = Path(__file__).resolve().parents[3]
 CKPT_DIR = PROJ / "models" / "loveai_gpt"
 CONFIG = CKPT_DIR / "config_d512_l8.json"
 

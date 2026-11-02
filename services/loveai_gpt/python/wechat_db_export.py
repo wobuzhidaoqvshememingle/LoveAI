@@ -27,7 +27,7 @@ from pathlib import Path
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("wechat_db_export")
 
-PROJ = Path(r"F:\LoveAI_Portable\LoveAI-v2")
+PROJ = Path(__file__).resolve().parents[3]
 OUT = PROJ / "data" / "wechat_export_sample.jsonl"
 LOG = PROJ / "logs" / "wechat_db_export_out.txt"
 

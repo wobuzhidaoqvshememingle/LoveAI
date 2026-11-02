@@ -18,7 +18,7 @@ from batch_generate_select import BatchGenerator
 from llm_router import LLMRouter
 from clip_dispatcher import ClipDispatcher
 
-PROJ = Path(r"F:\LoveAI_Portable\LoveAI-v2")
+PROJ = Path(__file__).resolve().parents[3]
 DATA = PROJ / "data" / "training" / "all_training.jsonl"
 SMOKE_DIR = PROJ / "data"
 LOG = PROJ / "logs" / "real_data_smoke_out.txt"

@@ -27,7 +27,7 @@ _VENDOR_LIGHTRAG = Path(__file__).resolve().parent / "vendor_lightrag"
 if _VENDOR_LIGHTRAG.exists():
     sys.path.insert(0, str(_VENDOR_LIGHTRAG))
 
-DATA_DIR = Path(r"F:\LoveAI_Portable\LoveAI-v2\data")
+DATA_DIR = ROOT / "data"
 GRAPH_JSON = DATA_DIR / "relation_graph.json"
 
 # 中文关系谓词表（本地规则抽取用；扩充即增强覆盖，非 LLM）

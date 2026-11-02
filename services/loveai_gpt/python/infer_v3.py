@@ -2,7 +2,7 @@
 import torch, torch.nn as nn, json, sys
 from pathlib import Path
 
-PROJ = Path(r"C:\Users\87433\Doubao\chats\2026-10-04\new-chat-28\LoveAI-v2")
+PROJ = Path(__file__).resolve().parents[3]
 CKPT = PROJ / "models/loveai_gpt/model_step5000_v3.pt"
 TOK = PROJ / "models/loveai_gpt/tokenizer.json"
 

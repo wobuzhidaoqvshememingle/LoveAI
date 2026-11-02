@@ -5,7 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from sampler_rpe import RPEIntervalSampler, OverrecoverySchedule
 
-PROJ = Path(r"F:\LoveAI_Portable\LoveAI-v2")
+PROJ = Path(__file__).resolve().parents[3]
 OUT_DIR = PROJ / "models/loveai_gpt"
 DATA = PROJ / "data/training/all_training.jsonl"
 TOK = PROJ / "models/loveai_gpt/tokenizer_char.json"

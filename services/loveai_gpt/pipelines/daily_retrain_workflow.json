@@ -23,7 +23,7 @@
     },
     {
       "parameters": {
-        "command": "python \"C:\\Users\\87433\\Doubao\\chats\\2026-10-04\\new-chat-28\\LoveAI-v2\\python\\crawl_love_content.py\"",
+        "command": "python \"F:\\LoveAI_Portable\\LoveAI-v2\\python\\crawl_love_content.py\"",
         "executeOnce": true
       },
       "id": "step1_crawl",
@@ -37,7 +37,7 @@
     },
     {
       "parameters": {
-        "command": "python \"C:\\Users\\87433\\Doubao\\chats\\2026-10-04\\new-chat-28\\LoveAI-v2\\python\\clean_and_append.py\"",
+        "command": "python \"F:\\LoveAI_Portable\\LoveAI-v2\\python\\clean_and_append.py\"",
         "executeOnce": true
       },
       "id": "step2_clean",
@@ -51,7 +51,7 @@
     },
     {
       "parameters": {
-        "command": "\"C:\\Users\\87433\\Doubao\\chats\\2026-10-04\\new-chat-28\\LoveAI-v2\\c\\train.exe\"",
+        "command": "\"F:\\LoveAI_Portable\\LoveAI-v2\\c\\train.exe\"",
         "executeOnce": true
       },
       "id": "step3_train",
@@ -65,7 +65,7 @@
     },
     {
       "parameters": {
-        "command": "powershell -NoProfile -Command \"$ts=Get-Date -Format 'yyyy-MM-dd HH:mm:ss'; $line='['+$ts+'] daily_retrain pipeline finished OK'; Add-Content -Path 'C:\\Users\\87433\\Doubao\\chats\\2026-10-04\\new-chat-28\\LoveAI-v2\\logs\\daily_retrain.log' -Value $line -Encoding utf8; Write-Output $line\"",
+        "command": "powershell -NoProfile -Command \"$ts=Get-Date -Format 'yyyy-MM-dd HH:mm:ss'; $line='['+$ts+'] daily_retrain pipeline finished OK'; Add-Content -Path 'F:\\LoveAI_Portable\\LoveAI-v2\\logs\\daily_retrain.log' -Value $line -Encoding utf8; Write-Output $line\"",
         "executeOnce": true
       },
       "id": "step4_smoke_log",

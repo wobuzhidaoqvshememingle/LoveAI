@@ -1,8 +1,9 @@
 """daily_review.py - 每天自动复盘"""
 import os, json
 from datetime import datetime
+from pathlib import Path
 
-PROJ = r"C:\Users\87433\Doubao\chats\2026-10-04\new-chat-28\LoveAI-v2"
+PROJ = str(Path(__file__).resolve().parents[3])
 MEMORY_DIR = os.path.join(PROJ, "memory")
 
 def review_today():

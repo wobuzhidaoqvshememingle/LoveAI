@@ -23,8 +23,9 @@ except Exception:
     _mem_ingest = None
     _mem_recall_prompt = None
 
-PROFILE_FILE = Path(r"F:\LoveAI_Portable\LoveAI-v2\data\honcho_profile.json")
-INDEX_FILE = Path(r"F:\LoveAI_Portable\LoveAI-v2\data\honcho_memory_index.jsonl")
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+PROFILE_FILE = _PROJECT_ROOT / "data" / "honcho_profile.json"
+INDEX_FILE = _PROJECT_ROOT / "data" / "honcho_memory_index.jsonl"
 
 
 @dataclass
@@ -112,8 +113,8 @@ class HonchoProfile:
 
 if __name__ == "__main__":
     h = HonchoProfile(
-        profile_path=r"F:\LoveAI_Portable\LoveAI-v2\data\honcho_profile_smoke.json",
-        index_path=r"F:\LoveAI_Portable\LoveAI-v2\data\honcho_memory_smoke.jsonl",
+        profile_path=str(_PROJECT_ROOT / "data" / "honcho_profile_smoke.json"),
+        index_path=str(_PROJECT_ROOT / "data" / "honcho_memory_smoke.jsonl"),
     )
     h.on_event("吵架", "你又和我冷战！")
     h.on_event("表白", "我喜欢你很久了")

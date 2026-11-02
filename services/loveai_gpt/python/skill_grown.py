@@ -20,7 +20,8 @@ try:
 except Exception:
     _mem_ingest = None
 
-GROWN_FILE = Path(r"F:\LoveAI_Portable\LoveAI-v2\data\skills_grown.jsonl")
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+GROWN_FILE = _PROJECT_ROOT / "data" / "skills_grown.jsonl"
 
 
 @dataclass
@@ -82,7 +83,7 @@ class SkillGrown:
 
 
 if __name__ == "__main__":
-    d = SkillGrown(path=r"F:\LoveAI_Portable\LoveAI-v2\data\skills_grown_smoke.jsonl")
+    d = SkillGrown(path=str(_PROJECT_ROOT / "data" / "skills_grown_smoke.jsonl"))
     u = "下次他再冷战怎么办"
     a = "下次他再冷战，你应该先冷静一天，然后发一条不指责的消息，比如'我有点想你了'，别追问谁对谁错。"
     e = d.extract(u, a)

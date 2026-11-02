@@ -1,6 +1,7 @@
 """export_weights.py - 把 Python torch checkpoint 导出成 C 版 .bin"""
 import torch, struct, sys, os
-proj = r"C:\Users\87433\Doubao\chats\2026-10-04\new-chat-28\LoveAI-v2"
+from pathlib import Path
+proj = str(Path(__file__).resolve().parents[3])
 ckpt = os.path.join(proj, "models/loveai_gpt/model_step4000.pt")
 out  = os.path.join(proj, "models/loveai_gpt/weights_c.bin")
 sd = torch.load(ckpt, map_location="cpu", weights_only=False)

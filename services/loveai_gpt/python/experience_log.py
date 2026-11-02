@@ -1,8 +1,9 @@
 """experience_log.py - 经验日志"""
 import json, os
 from datetime import datetime
+from pathlib import Path
 
-PROJ = r"C:\Users\87433\Doubao\chats\2026-10-04\new-chat-28\LoveAI-v2"
+PROJ = str(Path(__file__).resolve().parents[3])
 LOG = os.path.join(PROJ, "memory", "experience_log.jsonl")
 
 def log_experience(action, result, lesson):

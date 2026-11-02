@@ -15,7 +15,8 @@ try:
 except ImportError:  # py3.10 及以下
     tomllib = None
 
-CONFIG = Path(r"F:\LoveAI_Portable\LoveAI-v2\config\providers.toml")
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+CONFIG = _PROJECT_ROOT / "config" / "providers.toml"
 
 # 第三批：Colibri MoE 本地档（内存≥16GB + 开关 + 服务探活才可用；缺任一自动降级）
 MOE_MIN_RAM_GB = 16.0
@@ -56,7 +57,7 @@ class LLMRouter:
         self.config_path = Path(config_path) if config_path else CONFIG
         self.providers = self._load_config()
         self.forced_model = None   # 运行时斜杠指令切换的模型（第二批落库/任务4）
-        self.forced_file = Path(r"F:\LoveAI_Portable\LoveAI-v2\config\forced_model.txt")
+        self.forced_file = _PROJECT_ROOT / "config" / "forced_model.txt"
         self._load_forced()
 
     def _load_config(self) -> list:

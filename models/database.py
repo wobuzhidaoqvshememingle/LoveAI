@@ -371,6 +371,7 @@ class Database:
                 cur = dbapi_conn.cursor()
                 cur.execute("PRAGMA journal_mode=WAL")
                 cur.execute("PRAGMA synchronous=NORMAL")
+                cur.execute("PRAGMA busy_timeout=5000")
                 cur.close()
             except Exception as e:
                 logger.warning("设置 SQLite PRAGMA 失败: %s", e)

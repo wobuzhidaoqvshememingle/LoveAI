@@ -17,8 +17,8 @@ V = 4420; D = 512; L = 8; N_HEAD = 8; BLOCK = 384; BATCH = 4
 LR = 3e-4; WD = 0.1; DROPOUT = 0.2
 TOTAL = 10000; SAVE_EVERY = 1000; VAL_EVERY = 500; VAL_BATCHES = 20
 RESUME_FROM = 3000
-LOG = Path(r"F:\LoveAI_Portable\LoveAI-v2\_train_d512_cont.log")
-PROJ = Path(r"F:\LoveAI_Portable\LoveAI-v2")
+PROJ = Path(__file__).resolve().parents[3]
+LOG = PROJ / "_train_d512_cont.log"
 OUT_DIR = PROJ / "models/loveai_gpt"
 DATA = PROJ / "data/training/all_training.jsonl"
 TOK = PROJ / "models/loveai_gpt/tokenizer_char.json"

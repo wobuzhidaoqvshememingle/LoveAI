@@ -22,10 +22,12 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-C_DIR = Path(r"F:\LoveAI_Portable\LoveAI-v2\services\loveai_gpt\c")
-DATA_DIR = Path(r"F:\LoveAI_Portable\LoveAI-v2\data")
+# 由本文件位置推导项目根（LoveAI-v2）：c -> loveai_gpt -> services -> LoveAI-v2
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+C_DIR = Path(__file__).resolve().parent
+DATA_DIR = PROJECT_ROOT / "data"
 DEFAULT_EXE = C_DIR / "test_gpt_c_arg.exe"
-DEFAULT_WEIGHTS = [r"F:\LoveAI_Portable\LoveAI-v2\models\loveai_gpt\weights_c_v4.bin"]
+DEFAULT_WEIGHTS = [PROJECT_ROOT / "models" / "loveai_gpt" / "weights_c_v4.bin"]
 
 DEFAULT_INPUTS = [
     "她半天没回消息，我该发什么",
