@@ -35,12 +35,23 @@ class LoveAIApplication(QObject):
 
     def __init__(self, config_path: str = "config.json"):
         super().__init__()
-        self._config_path = config_path
         if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
             # 打包态：服务/资源根目录为 _MEIPASS（onedir 下即 exe 目录）
             self._project_root = sys._MEIPASS
+            # 用户配置路径由 runtime_paths 统一决定：
+            #   便携模式 = exe同目录/data/config.json
+            #   安装模式 = %LOCALAPPDATA%\LoveAI\config.json
+            # main.py 已通过 ensure_default_config() 处理首启复制；这里仅兜底。
+            try:
+                from services import runtime_paths as _rp
+                self._config_path = _rp.config_path()
+                if not os.path.isfile(self._config_path):
+                    self._config_path = _rp.ensure_default_config()
+            except Exception:
+                self._config_path = config_path
         else:
             self._project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            self._config_path = config_path
 
         # 0. 确保运行期可写目录存在（打包后首次启动尤其需要）
         self._ensure_directories()
@@ -138,6 +149,7 @@ class LoveAIApplication(QObject):
         try:
             from app import pet_launcher
             status = pet_launcher.launch_pet(shared_config_path=shared_path)
+            self._electron_pet_status = status  # 存下来，后面预创建Qt3D桌宠时检查
             if status in ("no_resources", "launch_failed"):
                 # 失败降级（验收点6）：桌宠资源缺失/拉起失败 -> 可见提示，不崩溃
                 msg = {
@@ -168,7 +180,159 @@ class LoveAIApplication(QObject):
         except Exception as e:
             logger.warning("R3.3-77 桥接网挂载失败（主程序照常运行）: %s", e)
 
+        # 8.9 P1-7：chat_messages 保留策略定时器。
+        #     启动后 30s 跑首次，之后每 6 小时一次；实际 DELETE 走 daemon 线程，
+        #     绝不阻塞 UI。全程 try/except，失败不影响主程序。
+        try:
+            self._init_chat_retention_timer()
+        except Exception as e:
+            logger.warning("P1-7 chat_retention 定时器挂载失败（不影响主程序）: %s", e)
+
+        # 8.10 B类远程镜像链路：safe_wechat_listener（截屏+红点+OCR，零封号）。
+        #     默认关闭（config 无键即 False）；手动在 config.json 置
+        #     safe_wechat_listener.enabled=true 并先 --calibrate 配好 wechat_region 才起。
+        #     全程 daemon 线程 + try/except，失败绝不影响主程序启动。
+        try:
+            self._init_safe_wechat_listener()
+        except Exception as e:
+            logger.warning("safe_wechat_listener 挂载失败（不影响主程序）: %s", e)
+
         logger.info("LoveAIApplication 初始化完成")
+
+    # ------------------------------------------------------------------ #
+    # P1-7: chat_messages 保留策略定时器
+    # ------------------------------------------------------------------ #
+    def _init_chat_retention_timer(self) -> None:
+        """挂 chat_messages 保留策略的 QTimer。
+
+        - 启动后 30 秒触发首次（singleShot，避免阻塞启动路径）。
+        - 之后每 interval_hours 小时跑一次（默认 6h）。
+        - 实际 retention 跑在 daemon 线程里，UI 线程只负责发触发信号。
+        - config.json 里 chat_retention.enabled=false 可关闭。
+        """
+        from PySide6.QtCore import QTimer
+
+        cfg = self.services.get("config")
+        enabled = True
+        keep_per_person = 500
+        max_age_days = 180
+        interval_hours = 6
+        if cfg is not None:
+            try:
+                # 兼容两种 config 格式：嵌套 dict（cfg["chat_retention"]["enabled"]）
+                # 与扁平点号 key（cfg.get("chat_retention.enabled")）。
+                # 旧代码只试扁平 key，嵌套 config.json 读不到会 fallback 到默认 True，
+                # 导致用户设了 enabled=false 仍然真删。
+                def _get_cfg(key_path, default=None):
+                    parts = key_path.split(".")
+                    node = cfg
+                    try:
+                        for p in parts:
+                            node = node[p]
+                        return node
+                    except (KeyError, TypeError, AttributeError):
+                        pass
+                    try:
+                        v = cfg.get(key_path, None)
+                        if v is not None:
+                            return v
+                    except Exception:
+                        pass
+                    return default
+
+                enabled = bool(_get_cfg("chat_retention.enabled", True))
+                keep_per_person = int(_get_cfg("chat_retention.keep_per_person", 500))
+                max_age_days = int(_get_cfg("chat_retention.max_age_days", 180))
+                interval_hours = int(_get_cfg("chat_retention.interval_hours", 6))
+            except Exception:
+                pass
+        if not enabled:
+            logger.info("[chat_retention] 已被 config 关闭（chat_retention.enabled=false）")
+            return
+
+        # db 路径：从已初始化的 db 服务里拿，兜底走默认
+        db_path = None
+        try:
+            db_svc = self.services.get("db")
+            if db_svc is not None:
+                db_path = getattr(db_svc, "db_path", None) or getattr(db_svc, "path", None)
+        except Exception:
+            db_path = None
+
+        def _run_in_thread():
+            def _worker():
+                try:
+                    from services.chat_retention import run_chat_retention
+                    rep = run_chat_retention(
+                        db_path=db_path,
+                        keep_per_person=keep_per_person,
+                        max_age_days=max_age_days,
+                        vacuum=True,
+                        dry_run=False,
+                    )
+                    logger.info(
+                        "[chat_retention] 周期跑完成: A删=%d B删=%d B命中person=%d 错误=%d",
+                        rep.get("deleted_per_person_rows", 0),
+                        rep.get("deleted_old_sessions", 0),
+                        rep.get("affected_old_sessions", 0),
+                        len(rep.get("errors", [])),
+                    )
+                except Exception as e:
+                    logger.warning("[chat_retention] 周期跑异常（不影响主程序）: %s", e)
+            t = threading.Thread(target=_worker, name="chat_retention_worker", daemon=True)
+            t.start()
+
+        # 首次：启动后 30s
+        QTimer.singleShot(30_000, _run_in_thread)
+
+        # 周期：每 interval_hours 小时
+        period_ms = max(interval_hours, 1) * 3600 * 1000
+        self._chat_retention_timer = QTimer(self)
+        self._chat_retention_timer.setInterval(period_ms)
+        self._chat_retention_timer.timeout.connect(_run_in_thread)
+        self._chat_retention_timer.start()
+        logger.info(
+            "[chat_retention] 定时器已挂：首次 30s 后，周期 %dh，keep_per_person=%d max_age_days=%d",
+            interval_hours, keep_per_person, max_age_days,
+        )
+
+    # ------------------------------------------------------------------ #
+    # B类远程镜像链路：safe_wechat_listener（默认关，手动开）
+    # ------------------------------------------------------------------ #
+    def _init_safe_wechat_listener(self) -> None:
+        """把 safe_wechat_listener（截屏+红点+OCR，零封号）挂成 daemon 线程。
+
+        设计：默认关闭。config.json 里 ``safe_wechat_listener.enabled=true`` 才起；
+        起之前还得先跑一次 ``python -m services.loveai_gpt.python.safe_wechat_listener
+        --calibrate`` 配好 ``wechat_region``。缺任一条件都安静跳过、不报错。
+        线程内 import，pyautogui/pytesseract 缺失时也不影响主程序。
+        """
+        cfg = self.services.get("config")
+        enabled = False
+        if cfg is not None:
+            try:
+                enabled = bool(cfg.get("safe_wechat_listener.enabled", False))
+            except Exception:
+                enabled = False
+        if not enabled:
+            return  # 默认关：什么都不做
+
+        def _worker():
+            try:
+                from pathlib import Path
+                py_dir = Path(__file__).resolve().parents[1] / "services" / "loveai_gpt" / "python"
+                import sys
+                if str(py_dir) not in sys.path:
+                    sys.path.insert(0, str(py_dir))
+                import safe_wechat_listener as _swl  # noqa: E402
+                # listen() 内部会再查 region 与 config 开关，缺配置自行 return
+                logger.info("[safe_listener] 已按 config 开启，daemon 线程启动监听")
+                _swl.listen()
+            except Exception as e:
+                logger.warning("[safe_listener] 监听线程异常（已忽略）: %s", e)
+
+        t = threading.Thread(target=_worker, name="safe_wechat_listener", daemon=True)
+        t.start()
 
     # ------------------------------------------------------------------ #
     # 初始化阶段
@@ -221,35 +385,45 @@ class LoveAIApplication(QObject):
             memory=memory, portrait=portrait, script_lib=script_library,
             pet_sink=pet_sink, graph=graph, bus=bus)
         self.bridge_network = net
+        # H4：把桥网（含星图 graph）回挂 facade，供微信导入建人时自动 add_node(pid)。
+        # 纯引用赋值，失败不影响桥网本身。
+        try:
+            facade._bridge_net = net
+        except Exception as _e:  # noqa: BLE001
+            logger.warning("R3.3-77: facade 回挂桥网引用失败（星图 add_node 将不可用）: %s", _e)
         logger.info(
             "R3.3-77 桥接网已挂载：%d 座桥，共用 facade EventBus=%s",
             len(net["bridges"]), type(raw_bus).__name__)
 
+    def _writable_data_dir(self) -> str:
+        """用户可写数据目录（数据库/persons/auth/training_data 等）。"""
+        try:
+            from services import runtime_paths as _rp
+            return _rp.writable_data_dir()
+        except Exception:
+            return os.path.join(self._project_root, "data")
+
     def _ensure_directories(self) -> None:
-        """确保运行期需要的可写目录存在（data/logs/models_local/backups）。"""
-        # === 随包运行时接入（新增）：可写目录落安装目录而非只读 _internal ===
+        """确保运行期需要的可写目录存在（由 runtime_paths 统一创建）。"""
         try:
             from services import runtime_paths as _rp
             _rp.ensure_runtime_dirs()
         except Exception:
             pass
-        for sub in ("data", "logs", "models_local", "backups"):
-            try:
-                os.makedirs(os.path.join(self._project_root, sub), exist_ok=True)
-            except Exception:
-                # 目录创建失败不应阻断启动（数据库/日志层有各自的兜底）
-                pass
+        # 开发态兜底：仓库根 data/logs 不存在则建
+        if not getattr(sys, "frozen", False):
+            for sub in ("data", "logs", "models_local", "backups"):
+                try:
+                    os.makedirs(os.path.join(self._project_root, sub), exist_ok=True)
+                except Exception:
+                    pass
 
     def _setup_logging(self) -> None:
         """配置根日志：文件按天轮转 + 控制台输出。"""
-        # === 随包运行时接入：冻结态日志落安装目录可写 logs，避免写只读 _internal ===
-        # 开发态保持 self._project_root/logs 原落点不变。
+        # 日志目录由 runtime_paths 统一决定（便携/安装/开发三态）
         try:
             from services import runtime_paths as _rp
-            if _rp.is_frozen():
-                log_dir = _rp.writable_logs_dir()
-            else:
-                log_dir = os.path.join(self._project_root, "logs")
+            log_dir = _rp.writable_logs_dir()
         except Exception:
             log_dir = os.path.join(self._project_root, "logs")
         os.makedirs(log_dir, exist_ok=True)
@@ -482,14 +656,15 @@ class LoveAIApplication(QObject):
         # 数据库
         db_path = config_service.get("data.db_path", "data/loveai.db")
         if not os.path.isabs(db_path):
-            # === 随包运行时接入：冻结态相对路径落安装目录可写 data，避免写只读 _internal ===
-            # 开发态保持 self._project_root 原落点不变。
+            # === 随包运行时接入：相对数据路径一律落用户可写数据目录 ===
+            # 便携模式 = exe同目录/data；安装模式 = %LOCALAPPDATA%\LoveAI
             try:
                 from services import runtime_paths as _rp
-                if _rp.is_frozen():
-                    db_path = os.path.join(_rp.install_dir(), db_path)
-                else:
-                    db_path = os.path.join(self._project_root, db_path)
+                # 去掉可能的 data/ 前缀，统一拼到 writable_data_dir 下
+                rel = db_path.replace("\\", "/")
+                if rel.startswith("data/"):
+                    rel = rel[len("data/"):]
+                db_path = os.path.join(_rp.writable_data_dir(), rel)
             except Exception:
                 db_path = os.path.join(self._project_root, db_path)
         db: Database = get_database(db_path)
@@ -549,6 +724,23 @@ class LoveAIApplication(QObject):
           try:
             from services.wechat_service import WeChatService
             wechat = WeChatService(signals, config)
+            # P1#11：注册昵称→person_id 解析回调，让 person_switched/new_message 事件带 person_id
+            try:
+                _db = getattr(self, "db", None) or locals().get("db")
+                def _resolve_pid_by_nickname(nickname: str):
+                    if not nickname or _db is None:
+                        return None
+                    try:
+                        row = _db.fetch_one(
+                            "SELECT id FROM persons WHERE wechat_nickname=:n OR nickname=:n LIMIT 1",
+                            {"n": nickname})
+                        return row["id"] if row else None
+                    except Exception:
+                        return None
+                wechat.set_person_id_resolver(_resolve_pid_by_nickname)
+                logger.info("WeChatService person_id_resolver 已注册")
+            except Exception as e:
+                logger.warning("注册 person_id_resolver 失败（不影响主流程）: %s", e)
             self.services["wechat"] = wechat
             logger.info("WeChatService 就绪")
             try:
@@ -588,9 +780,25 @@ class LoveAIApplication(QObject):
             from services.wechat_advanced_reader import WechatAdvancedReader
             from tools.wechat_db_decryptor import WechatDbDecryptor
             from tools.wechat_memory_dumper import WechatMemoryDumper
-            self.services["wechat_auto_importer"] = WechatAutoImporter()
+            # 【断点修复】原来这里是裸构造 WechatAutoImporter()：_extractor / _reader 都是 None，
+            # 而 _run_db_pipeline 只在两者非 None 时才执行 → 一键导入按钮实际是空转。
+            # 现在注入真实依赖（密钥提取器模块 + DB 读取器模块）。
+            from services import wechat_db_reader as _wx_db_reader_mod
+            from services import wechat_key_extractor as _wx_key_extractor_mod
+            self.services["wechat_auto_importer"] = WechatAutoImporter(
+                key_extractor=_wx_key_extractor_mod,
+                db_reader=_wx_db_reader_mod,
+            )
             self.services["wechat_access_manager"] = WechatAccessManager()
             self.services["wechat_vision_monitor"] = WechatVisionMonitor()
+            # 视觉监控启停线：读 wechat.vision_monitor_enabled（默认 false），
+            # 仅显式开启时才后台截图→OCR→增量分析；错误隔离不阻断启动。
+            try:
+                if bool(config.get("wechat.vision_monitor_enabled", False)):
+                    self.services["wechat_vision_monitor"].start_monitoring(interval_seconds=5)
+                    logger.info("WechatVisionMonitor 已启动（interval=5s）")
+            except Exception as e:
+                logger.warning("WechatVisionMonitor 启动失败: %s", e)
             self.services["wechat_cache_reader"] = WechatCacheReader()
             self.services["wechat_system_reader"] = WechatSystemReader()
             self.services["wechat_config_parser"] = WechatConfigParser()
@@ -607,13 +815,47 @@ class LoveAIApplication(QObject):
         # R3.3-70 + 第十七章红线：内存读密钥类通道默认不加载，显式开启才装配。
         if _wechat_on:
           try:
-            from services.wechat_key_extractor import WechatKeyExtractor
-            from services.wechat_realtime_monitor import WechatRealtimeMonitor
-            self.services["wechat_key_extractor"] = WechatKeyExtractor()
-            self.services["wechat_realtime_monitor"] = WechatRealtimeMonitor()
+            # 【断点修复】services/wechat_key_extractor.py 只有模块级函数，
+            # 不存在 WechatKeyExtractor 类 → 旧写法 `import WechatKeyExtractor` 必抛 ImportError，
+            # 整个 5.1c 分支被 except 吞掉，密钥提取器与实时监听器都装不上。
+            # 另外实时监听器类名是 WeChatRealtimeMonitor（大写 C），旧写法也不对。
+            from services import wechat_key_extractor as _wx_key_extractor_mod
+            from services.wechat_realtime_monitor import WeChatRealtimeMonitor
+            self.services["wechat_key_extractor"] = _wx_key_extractor_mod
+            self.services["wechat_realtime_monitor"] = WeChatRealtimeMonitor()
             logger.info("微信密钥提取器+实时监听器就绪（6种提取方法+3种监听模式）")
           except Exception as e:
             logger.warning("微信密钥提取器/实时监听器初始化失败: %s", e)
+
+        # 5.1d 微信聊天记录「一键导入」总控（发现库→认版本→取密钥→解密→导入 一条线）
+        # 契约：services/wechat_oneclick.py 的 WechatOneClick（UI 侧按同一契约对接）。
+        # 红线：本服务默认只走零风险/低风险路线；注入类动作必须显式知情同意，绝不自动执行。
+        if _wechat_on:
+          try:
+            from services.wechat_oneclick import WechatOneClick
+            self.services["wechat_oneclick"] = WechatOneClick(
+                key_extractor=self.services.get("wechat_key_extractor"),
+                importer=self.services.get("wechat_importer"),
+                config=config,
+            )
+            logger.info("WechatOneClick 就绪（微信聊天记录一键导入总控）")
+          except Exception as e:
+            logger.warning("WechatOneClick 初始化失败: %s", e)
+
+        # 5.1e 微信密钥「现场抓取」编排（1–7 步：检测→关微信→重启→前台化→
+        #      等待扫码/代点登录→注入控制器 DLL→轮询回收密钥→写加密缓存）
+        # 实现：services/wechat_key_controller.WeChatKeyFlow（路线 C，ctypes 直调 DLL）。
+        # 红线：默认 consent_injection=False，此时**不关微信、不注入**；
+        #       注入类动作必须由 UI 先弹一次显式知情同意再传 True，由程序自动执行。
+        if _wechat_on:
+          try:
+            from services.wechat_key_controller import WeChatKeyFlow
+            self.services["wechat_keyflow"] = WeChatKeyFlow(
+                key_extractor=self.services.get("wechat_key_extractor"),
+            )
+            logger.info("WeChatKeyFlow 就绪（微信密钥现场抓取：ctypes 直调控制器 DLL）")
+          except Exception as e:
+            logger.warning("WeChatKeyFlow 初始化失败: %s", e)
 
         # 5.2 代理服务（内置代理管理，用于访问外部AI）
         try:
@@ -860,7 +1102,7 @@ class LoveAIApplication(QObject):
             from services.training_data_collector import TrainingDataCollector
             from services.training_engine import TrainingEngine
             from services.model_version_manager import ModelVersionManager
-            train_collector = TrainingDataCollector(data_dir=os.path.join(self._project_root, "data", "training_data"))
+            train_collector = TrainingDataCollector(data_dir=os.path.join(self._writable_data_dir(), "training_data"))
             train_config = (config.get("training") if hasattr(config, "get") else {}) or {}
             version_mgr = ModelVersionManager(
                 base_model_path=train_config.get("local_model_path") or None,
@@ -886,7 +1128,7 @@ class LoveAIApplication(QObject):
 
         try:
             from services.auth_helper import AuthHelper
-            data_dir = os.path.join(self._project_root, "data", "auth")
+            data_dir = os.path.join(self._writable_data_dir(), "auth")
             self.services["auth_helper"] = AuthHelper(auth_dir=data_dir)
             logger.info("AuthHelper 就绪")
         except Exception as e:
@@ -1078,7 +1320,9 @@ class LoveAIApplication(QObject):
             logger.warning("WindowManager 未就绪，仅启动事件循环（无UI）")
 
         # 预创建桌宠实例（不显示，主窗口关闭后自动显示）
-        if self.window_manager is not None:
+        # 修复：如果 Electron 桌宠已成功启动，就不预创建 Qt3D 桌宠，避免两个桌宠同时出现
+        _electron_ok = getattr(self, '_electron_pet_status', None) in ("ok", "already_running")
+        if self.window_manager is not None and not _electron_ok:
             try:
                 # 只创建不显示，避免与主窗口同时出现
                 fb = self.window_manager.get_window('float_ball')
@@ -1088,10 +1332,14 @@ class LoveAIApplication(QObject):
                     try:
                         from app.qt3d_pet import PetView
                         pet = PetView()
-                        if hasattr(pet, 'get_container'):
-                            fb = pet.get_container()
-                        else:
-                            fb = pet
+                        # Qt3DWindow 本身不是 QWidget，必须用 get_container() 包成 QWidget；
+                        # 没有该方法说明 PetView 实现已变，直接降级到 FloatBall，
+                        # 绝不能把 Qt3DWindow 当 QWidget 塞进 window_manager（show/move 会崩）。
+                        if not hasattr(pet, 'get_container'):
+                            raise RuntimeError("PetView 缺少 get_container()，拒绝直接当 QWidget 使用")
+                        fb = pet.get_container()
+                        if fb is None:
+                            raise RuntimeError("PetView.get_container() 返回 None")
                     except Exception:
                         fb = FloatBall(facade=self.window_manager._facade)
                     self.window_manager.windows['float_ball'] = fb
@@ -1175,6 +1423,15 @@ class LoveAIApplication(QObject):
                     stop_fn()
             except Exception as e:
                 logger.error("关闭服务 %s 时出错: %s", name, e)
+
+        # 2.3 WechatVisionMonitor 无通用 stop()/shutdown() 接口，需显式调用 stop_monitoring()
+        try:
+            _vm = self.services.get("wechat_vision_monitor")
+            if _vm is not None and getattr(_vm, "is_running", lambda: False)():
+                _vm.stop_monitoring()
+                logger.info("WechatVisionMonitor 已停止")
+        except Exception as e:
+            logger.error("停止 WechatVisionMonitor 失败: %s", e)
 
         # 2.5 优雅终止本进程拉起的随包便携 Ollama（不影响用户本机已装实例）
         self._stop_portable_ollama()

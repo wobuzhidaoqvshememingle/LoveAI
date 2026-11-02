@@ -7,6 +7,7 @@ R3.3-79 活关系星图：NPC 次级网络（NPC↔NPC 边）+ 家庭/伦理关�
 from __future__ import annotations
 import re, logging, time, math, random
 from dataclasses import dataclass, field
+from dataclasses import field as _dc_field  # 别名：ProfileEntry.field 会遮蔽导入的 field
 logger = logging.getLogger(__name__)
 
 REL_COLORS = {"朋友":"#3b82f6","家人":"#10b981","同事":"#6b7280",
@@ -64,6 +65,134 @@ def _family_is_unknown(fam: FamilyContext) -> bool:
             and not fam.siblings and fam.atmosphere == "未知" and not fam.evidence)
 
 
+# ============ R3.3-79 深化补充：NPC 侧写/事件 数据模型 ============ #
+
+# 矛盾检测用对立关键词对（同 field 下，旧条目含 A 且新条目含 B 即判矛盾）
+_OPPOSITE_PAIRS = [
+    # personality 性格
+    ("外向", "内向"), ("开朗", "沉闷"), ("急躁", "温和"), ("冷静", "冲动"),
+    ("活泼", "安静"), ("自信", "自卑"), ("热情", "冷淡"), ("乐观", "悲观"),
+    ("独立", "依赖"), ("强势", "软弱"), ("理性", "感性"),
+    # values 三观
+    ("开放", "保守"), ("传统", "前卫"), ("务实", "浪漫"),
+    ("重视家庭", "重视事业"), ("物质", "精神"),
+    # speech_style 说话风格
+    ("话多", "话少"), ("直接", "委婉"), ("幽默", "严肃"),
+    ("坦率", "含蓄"),
+    # attitude_to_user 对用户态度
+    ("好感", "反感"), ("喜欢", "讨厌"), ("信任", "怀疑"),
+    ("亲近", "疏远"), ("接纳", "排斥"),
+    # relation_nature 关系性质
+    ("亲密", "疏远"), ("友好", "敌对"), ("暧昧", "普通"),
+    # likes_peeves 喜好雷点
+    ("喜欢", "讨厌"), ("爱", "恨"), ("享受", "排斥"),
+]
+
+
+@dataclass
+class ProfileEntry:
+    """单条 NPC 侧写条目，带来源分类与可信度分级。
+
+    field: 侧写字段名
+        personality(性格)/values(三观)/speech_style(说话风格)/
+        likes_peeves(喜好雷点)/relation_nature(与目标对象关系性质)/
+        attitude_to_user(对用户态度)/recent_event(近况事件)
+    source: 来源分类
+        firsthand(目标对象亲口说)/observed(用户直接观察到)/
+        third_party(第三方转述)/ai_inferred(AI推断)
+    credibility: 可信度分级
+        high(多源交叉验证/行为一致)/medium(单一来源但合理)/
+        low(仅一次提及/存疑)/unverified(待验证)
+    """
+    field: str = ""
+    content: str = ""
+    source: str = "ai_inferred"
+    credibility: str = "medium"
+    timestamp: float = _dc_field(default_factory=time.time)
+    is_contradiction: bool = False
+    contradicting_with: str = ""
+    evidence: list = _dc_field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {
+            "field": self.field,
+            "content": self.content,
+            "source": self.source,
+            "credibility": self.credibility,
+            "timestamp": self.timestamp,
+            "is_contradiction": self.is_contradiction,
+            "contradicting_with": self.contradicting_with,
+            "evidence": list(self.evidence),
+        }
+
+
+@dataclass
+class NPCProfile:
+    """NPC 完整人物侧写：entries 为当前有效条目，history 为变化轨迹快照。"""
+    entries: list = _dc_field(default_factory=list)   # list[ProfileEntry]
+    history: list = _dc_field(default_factory=list)   # 变化轨迹快照
+
+    def to_dict(self) -> dict:
+        return {
+            "entries": [e.to_dict() for e in self.entries],
+            "history": list(self.history),
+        }
+
+
+@dataclass
+class NPCEvent:
+    """NPC 重要事件，作为活数据影响策略建议。
+
+    event_type: friend_breakup(闺蜜分手)/ex_exposure(前任纠缠)/
+        parents_pressure(催婚升级)/relationship_change(关系变化)/
+        emotion_crisis(情绪危机)/milestone(里程碑)
+    """
+    event_type: str = ""
+    title: str = ""
+    description: str = ""
+    timestamp: float = _dc_field(default_factory=time.time)
+    severity: float = 0.5
+    affects_strategy: str = ""
+    source: str = "observed"
+    evidence: list = _dc_field(default_factory=list)
+    # H5 修复：桥接层 relationship_task_bridge.event_to_task 取 evt["npc_name"]，
+    # 但本 dataclass 此前没有该字段，导致发布到总线的事件字典里缺 npc_name。
+    # 补上并在 to_dict 平铺带出，确保 publish("NPC_EVENT_OCCURRED", evt.to_dict()) 带 npc_name。
+    npc_name: str = ""
+
+    def to_dict(self) -> dict:
+        return {
+            "event_type": self.event_type,
+            "title": self.title,
+            "description": self.description,
+            "timestamp": self.timestamp,
+            "severity": self.severity,
+            "affects_strategy": self.affects_strategy,
+            "source": self.source,
+            "evidence": list(self.evidence),
+            "npc_name": self.npc_name,
+        }
+
+
+def _check_contradiction(old_content: str, new_content: str) -> bool:
+    """简单关键词规则矛盾检测：同 field 下旧含 A 新含 B 或反之即判矛盾。"""
+    if not old_content or not new_content:
+        return False
+    for a, b in _OPPOSITE_PAIRS:
+        if (a in old_content and b in new_content) or (b in old_content and a in new_content):
+            return True
+    return False
+
+
+def _downgrade_credibility(cred: str) -> str:
+    """可信度降级：high→medium, medium→low, low→unverified, unverified 不变。"""
+    order = {"high": 0, "medium": 1, "low": 2, "unverified": 3}
+    rev = {0: "high", 1: "medium", 2: "low", 3: "unverified"}
+    cur = order.get(cred, 1)
+    nxt = min(3, cur + 1)
+    return rev[nxt]
+
+
 @dataclass
 class RelationshipNode:
     id: str; name: str; relation_type: str = "其他"
@@ -75,6 +204,9 @@ class RelationshipNode:
     family: FamilyContext = field(default_factory=FamilyContext)
     ethical_marks: list = field(default_factory=list)   # list[EthicalMark]
     stance: float = 0.0                     # -1..1 节点立场
+    # R3.3-79 深化补充
+    profile: NPCProfile = field(default_factory=NPCProfile)   # 人物侧写
+    events: list = field(default_factory=list)                 # list[NPCEvent]
 
 
 @dataclass
@@ -164,6 +296,125 @@ class RelationshipGraph:
             return 0.0
         n.stance = max(-1.0, min(1.0, n.stance + float(delta)))
         return n.stance
+
+    # ---------------- R3.3-79 深化补充：NPC 侧写 ---------------- #
+    def add_profile_entry(self, nid: str, field: str, content: str,
+                          source: str = "ai_inferred", credibility: str = "medium",
+                          evidence: list | None = None) -> ProfileEntry | None:
+        """给 NPC 节点添加一条侧写条目，自动矛盾检测。
+
+        同 field 下若新条目与旧条目语义冲突（关键词对立）：
+          - 旧条目标记 is_contradiction=True，credibility 降级
+          - 新条目 credibility 降为 "unverified"
+        每次更新往 profile.history 追加快照。
+
+        Args:
+            nid: 节点 id
+            field: 侧写字段名（personality/values/speech_style/...）
+            content: 侧写内容文本
+            source: 来源分类 firsthand/observed/third_party/ai_inferred
+            credibility: 可信度 high/medium/low/unverified
+            evidence: 证据原文列表
+
+        Returns:
+            ProfileEntry 实例；节点不存在返回 None。
+        """
+        node = self.nodes.get(nid)
+        if node is None:
+            return None
+        entry = ProfileEntry(
+            field=field, content=content, source=source,
+            credibility=credibility, evidence=list(evidence or []))
+        # 矛盾检测：遍历同 field 的已有条目
+        for old in node.profile.entries:
+            if old.field != field:
+                continue
+            if _check_contradiction(old.content, content):
+                old.is_contradiction = True
+                old.contradicting_with = str(entry.timestamp)
+                old.credibility = _downgrade_credibility(old.credibility)
+                entry.credibility = "unverified"
+                entry.contradicting_with = str(old.timestamp)
+        node.profile.entries.append(entry)
+        # 追加快照到 history
+        snapshot = {
+            "timestamp": time.time(),
+            "entries_summary": [
+                {"field": e.field, "content": e.content[:80],
+                 "credibility": e.credibility, "is_contradiction": e.is_contradiction}
+                for e in node.profile.entries
+            ],
+        }
+        node.profile.history.append(snapshot)
+        return entry
+
+    def get_profile(self, nid: str) -> NPCProfile | None:
+        """返回节点的 NPCProfile 实例；节点不存在返回 None。"""
+        node = self.nodes.get(nid)
+        return node.profile if node is not None else None
+
+    # ---------------- R3.3-79 深化补充：NPC 事件 ---------------- #
+    # 事件类型 → 中性策略提示模板
+    _EVENT_STRATEGY_MAP = {
+        "friend_breakup": "闺蜜刚分手：她注意力被分走，回复慢是正常的，别频繁约，等她忙完这阵",
+        "ex_exposure": "前任仍在纠缠：保持边界，不纠缠不降质，稳住自身节奏",
+        "parents_pressure": "她家人催婚升级：不冒进，不替她做决定，做稳定的存在",
+        "emotion_crisis": "她近期情绪低落：多倾听少建议，给空间不施压",
+        "relationship_change": "关系出现新变化：关注动态，调整节奏，不冒进",
+        "milestone": "重要节点：把握时机，适度推进但不冒进",
+    }
+
+    def add_event(self, nid: str, event_type: str, title: str,
+                  description: str = "", severity: float = 0.5,
+                  affects_strategy: str = "", source: str = "observed",
+                  evidence: list | None = None) -> NPCEvent | None:
+        """给 NPC 节点记录一个重要事件。
+
+        Args:
+            nid: 节点 id
+            event_type: 事件类型 friend_breakup/ex_exposure/parents_pressure/...
+            title: 事件标题（简短）
+            description: 事件详细描述
+            severity: 严重程度 0~1
+            affects_strategy: 对策略的具体影响描述（为空则自动按类型生成）
+            source: 来源 observed/firsthand/ai_inferred
+            evidence: 证据原文列表
+
+        Returns:
+            NPCEvent 实例；节点不存在返回 None。
+        """
+        node = self.nodes.get(nid)
+        if node is None:
+            return None
+        if not affects_strategy:
+            affects_strategy = self._EVENT_STRATEGY_MAP.get(event_type, "")
+        evt = NPCEvent(
+            event_type=event_type, title=title, description=description,
+            severity=severity, affects_strategy=affects_strategy,
+            source=source, evidence=list(evidence or []))
+        # H5：npc_name 缺省取节点名，保证 to_dict/publish 到总线时带 npc_name
+        evt.npc_name = getattr(node, "name", "") or ""
+        node.events.append(evt)
+        return evt
+
+    def get_recent_events(self, nid: str, limit: int = 5) -> list:
+        """返回节点最近 N 个事件（按时间倒序）。"""
+        node = self.nodes.get(nid)
+        if node is None:
+            return []
+        sorted_events = sorted(node.events, key=lambda e: e.timestamp, reverse=True)
+        return sorted_events[:limit]
+
+    def get_strategy_hints_from_events(self, nid: str) -> list:
+        """基于节点最近事件生成中性策略建议列表。
+
+        取最近 5 个事件，返回每个事件的 affects_strategy 非空文本。
+        """
+        hints = []
+        for evt in self.get_recent_events(nid, limit=5):
+            if evt.affects_strategy:
+                hints.append(evt.affects_strategy)
+        return hints
 
     # ---------------- R3.3-79 派系聚类（ALG-06） ---------------- #
     def compute_factions(self, min_strength: float = 0.35) -> dict:
@@ -276,6 +527,9 @@ class RelationshipGraph:
             d["ethical_marks"] = [m.to_dict() for m in n.ethical_marks]
             d["faction_stance"] = (self.factions.get(n.faction, {}).get("stance", 0.0)
                                    if n.faction else 0.0)
+            # R3.3-79 深化补充：侧写与事件序列化
+            d["profile"] = n.profile.to_dict()
+            d["events"] = [e.to_dict() for e in n.events]
             nodes_out.append(d)
         return {"center": self.center_id,
                 "nodes": nodes_out,
@@ -565,6 +819,9 @@ def layout_graph(graph: dict, iterations: int = 200, seed: int | None = None,
             "faction": nd.get("faction", ""),
             "faction_stance": nd.get("faction_stance", 0.0),
             "stance": nd.get("stance", 0.0),
+            # R3.3-79 深化补充透传
+            "profile": nd.get("profile", {"entries": [], "history": []}),
+            "events": nd.get("events", []),
         })
 
     out_edges = [{

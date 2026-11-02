@@ -284,17 +284,22 @@ class ChatAssistService:
     # ------------------------------------------------------------------ #
     # 游戏系统上下文（显式获取，供 prompt 引用与返回元数据）
     # ------------------------------------------------------------------ #
-    def _fetch_game_state(self) -> Dict:
+    def _fetch_game_state(self, person_id: Optional[str] = None) -> Dict:
         """显式获取游戏系统状态。
 
+        P0-1: GameSystem 是全局单例，record_interaction 全仓无生产调用方，
+        affinity 恒 0、stage 恒 stranger。改为按 person_id 查 current_affection
+        表的 total_score，反推真实 stage/affinity 注入 game_state。
+
         Returns:
-            {stage_name, affinity, intimacy, event, dialogue_context}；
+            {stage, stage_name, affinity, intimacy, trust, event, dialogue_context}；
             获取失败返回空 dict（不阻塞代聊）。
         """
+        # 先取 GameSystem 原始状态（作为 fallback 基底）
         try:
             from services.game_system import get_game_system
             gs = get_game_system()
-            return {
+            game_state: Dict = {
                 "stage": gs.get_stage(),
                 "stage_name": gs.get_stage_name(),
                 "affinity": gs.affinity,
@@ -305,7 +310,47 @@ class ChatAssistService:
             }
         except Exception as e:
             logger.debug("游戏系统状态获取失败：%s", e)
-            return {}
+            game_state = {}
+
+        # === P0-1: 用 DB current_affection.total_score 覆盖 GameSystem 假数据 ===
+        if person_id and person_id != "default":
+            try:
+                from models.database import get_database
+                db = get_database()
+                row = db.fetch_one(
+                    "SELECT total_score FROM current_affection WHERE person_id = :pid",
+                    {"pid": person_id},
+                )
+                if row and row.get("total_score") is not None:
+                    score = float(row["total_score"])
+                    # 按 total_score 反推 stage（<20 stranger / 20-40 acquaintance /
+                    # 40-60 friend / 60-80 close / 80+ lover）
+                    if score < 20:
+                        stage, stage_name = "stranger", "陌生人"
+                    elif score < 40:
+                        stage, stage_name = "acquaintance", "认识"
+                    elif score < 60:
+                        stage, stage_name = "friend", "朋友"
+                    elif score < 80:
+                        stage, stage_name = "close", "亲密"
+                    else:
+                        stage, stage_name = "lover", "爱人"
+                    # 覆盖 game_state
+                    if not game_state:
+                        game_state = {}
+                    game_state["stage"] = stage
+                    game_state["stage_name"] = stage_name
+                    game_state["affinity"] = score
+                    # intimacy 用 affinity 的 80% 近似（无独立字段，保守取值）
+                    game_state["intimacy"] = min(100.0, score * 0.8)
+                    logger.info(
+                        "P0-1 游戏状态已从 DB 注入：person=%s total_score=%.1f → stage=%s(%s) affinity=%.1f",
+                        person_id, score, stage, stage_name, score,
+                    )
+            except Exception as e:
+                logger.warning("P0-1 查询 current_affection 失败（fallback GameSystem）：%s", e)
+
+        return game_state
 
     def _load_user_history(self) -> list:
         """加载用户战术选择历史记录。
@@ -379,12 +424,13 @@ class ChatAssistService:
     def _gather_inputs(self, user_message: str, context: str = "",
                            contact_profile: Optional[Dict] = None):
         """P2-2 段1：前置取数（游戏状态/安全编码/四机制编排器/推荐器/各算法模块接入）。"""
-        # ① 显式取游戏状态（结构化摘要 + 原始对话上下文）
-        game_state = self._fetch_game_state()
         # P2-4: 从 contact_profile 取真实 person_id，不再硬编码 "default"
         # 多对象时 direction_compass / deception_detector / boost_glide 各自独立状态，不再互相污染
+        # P0-1: 先算 _pid 再取游戏状态，把真实好感度注入 game_state
         _cp = contact_profile if isinstance(contact_profile, dict) else {}
         _pid = (_cp.get("person_id") or _cp.get("wxid") or _cp.get("id") or "default")
+        # ① 显式取游戏状态（结构化摘要 + 原始对话上下文）——传入 _pid 查 DB 真实好感度
+        game_state = self._fetch_game_state(person_id=_pid)
         # 拟真延迟建议（根据关系阶段）
         delay_suggestion = self._suggest_reply_delay(game_state)
         if game_state:
@@ -437,6 +483,20 @@ class ChatAssistService:
         except Exception as _e:
             logger.warning("狗头军师编排器接入失败（降级跳过，不影响主链路）：%s", _e)
             dogmaster_block = ""
+
+        # === P0-2: 显式默认值——若下方 try 在最早期（如 get_strategy_recommender() 本身失败）
+        # 就抛异常，except 只补 recommended_ids，后续 ctx 构造仍会引用以下变量，
+        # 必须在此预置空默认值，否则 UnboundLocalError。 ===
+        current_state: Dict = {}
+        emotion_result: Dict = {}
+        glide_result: Dict = {}
+        deception_result: Dict = {}
+        compass_result: Dict = {}
+        direction_prob: Dict = {}
+        stuck_point: str = ""
+        north_star = 0.5
+        current_task: str = ""
+        personality_type: str = "secure"
 
         # 调用整合版策略推荐器：从结局倒推 + 诊断背后目的 + 三重闸门
         try:
@@ -1006,6 +1066,100 @@ class ChatAssistService:
         except Exception as e:
             logger.warning("qa_gates 接入失败（降级跳过）：%s", e)
         wiring_debug["qa_gates"] = gates_out
+
+        # === P0-3: 三条候选相似度闸——防止"今天好累啊"三条都"辛苦了..."开头 ===
+        # 用 difflib.SequenceMatcher 算两两相似度，>0.6 触发重做一次（换意图方向），
+        # 重做后仍 >0.6 则保留并记 warning（不死循环）。
+        sim_log: List[Dict] = []
+        try:
+            import difflib as _difflib
+            texts = [(r.get("text") or "").strip() for r in replies]
+            if len(texts) >= 2 and all(texts):
+                # 意图方向映射（safe=安慰共情 / push=推进邀约 / probe=试探提问）
+                _intent_hint = {
+                    "safe": "以安慰、共情为主，表达理解和陪伴",
+                    "push": "以推进关系为主，可邀约或深入话题",
+                    "probe": "以试探、提问为主，引导对方多说",
+                }
+                # 第一轮：两两相似度
+                pairs = []
+                for i in range(len(texts)):
+                    for j in range(i + 1, len(texts)):
+                        ratio = _difflib.SequenceMatcher(
+                            None, texts[i], texts[j]
+                        ).ratio()
+                        pairs.append((i, j, ratio))
+                        sim_log.append({"pair": [i, j], "ratio": round(ratio, 3)})
+                # 找最相似的一对
+                pairs.sort(key=lambda x: -x[2])
+                worst_i, worst_j, worst_ratio = pairs[0]
+                # 辅助信号：开头4字相同（直接针对"三条都'辛苦了...'开头"问题）
+                _prefix_hit = False
+                for i in range(len(texts)):
+                    for j in range(i + 1, len(texts)):
+                        if (len(texts[i]) >= 4 and len(texts[j]) >= 4
+                                and texts[i][:4] == texts[j][:4]):
+                            _prefix_hit = True
+                            sim_log.append({
+                                "prefix_duplicate": [i, j],
+                                "prefix": texts[i][:4],
+                            })
+                # 如果最相似对 > 0.6 或开头4字重复，重做其中一条
+                # （选 style_id 非 safe 的那条，因为 safe 通常是安慰，push/probe 更容易换方向）
+                if worst_ratio > 0.6 or _prefix_hit:
+                    redo_idx = worst_j if replies[worst_j].get("style_id") != "safe" else worst_i
+                    sid = replies[redo_idx].get("style_id", "")
+                    hint = _intent_hint.get(sid, "换一个完全不同的表达方式")
+                    logger.info(
+                        "P0-3 相似度闸：replies[%d]与[%d]相似度%.2f%s，重做[%d](%s)",
+                        worst_i, worst_j, worst_ratio,
+                        "（开头重复）" if _prefix_hit and worst_ratio <= 0.6 else ">0.6",
+                        redo_idx, sid,
+                    )
+                    # 调 LLM 重做（不可用则跳过，保留原文）
+                    if self.llm_gateway is not None:
+                        try:
+                            redo_user = (
+                                f"对方说：{safe_message}\n\n"
+                                f"之前生成的回复太雷同了（相似度{worst_ratio:.2f}），"
+                                f"请换一个完全不同的角度和措辞。要求：{hint}。"
+                                f"直接输出回复内容，不要解释，不要加引号。"
+                            )
+                            new_text = self.llm_gateway.chat(
+                                system_prompt=last_system_prompt,
+                                user_prompt=redo_user,
+                                complexity=self._pick_complexity(),
+                                temperature=0.9,
+                                max_tokens=200,
+                            )
+                            new_text = self.safety.decode((new_text or "").strip())
+                            if new_text and new_text.strip():
+                                replies[redo_idx]["text"] = new_text.strip()
+                                replies[redo_idx]["reply_text"] = new_text.strip()
+                                # 重算相似度
+                                texts[redo_idx] = new_text.strip()
+                                new_ratio = _difflib.SequenceMatcher(
+                                    None, texts[worst_i], texts[worst_j]
+                                ).ratio()
+                                sim_log.append({
+                                    "redo_idx": redo_idx,
+                                    "new_ratio": round(new_ratio, 3),
+                                })
+                                logger.info(
+                                    "P0-3 重做后相似度：%.2f（原%.2f）",
+                                    new_ratio, worst_ratio,
+                                )
+                                if new_ratio > 0.6:
+                                    logger.warning(
+                                        "P0-3 重做后相似度仍>0.6，保留原文（不死循环）"
+                                    )
+                                    sim_log.append({"warning": "redo_still_high"})
+                        except Exception as e:
+                            logger.warning("P0-3 LLM 重做失败（保留原文）：%s", e)
+                            sim_log.append({"error": str(e)})
+        except Exception as e:
+            logger.warning("P0-3 相似度闸异常（降级跳过）：%s", e)
+        wiring_debug["similarity_gate"] = sim_log
 
         return replies, gates_out
 

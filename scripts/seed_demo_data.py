@@ -6,18 +6,23 @@ LoveAI 演示数据种子脚本（一次性，幂等）
 资料优化卡）提供可真实渲染的数据。
 
 做法：
-- 固定 id 创建/重建一个演示对象「演示·林小晚」，并写 settings.active_person_id 置为当前；
+- 固定 id 创建/重建一个演示对象「演示·林小晚」；
 - 写 18 维 current_affection（雷达 + 快捷面板四维聚合来源）；
 - 写 14 天 affection_snapshots，曲线含多次 |Δ|>=5 的阶段跃迁/回落（时间线标注）；
 - 写 7 个任务，覆盖 pending / in_progress / completed / abandoned 四档（看板四列）。
 
+默认不写 settings.active_person_id（避免污染生产当前对象）；
+只有显式传 --activate 才把演示对象置为当前激活对象。
+
 重复执行：先按固定 id 删除旧演示数据再插入，不会产生重复行；不影响其它真实对象。
 
 用法（项目根目录，用 venv）：
-    .venv\\Scripts\\python.exe scripts\\seed_demo_data.py
+    .venv\\Scripts\\python.exe scripts\\seed_demo_data.py            # 只造数据，不切当前对象
+    .venv\\Scripts\\python.exe scripts\\seed_demo_data.py --activate   # 造数据并切到演示对象
 """
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import sqlite3
@@ -78,8 +83,13 @@ def scores_for(total: float) -> dict:
 
 
 def main() -> int:
+    ap = argparse.ArgumentParser(description="LoveAI 演示数据种子脚本")
+    ap.add_argument("--activate", action="store_true",
+                    help="造数据后把演示对象置为当前激活对象（默认不切换，避免污染生产）")
+    args = ap.parse_args()
     db_path = resolve_db_path()
     print(f"[seed] 数据库: {db_path}")
+    print(f"[seed] 模式: {'造数据+切当前对象' if args.activate else '只造数据，不切当前对象'}")
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     cur = conn.cursor()
@@ -158,12 +168,16 @@ def main() -> int:
              "status": status, "created": created, "completed": completed_at},
         )
 
-    # 6) 置为当前激活对象
-    cur.execute(
-        "INSERT OR REPLACE INTO settings (key, value, updated_at) "
-        "VALUES ('active_person_id', :v, datetime('now'))",
-        {"v": PERSON_ID},
-    )
+    # 6) 置为当前激活对象（仅 --activate 时执行，默认不污染生产设置）
+    if args.activate:
+        cur.execute(
+            "INSERT OR REPLACE INTO settings (key, value, updated_at) "
+            "VALUES ('active_person_id', :v, datetime('now'))",
+            {"v": PERSON_ID},
+        )
+        print(f"[seed] 已切换 active_person_id -> {PERSON_ID}")
+    else:
+        print("[seed] 未切换 active_person_id（传 --activate 可切换）")
 
     conn.commit()
 

@@ -199,27 +199,32 @@ class PetView(Qt3DWindow):
         return super().eventFilter(obj, event)
 
     def _show_context_menu(self, global_pos):
-        """右键菜单。"""
+        """右键菜单。
+
+        真接：打开主界面 / 回复建议 / 情感咨询（通过全局信号总线 open_window）。
+        未接：当前任务 / 切换对象——直接 setEnabled(False) 灰掉，不再 show_bubble("待对接")。
+        """
+        from app.signals import get_signals
+        signals = get_signals()
+
         menu = QMenu()
         act_main = menu.addAction("打开主界面")
         act_reply = menu.addAction("回复建议")
         act_emo = menu.addAction("情感咨询")
         act_task = menu.addAction("当前任务")
+        act_task.setEnabled(False)  # 未对接，灰掉
         act_switch = menu.addAction("切换对象")
+        act_switch.setEnabled(False)  # 未对接，灰掉
         menu.addSeparator()
         act_hide = menu.addAction("隐藏")
 
         chosen = menu.exec(global_pos)
         if chosen == act_main:
-            self.show_bubble("主界面打开（待对接主程序）")
+            signals.open_window.emit("main")
         elif chosen == act_reply:
-            self.show_bubble("回复建议（待对接）")
+            signals.open_window.emit("chat_overlay")
         elif chosen == act_emo:
-            self.show_bubble("情感咨询（待对接）")
-        elif chosen == act_task:
-            self.show_bubble("当前任务（待对接）")
-        elif chosen == act_switch:
-            self.show_bubble("切换对象（待对接）")
+            signals.open_window.emit("consult_mini")
         elif chosen == act_hide:
             self._container.hide()
 

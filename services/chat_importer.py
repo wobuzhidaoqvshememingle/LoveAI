@@ -18,6 +18,7 @@ import csv
 import io
 import json
 import logging
+import os
 import re
 from datetime import datetime
 from typing import Optional
@@ -32,6 +33,67 @@ _OTHER_ALIASES = {"对方", "她", "他", "你", "ta", "other", "target", "目�
 _TS_RE = re.compile(
     r"^(\d{4}[-/]\d{1,2}[-/]\d{1,2}\s+)?\d{1,2}:\d{2}(:\d{2})?\s+(.+)$"
 )
+
+
+# ------------------------------------------------------------------ #
+# P0-2/P0-3: 导入后画像提取（occupation/birthday 正则 + 6层 + 家庭）
+# 原则：只做字面提取，提取不到就留 None，绝不臆造。
+# ------------------------------------------------------------------ #
+
+# 职业关键词模式（只在"对方说的话"里找——描述她自己）
+_OCCUPATION_PATTERNS = [
+    re.compile(r"我是做([^，。！？\s]{1,12}?)的"),
+    re.compile(r"我的工作是([^，。！？\s]{1,20})"),
+    re.compile(r"我在([^，。！？\s]{1,15}?)上班"),
+    re.compile(r"我在([^，。！？\s]{1,15}?)工作"),
+    re.compile(r"我干([^，。！？\s]{1,12}?)的"),
+    re.compile(r"我是([\u4e00-\u9fa5]{1,8}?(?:师|员|工程师|经理|医生|老师|护士|会计|律师|设计师|程序员|运营|编辑|记者|警察|军人|公务员))"),
+]
+
+# 生日关键词模式
+_BIRTHDAY_PATTERNS = [
+    re.compile(r"我生日是([^，。！？\s]{1,20})"),
+    re.compile(r"生日是([^，。！？\s]{1,20})"),
+    re.compile(r"我(\d{1,2})月(\d{1,2})号生日"),
+    re.compile(r"(\d{1,2})月(\d{1,2})号是我生日"),
+    re.compile(r"我生日(\d{1,2})月(\d{1,2})号"),
+]
+
+
+def _extract_occupation_birthday(received_texts: list[str]) -> dict:
+    """从"对方说的话"里正则提取 occupation / birthday。
+    返回 {"occupation": str|None, "birthday": str|None,
+          "occupation_evidence": str|None, "birthday_evidence": str|None}。
+    提取不到就留 None，不瞎编。
+    """
+    occ = None
+    occ_ev = None
+    bd = None
+    bd_ev = None
+    for text in received_texts:
+        if not text:
+            continue
+        if occ is None:
+            for pat in _OCCUPATION_PATTERNS:
+                m = pat.search(text)
+                if m:
+                    occ = m.group(1).strip()
+                    occ_ev = text[:80]
+                    break
+        if bd is None:
+            for pat in _BIRTHDAY_PATTERNS:
+                m = pat.search(text)
+                if m:
+                    if m.lastindex and m.lastindex >= 2:
+                        bd = f"{m.group(1)}月{m.group(2)}号"
+                    else:
+                        bd = m.group(1).strip()
+                    bd_ev = text[:80]
+                    break
+        if occ and bd:
+            break
+    return {"occupation": occ, "birthday": bd,
+            "occupation_evidence": occ_ev, "birthday_evidence": bd_ev}
 
 
 class ChatImporter:
@@ -138,7 +200,7 @@ class ChatImporter:
                 flush()
                 speaker = ts_m.group(3).strip()
                 cur_direction = self._classify(speaker, me_set, other_set) or "received"
-                cur_time = self._norm_ts(line)
+                cur_time = self._norm_ts(ts_m.group(2) or "")
                 continue
 
             # 续行：追加到当前消息
@@ -182,9 +244,9 @@ class ChatImporter:
         if not msgs:
             return {"parsed": 0, "me": 0, "other": 0, "skipped": 0}
 
-        # 确保 person 存在
+        # 确保 person 存在（手动导入的联系人默认 is_active=0，仅作数据来源）
         self.db.execute(
-            "INSERT OR IGNORE INTO persons (id, nickname) VALUES (:id, :nickname)",
+            "INSERT OR IGNORE INTO persons (id, nickname, is_active) VALUES (:id, :nickname, 0)",
             {"id": person_id, "nickname": person_nickname})
 
         inserted = 0
@@ -215,6 +277,108 @@ class ChatImporter:
 
         logger.info("导入完成: person=%s 插入=%d (我=%d 对方=%d)",
                     person_id, inserted, me_count, other_count)
+
+        # P0-2/P0-3: 导入完成后自动跑画像提取（6层 + 家庭 + occupation/birthday）
+        # 任何异常都不影响导入本身
+        persona_summary = {}
+        try:
+            persona_summary = self._run_post_import_persona(person_id)
+        except Exception as e:
+            logger.warning("导入后画像提取失败（不影响导入）: person=%s err=%s", person_id, e)
+
         return {"parsed": len(msgs), "inserted": inserted,
                 "me": me_count, "other": other_count,
-                "skipped": len(msgs) - inserted}
+                "skipped": len(msgs) - inserted,
+                "persona_extraction": persona_summary}
+
+    # ------------------------------------------------------------------ #
+    # P0-2/P0-3: 导入后画像提取接线
+    # ------------------------------------------------------------------ #
+    def _run_post_import_persona(self, person_id: str) -> dict:
+        """导入完成后跑一遍：
+        1. 从 DB 拉这个 person 的全量聊天（按时间排序）
+        2. build_persona_6layer（注意它读 m.get("text")，要归一化）
+        3. extract_family_context（读 m.get("content")）
+        4. occupation/birthday 正则提取（只看 received=对方说的话）
+        5. 写 data/persons/<id>/persona_extraction.json
+        6. UPDATE persons SET occupation/birthday（仅当原值为 NULL/空 才写，不覆盖已有）
+        """
+        # 延迟导入，避免循环依赖
+        from services.persona_analyzer import (
+            build_persona_6layer, extract_family_context)
+
+        # 1. 拉全量消息
+        rows = self.db.fetch_all(
+            "SELECT direction, content, created_at FROM chat_messages "
+            "WHERE person_id=:pid ORDER BY created_at",
+            {"pid": person_id}) or []
+
+        # 2. 归一化：build_persona_6layer 读 "text"，extract_family_context 读 "content"
+        msgs_norm = []
+        received_texts = []
+        for r in rows:
+            content = r.get("content") or ""
+            msgs_norm.append({"text": content, "content": content,
+                              "direction": r.get("direction", ""),
+                              "created_at": r.get("created_at", "")})
+            if r.get("direction") == "received":
+                received_texts.append(content)
+
+        result = {"person_id": person_id, "msg_count": len(rows),
+                  "received_count": len(received_texts)}
+
+        # 3. build_persona_6layer（只读前 200 条，函数内部已 slice）
+        try:
+            six = build_persona_6layer(person_id, msgs_norm)
+            result["six_layer"] = six
+        except Exception as e:
+            result["six_layer_error"] = str(e)
+
+        # 4. extract_family_context
+        try:
+            fam = extract_family_context(msgs_norm)
+            result["family"] = fam
+        except Exception as e:
+            result["family_error"] = str(e)
+
+        # 5. occupation/birthday 正则提取
+        ob = _extract_occupation_birthday(received_texts)
+        result["occupation_birthday"] = ob
+
+        # 6. 写 data/persons/<id>/persona_extraction.json
+        try:
+            project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            person_dir = os.path.join(project_root, "data", "persons", person_id)
+            os.makedirs(person_dir, exist_ok=True)
+            out_path = os.path.join(person_dir, "persona_extraction.json")
+            with open(out_path, "w", encoding="utf-8") as f:
+                json.dump(result, f, ensure_ascii=False, indent=2)
+            result["extraction_json"] = out_path
+        except Exception as e:
+            result["extraction_json_error"] = str(e)
+
+        # 7. UPDATE persons（仅当原值为 NULL/空 才写，不覆盖已有数据）
+        try:
+            cur = self.db.fetch_one(
+                "SELECT occupation, birthday FROM persons WHERE id=:pid",
+                {"pid": person_id}) or {}
+            new_occ = ob.get("occupation")
+            new_bd = ob.get("birthday")
+            upd_occ = cur.get("occupation") in (None, "")
+            upd_bd = cur.get("birthday") in (None, "")
+            if new_occ and upd_occ:
+                self.db.execute(
+                    "UPDATE persons SET occupation=:occ, updated_at=datetime('now') "
+                    "WHERE id=:pid", {"occ": new_occ, "pid": person_id})
+                result["occupation_written"] = new_occ
+            if new_bd and upd_bd:
+                self.db.execute(
+                    "UPDATE persons SET birthday=:bd, updated_at=datetime('now') "
+                    "WHERE id=:pid", {"bd": new_bd, "pid": person_id})
+                result["birthday_written"] = new_bd
+        except Exception as e:
+            result["update_persons_error"] = str(e)
+
+        logger.info("导入后画像提取: person=%s occ=%s bd=%s",
+                    person_id, ob.get("occupation"), ob.get("birthday"))
+        return result

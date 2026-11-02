@@ -307,6 +307,23 @@ class TaskEngine:
                 if ability_note:
                     # 限时任务没有 strategy_note，直接拼在 direction 里靠 _create 的 strategy_note 通道
                     pass
+                # 查重（fixH3）：同 person_id + 同 task_type(limited:category) + 未完结
+                #   (pending/in_progress) 时不重复建，避免每次聊到关键词都堆新任务。
+                try:
+                    dup = self.db.fetch_one(
+                        "SELECT id FROM tasks WHERE person_id=:pid AND task_type=:tt "
+                        "AND status IN ('pending','in_progress') LIMIT 1",
+                        {"pid": person_id, "tt": f"limited:{category}"},
+                    )
+                except Exception as _e:  # noqa: BLE001
+                    logger.debug("限时任务查重查询失败（继续创建）: %s", _e)
+                    dup = None
+                if dup:
+                    logger.info(
+                        "限时任务跳过（已存在未完结同类型任务） person=%s category=%s existing_id=%s",
+                        person_id, category, dup.get("id"),
+                    )
+                    return None
                 task = self._create(
                     person_id=person_id,
                     title=adjusted_title,
@@ -412,6 +429,16 @@ class TaskEngine:
                 "loyalty_reward": loyalty_reward,
             },
         )
+        # Group C 接线：任务开始 → TaskStateMachine 落盘 checkpoint（懒 import，失败静默）
+        try:
+            from services import wiring_hooks
+            todo_items = [s.get("title") for s in (steps or [])
+                          if isinstance(s, dict) and s.get("title")]
+            wiring_hooks.task_begin(goal=f"[{task_type}] {title}",
+                                   todo=todo_items)
+        except Exception:
+            pass
+
         return {"id": tid, "title": title, "guide_direction": direction,
                 "route": route, "loyalty_reward": loyalty_reward}
 
@@ -1214,6 +1241,13 @@ class TaskEngine:
 
         task["status"] = "completed"
         logger.info("任务完成 tid=%s reason=%s reward=%.1f", tid, reason, reward)
+        # Group C 接线：任务结束 → 清空 todo 并落完成证据（懒 import，失败静默）
+        try:
+            from services import wiring_hooks
+            wiring_hooks.task_finish(
+                evidence=f"任务完成 tid={tid} reason={reason}")
+        except Exception:
+            pass
         self._emit("task_updated", {"task": task, "event": "completed"})
 
         # 节奏不中断：自动生成下一步
@@ -1319,13 +1353,88 @@ class TaskEngine:
             person_id: 人物 ID。
 
         Returns:
-            list[dict]: 任务行列表，按创建时间升序。
+            list[dict]: 任务行列表，按创建时间升序。已超时(deadline<now)的任务
+                不会返回给 UI——配合 check_limited_task_expiry 把它们置为 missed；
+                这里再做一道 SQL 兜底，即使过期检查尚未跑到也不污染前端。
         """
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         return self.db.fetch_all(
             "SELECT * FROM tasks WHERE person_id=:person_id "
-            "AND status IN ('pending','in_progress') ORDER BY created_at",
-            {"person_id": person_id},
+            "AND status IN ('pending','in_progress') "
+            "AND (deadline IS NULL OR deadline='' OR deadline > :now) "
+            "ORDER BY created_at",
+            {"person_id": person_id, "now": now_str},
         )
+
+    def check_limited_task_expiry(self, person_id: str = None) -> list[dict]:
+        """扫描限时任务，把 deadline<now 的 pending/in_progress 任务标记为 missed。
+
+        fixH3：原死类 GamifiedTaskEngine.check_limited_task_expiry 依赖
+        self._limited 内存字典（从未写入），且 time.time() 浮点与 DB 字符串
+        比较永远不成立；生产链路 service_facade.py:3647 调这个方法时
+        AttributeError 被外层 try/except 静默吞掉，导致过期检查从未执行。
+
+        本方法直接走 DB：tasks.deadline 是 "%Y-%m-%d %H:%M:%S" 字符串，
+        与 datetime.now().strftime 同格式，字典序 == 时间序，可直接比较。
+
+        Args:
+            person_id: 只检查该人物；None 表示全表扫描（代聊链路按 pid 传）。
+
+        Returns:
+            list[dict]: 被标记为 missed 的任务行（id/person_id/title/task_type/deadline）。
+                每个任务同时通过 self._emit("task_updated", {event:"expired", ...})
+                广播（signals 为 None 时静默跳过）。
+        """
+        if not self.db:
+            return []
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        try:
+            if person_id:
+                rows = self.db.fetch_all(
+                    "SELECT id, person_id, title, task_type, deadline, status "
+                    "FROM tasks WHERE person_id=:pid "
+                    "AND status IN ('pending','in_progress') "
+                    "AND deadline IS NOT NULL AND deadline != '' "
+                    "AND deadline < :now",
+                    {"pid": person_id, "now": now_str},
+                )
+            else:
+                rows = self.db.fetch_all(
+                    "SELECT id, person_id, title, task_type, deadline, status "
+                    "FROM tasks WHERE status IN ('pending','in_progress') "
+                    "AND deadline IS NOT NULL AND deadline != '' "
+                    "AND deadline < :now",
+                    {"now": now_str},
+                )
+        except Exception as e:  # noqa: BLE001
+            logger.warning("check_limited_task_expiry 查询失败: %s", e)
+            return []
+
+        expired: list[dict] = []
+        for r in (rows or []):
+            try:
+                self.db.execute(
+                    "UPDATE tasks SET status='missed' "
+                    "WHERE id=:tid AND status IN ('pending','in_progress')",
+                    {"tid": r["id"]},
+                )
+                snapshot = dict(r)
+                snapshot["status"] = "missed"
+                expired.append(snapshot)
+                # 广播 expired 事件（_emit 内部对 signals=None/异常已防御）
+                self._emit("task_updated", {
+                    "task": snapshot,
+                    "event": "expired",
+                    "missed": True,
+                })
+            except Exception as e:  # noqa: BLE001
+                logger.warning("标记限时任务过期失败 id=%s: %s", r.get("id"), e)
+        if expired:
+            logger.info(
+                "限时任务过期检查：标记 %d 个任务为 missed (now=%s)",
+                len(expired), now_str,
+            )
+        return expired
 
     def get_task_progress(self, task_id: str) -> dict:
         """获取任务进度。
@@ -2444,7 +2553,11 @@ class GamifiedTaskEngine:
         xp = base_xp + affection_change  # 好感度变化加成 XP
         medal = None
         try:
-            from services.service_facade import MedalService
+            from services.medal_service import MedalService
+            # 注：真实 MedalService(db, signals=None) 需要 db 实例，且
+            # check_and_unlock(person_id, event_type, event_value) 签名与这里
+            # 的 affection_change/xp 不匹配；GamifiedTaskEngine 无 db/person_id 上下文，
+            # 此调用始终走 except 降级。保留 try/except 作为优雅降级位。
             medal_service = MedalService()
             medal = medal_service.check_and_unlock(affection_change=affection_change, xp=xp)
         except Exception:

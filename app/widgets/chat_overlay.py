@@ -415,6 +415,27 @@ class ChatOverlay(QWidget):
                     candidates=cands,
                     chosen_idx=chosen_idx,
                 )
+                # B-05 接线：把用户实际选的战术 + 对方上下文 + 发出的回复记进
+                # strategy_history。原本 record_choice/update_outcome 只在测试里写，
+                # 生产从不写 → 策略学习回路是死的。这里补生产写入点，让
+                # strategy_recommender 下次能参考历史选择。outcome 先记 unknown，
+                # 后续由反馈回流更新。全程 try/except，绝不阻断填入微信。
+                try:
+                    from services.strategy_history import get_strategy_history
+                    _sh = get_strategy_history()
+                    _sid = str(
+                        _chosen_raw.get("style_id")
+                        or _chosen_raw.get("style_name")
+                        or f"candidate_{chosen_idx}"
+                    )
+                    _sh.record_choice(
+                        strategy_id=_sid,
+                        opponent_message=context_text,
+                        chosen_reply=_chosen_text[:200],
+                        outcome="unknown",
+                    )
+                except Exception as _e2:
+                    logger.warning("strategy_history.record_choice 失败（已忽略）：%s", _e2)
         except Exception as e:
             logger.warning("_fill_to_wechat 写 outcome 失败（已忽略）：%s", e)
 

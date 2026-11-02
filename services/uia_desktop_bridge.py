@@ -1,0 +1,298 @@
+"""
+uia_desktop_bridge.py — 通用 Windows UIA 无障碍树桥接层
+
+封装 pywinauto (backend='uia') 的控件树遍历与交互，供 LoveAI 桌宠在
+不依赖视觉模型猜坐标的前提下，精准点击/输入 Windows 原生控件。
+
+设计要点：
+- 对外暴露扁平 UIANode 列表 + ref_id（短哈希），后续 click/type_text 凭 ref_id 操作
+- 内部维护 ref_id -> pywinauto element 的映射缓存；元素失效时自动 re-snapshot 重试一次
+- 所有公开方法吞异常返回 False/None，绝不抛到上层
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import time
+from dataclasses import dataclass, field
+from typing import Optional
+
+from pywinauto import Desktop, ElementNotFoundError
+
+logger = logging.getLogger("uia_bridge")
+if not logger.handlers:
+    _h = logging.StreamHandler()
+    _h.setFormatter(logging.Formatter("[%(asctime)s][%(name)s] %(levelname)s %(message)s"))
+    logger.addHandler(_h)
+    logger.setLevel(logging.INFO)
+
+
+@dataclass
+class UIANode:
+    ref_id: str
+    name: str
+    control_type: str
+    automation_id: str
+    rect: tuple  # (left, top, right, bottom)
+    handle: int = 0
+    children: list = field(default_factory=list)
+
+
+class UIDesktopBridge:
+    """Windows UIA 桌面桥接层。
+
+    典型用法::
+
+        bridge = UIDesktopBridge()
+        nodes = bridge.snapshot("记事本")
+        rid = bridge.find({"control_type": "Edit"})
+        bridge.type_text(rid, "hello")
+    """
+
+    # 递归遍历控件树的最大深度，防止卡死在某些自循环控件
+    _MAX_DEPTH = 12
+    # 单个控件属性读取超时秒数
+    _PROP_TIMEOUT = 0.5
+
+    def __init__(self) -> None:
+        self._ref_map: dict[str, object] = {}   # ref_id -> pywinauto wrapper element
+        self._root_window_title: str = ""       # 最近一次 snapshot 命中的窗口标题
+        self._desktop = Desktop(backend="uia")
+
+    # ---------- 内部工具 ----------
+
+    @staticmethod
+    def _make_ref_id(window_title: str, control_type: str, name: str, rect: tuple) -> str:
+        raw = f"{window_title}|{control_type}|{name}|{rect}"
+        return hashlib.md5(raw.encode("utf-8")).hexdigest()[:8]
+
+    def _safe_get(self, el, attr: str, default=None):
+        try:
+            return getattr(el, attr)() if callable(getattr(el, attr, None)) else getattr(el, attr, default)
+        except Exception:
+            return default
+
+    def _wrap_element(self, el, window_title: str, depth: int = 0) -> Optional[UIANode]:
+        """把 pywinauto 控件包成 UIANode；失败返回 None。"""
+        try:
+            name = self._safe_get(el, "window_text", "") or ""
+            # UIA backend 下 window_text 有时为空，再试 element_info
+            try:
+                info = el.element_info
+                ctype = getattr(info, "control_type", "") or ""
+                autoid = getattr(info, "automation_id", "") or ""
+                handle = int(getattr(info, "handle", 0) or 0)
+                if not name:
+                    name = getattr(info, "name", "") or ""
+            except Exception:
+                ctype, autoid, handle = "", "", 0
+
+            # rect 单独 try，RECT 对象不可 tuple() 化
+            try:
+                r = el.element_info.rectangle
+                rect = (int(r.left), int(r.top), int(r.right), int(r.bottom))
+            except Exception:
+                rect = (0, 0, 0, 0)
+
+            ref_id = self._make_ref_id(window_title, ctype, name, rect)
+            node = UIANode(
+                ref_id=ref_id,
+                name=name,
+                control_type=ctype,
+                automation_id=autoid,
+                rect=rect,
+                handle=handle,
+            )
+            self._ref_map[ref_id] = el
+
+            if depth < self._MAX_DEPTH:
+                try:
+                    for child in el.children():
+                        try:
+                            cn = self._wrap_element(child, window_title, depth + 1)
+                            if cn is not None:
+                                node.children.append(cn)
+                        except Exception:
+                            continue
+                except Exception:
+                    pass
+            return node
+        except Exception as e:
+            logger.debug("wrap_element failed: %s", e)
+            return None
+
+    def _flat_collect(self, node: UIANode, out: list) -> None:
+        out.append(node)
+        for c in node.children:
+            self._flat_collect(c, out)
+
+    def _find_window(self, app_name: str):
+        """根据窗口标题关键词找顶层窗口。返回 (window_element, title_str)。"""
+        if not app_name:
+            return self._desktop, ""
+        # 兼容中文/英文标题，如 "无标题 - 记事本" / "Untitled - Notepad"
+        title_re = f".*{app_name}.*"
+        try:
+            win = self._desktop.window(title_re=title_re)
+            # 触发一次属性读取确保窗口存在
+            _ = win.exists(timeout=2.0)
+            title = self._safe_get(win, "window_text", app_name) or app_name
+            return win, title
+        except Exception as e:
+            logger.warning("window not found for app_name=%r: %s", app_name, e)
+            return None, ""
+
+    # ---------- 公开 API ----------
+
+    def snapshot(self, app_name: str = "") -> list:
+        """拿控件树。app_name 为空则从桌面根开始。返回扁平 UIANode 列表（带嵌套 children）。"""
+        self._ref_map.clear()
+        win, title = self._find_window(app_name)
+        if win is None:
+            logger.error("snapshot: no window matched app_name=%r", app_name)
+            return []
+        self._root_window_title = title
+        try:
+            root_node = self._wrap_element(win, title, depth=0)
+            if root_node is None:
+                return []
+            flat: list = []
+            self._flat_collect(root_node, flat)
+            logger.info("snapshot: window=%r nodes=%d", title, len(flat))
+            return flat
+        except Exception as e:
+            logger.exception("snapshot failed: %s", e)
+            return []
+
+    def find(self, first_match: dict) -> Optional[str]:
+        """按条件找节点，返回 ref_id。first_match 支持 name(模糊包含)、control_type、automation_id。
+        若当前缓存为空，自动触发一次 snapshot(空) —— 调用方应先 snapshot 过。"""
+        if not self._ref_map:
+            self.snapshot(self._root_window_title)
+        want_name = (first_match.get("name") or "").lower()
+        want_type = first_match.get("control_type") or ""
+        want_auto = first_match.get("automation_id") or ""
+        for rid, el in self._ref_map.items():
+            try:
+                info = el.element_info
+                ctype = getattr(info, "control_type", "") or ""
+                autoid = getattr(info, "automation_id", "") or ""
+                nm = (getattr(info, "name", "") or "").lower()
+                if want_type and ctype != want_type:
+                    continue
+                if want_auto and autoid != want_auto:
+                    continue
+                if want_name and want_name not in nm:
+                    continue
+                return rid
+            except Exception:
+                continue
+        return None
+
+    def _get_element(self, ref_id: str):
+        return self._ref_map.get(ref_id)
+
+    def click(self, ref_id: str) -> bool:
+        el = self._get_element(ref_id)
+        if el is None:
+            logger.warning("click: ref_id=%s not in cache", ref_id)
+            return False
+        try:
+            el.click_input()
+            return True
+        except ElementNotFoundError:
+            logger.info("click: element expired, re-snapshot and retry once")
+            self.snapshot(self._root_window_title)
+            el2 = self._get_element(ref_id)
+            if el2 is None:
+                return False
+            try:
+                el2.click_input()
+                return True
+            except Exception as e:
+                logger.warning("click retry failed: %s", e)
+                return False
+        except Exception as e:
+            logger.warning("click failed: %s", e)
+            return False
+
+    def type_text(self, ref_id: str, text: str) -> bool:
+        el = self._get_element(ref_id)
+        if el is None:
+            return False
+        try:
+            el.set_focus()
+            # 优先用 set_edit_text（针对 Edit 控件），失败再退化到 type_keys
+            try:
+                el.set_edit_text(text)
+            except Exception:
+                el.type_keys(text, with_spaces=True, set_focus=True)
+            return True
+        except ElementNotFoundError:
+            self.snapshot(self._root_window_title)
+            el2 = self._get_element(ref_id)
+            if el2 is None:
+                return False
+            try:
+                el2.set_focus()
+                try:
+                    el2.set_edit_text(text)
+                except Exception:
+                    el2.type_keys(text, with_spaces=True, set_focus=True)
+                return True
+            except Exception as e:
+                logger.warning("type_text retry failed: %s", e)
+                return False
+        except Exception as e:
+            logger.warning("type_text failed: %s", e)
+            return False
+
+    def get_text(self, ref_id: str) -> str:
+        el = self._get_element(ref_id)
+        if el is None:
+            return ""
+        try:
+            # Edit 控件走 get_value / window_text
+            try:
+                v = el.get_value()
+                if v:
+                    return v
+            except Exception:
+                pass
+            return self._safe_get(el, "window_text", "") or ""
+        except Exception as e:
+            logger.warning("get_text failed: %s", e)
+            return ""
+
+    def verify(self, ref_id: str, expected: dict) -> bool:
+        """核对节点状态：expected={'name_contains':'...', 'control_type':'Edit'}。"""
+        el = self._get_element(ref_id)
+        if el is None:
+            return False
+        try:
+            info = el.element_info
+            ctype = getattr(info, "control_type", "") or ""
+            nm = getattr(info, "name", "") or ""
+            if "control_type" in expected and ctype != expected["control_type"]:
+                return False
+            if "name_contains" in expected and expected["name_contains"] not in nm:
+                # Edit 控件 name 可能为空，退而读 value
+                try:
+                    v = el.get_value() or ""
+                except Exception:
+                    v = ""
+                if expected["name_contains"] not in v:
+                    return False
+            return True
+        except Exception as e:
+            logger.warning("verify failed: %s", e)
+            return False
+
+
+if __name__ == "__main__":
+    # 手动冒烟：snapshot 当前记事本
+    b = UIDesktopBridge()
+    ns = b.snapshot("记事本")
+    for n in ns[:20]:
+        print(n.ref_id, n.control_type, repr(n.name), n.rect)

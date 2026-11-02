@@ -9,14 +9,15 @@ import os
 import json
 import logging
 
-from PySide6.QtCore import Qt, QTimer, QSize
-from PySide6.QtGui import QCloseEvent, QPixmap, QPainter, QBrush, QColor
+from PySide6.QtCore import Qt, QTimer, QSize, QThread, Signal
+from PySide6.QtGui import QCloseEvent, QPixmap, QPainter, QBrush, QColor, QAction
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QLabel, QLineEdit, QPushButton, QComboBox, QStackedWidget,
     QScrollArea, QGroupBox, QTextEdit, QStatusBar, QFrame,
     QButtonGroup, QMessageBox, QCheckBox, QCalendarWidget, QListWidget,
     QListWidgetItem, QSplitter, QDateEdit, QProgressBar, QSlider,
+    QFileDialog, QMenu, QInputDialog, QDockWidget,
 )
 
 from app.service_facade import ServiceFacade
@@ -25,10 +26,12 @@ from app.widgets.common.affection_ring import AffectionRing
 from app.widgets.common.radar_chart import RadarChart
 from app.widgets.common.gilded_button import GildedButton
 from app.widgets.common.timeline_widget import TimelineWidget
+from app.widgets.common.crisis_gender_panel import CrisisGenderPanel
 from app.widgets.kanban_widget import KanbanWidget
 from app.widgets.digital_twin_panel import DigitalTwinPanel
 from app.widgets.quick_panel import QuickPanel
 from app.widgets.profile_optimize_card import ProfileOptimizeCard
+from app.widgets.onboarding import OnboardingWizard
 
 # 动效背景（可选依赖：PySide6 / offscreen 测试环境下导入失败时静默降级）
 try:
@@ -45,6 +48,14 @@ try:
 except Exception:
     _HAS_ANALYSIS_CARD = False
     AnalysisOutputCard = None  # type: ignore[assignment]
+
+# 微信实时预览面板（可选依赖：构造失败 / 模块缺失时主窗口仍能起来）
+try:
+    from app.widgets.wechat_preview_panel import WechatPreviewPanel
+    _HAS_WECHAT_PREVIEW = True
+except Exception:
+    _HAS_WECHAT_PREVIEW = False
+    WechatPreviewPanel = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +81,70 @@ _ANALYSIS_CARDS = [
     ("tutorial", "操作教程"),
     ("observation", "观察窗口"),
 ]
+
+
+# ------------------------------------------------------------------ #
+# 【回复】链路：候选话术提取（消费侧）；与生产侧
+# app/service_facade.py::collect_reply_candidates 保持同一优先级与同一数据源。
+# ------------------------------------------------------------------ #
+def _extract_reply_candidates(data: dict) -> list:
+    """从分析结果 data 提取最多 3 条候选话术（真实数据源）。
+
+    优先级：
+      1. data 顶层 reply_candidates / replies / suggested_replies / reply_options
+         （生产侧 service_facade 现已透传 reply_candidates）；
+      2. 嵌套 data["orchestration"]["candidates"]
+         （auto_strategy_pipeline 真实产出的 3 条话术）；
+      3. 单条字符串 data["reply"] / data["suggested_reply"]（旧键兼容）。
+
+    修复背景（R-Reply）：此前只认顶层 4 个键 + data["reply"]，而生产侧真实候选
+    藏在嵌套 orchestration["candidates"] 里，两边对不上 → 三个候选框恒空。
+    """
+    if not isinstance(data, dict):
+        return []
+    items: list = []
+    for key in ("reply_candidates", "replies", "suggested_replies", "reply_options"):
+        raw = data.get(key)
+        if isinstance(raw, (list, tuple)) and raw:
+            items = list(raw)
+            break
+    if not items:
+        orch = data.get("orchestration")
+        if isinstance(orch, dict):
+            raw = orch.get("candidates")
+            if isinstance(raw, (list, tuple)) and raw:
+                items = list(raw)
+    cands: list[str] = []
+    for item in items:
+        if isinstance(item, str):
+            cands.append(item)
+        elif isinstance(item, dict):
+            cands.append(str(item.get("text") or item.get("reply")
+                             or item.get("content") or ""))
+    if not cands:
+        for key in ("reply", "suggested_reply"):
+            v = data.get(key)
+            if isinstance(v, str) and v.strip():
+                cands.append(v)
+                break
+    return [c.strip() for c in cands if c and str(c).strip()][:3]
+
+
+def _analysis_card_value(key: str, data: dict, cands: list) -> str:
+    """计算某张分析卡的展示文本。
+
+    「回复建议」(key="reply") 卡片与三个候选框共用同一真实数据源 cands，
+    有候选时逐条列出，否则回落到 data["reply"]/data["suggested_reply"]。
+    """
+    if key == "reply":
+        if cands:
+            return "\n".join(cands)
+        v = data.get("reply") or data.get("suggested_reply") or ""
+        return str(v).strip() if v else ""
+    val = data.get(key, "")
+    if isinstance(val, (dict, list)):
+        val = json.dumps(val, ensure_ascii=False, indent=2)
+    return str(val) if val else ""
 
 
 def _load_qss(window: QWidget) -> None:
@@ -127,6 +202,73 @@ class _CircularAvatar(QLabel):
         self.setText("")
 
 
+class _WechatImportWorker(QThread):
+    """后台线程：从微信拉取聊天记录，避免阻塞 UI 线程。
+
+    成功发 done(dict)；线程内未捕获异常发 failed(str)。
+    信号在子线程 emit，由于接收端在主线程，自动走 QueuedConnection 回主线程。
+    """
+
+    done = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, facade, pid, limit: int = 0, parent=None) -> None:
+        super().__init__(parent)
+        self._facade = facade
+        self._pid = pid
+        self._limit = limit
+
+    def run(self) -> None:
+        try:
+            r = self._facade.import_wechat_chat(self._pid, limit=self._limit)
+            self.done.emit(r)
+        except Exception as e:  # noqa: BLE001 - 后台线程必须兜底，防止静默崩溃
+            logger.exception("后台导入微信聊天记录异常")
+            self.failed.emit(str(e))
+
+
+class _FileImportWorker(QThread):
+    """B-12: 后台线程：从本地导出文件导入聊天记录，避免大文件假死 UI 线程。"""
+
+    done = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, facade, pid: str, path: str, parent=None) -> None:
+        super().__init__(parent)
+        self._facade = facade
+        self._pid = pid
+        self._path = path
+
+    def run(self) -> None:
+        try:
+            r = self._facade.import_chat_from_file(self._pid, self._path)
+            self.done.emit(r)
+        except Exception as e:  # noqa: BLE001
+            logger.exception("后台从文件导入聊天记录异常")
+            self.failed.emit(str(e))
+
+
+class _GenerateRepliesWorker(QThread):
+    """B-13: 后台线程：调 LLM 网关生成回复候选，避免 UI 冻结 5-30s。"""
+
+    done = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, facade, text: str, pid: str, parent=None) -> None:
+        super().__init__(parent)
+        self._facade = facade
+        self._text = text
+        self._pid = pid
+
+    def run(self) -> None:
+        try:
+            r = self._facade.generate_reply_candidates(self._text, self._pid)
+            self.done.emit(r)
+        except Exception as e:  # noqa: BLE001
+            logger.exception("后台生成回复候选异常")
+            self.failed.emit(str(e))
+
+
 class MainWindow(QMainWindow):
     """LoveAI 主窗口。
 
@@ -142,6 +284,10 @@ class MainWindow(QMainWindow):
         self._signals = get_signals()
         self._current_person_id: str | None = None
         self._analysis_card_labels: dict[str, QLabel] = {}
+        # 【回复】链路：最近一次分析的真实候选话术（与三个候选框同源），供一键填入取用
+        self._reply_candidates_cache: list[str] = []
+        # P0#6：三选一真选中——默认第 0 条，用户点「用这条」按钮后更新
+        self._selected_cand_idx: int = 0
 
         # 标题版本号读配置，不再硬编码（避免发版后标题与实际版本脱节）
         _ver = "3.1.0"
@@ -157,11 +303,43 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self._connect_signals()
         self._reload_active_person()
+        # P0-2: 首启时按"是否有可用模型"刷新生成按钮置灰/点亮
+        QTimer.singleShot(0, self._refresh_generate_button_state)
 
         # 动效背景：主窗口底层铺一层 DynamicBackground，不挡交互（lower 到最底）
         self._init_dynamic_background()
         # 启动时读回 ui_settings（动效背景开关 / 悬浮卡透明度）
         self._apply_ui_settings()
+        # 五步流程⑤：首次启动弹一次引导（config 里 onboarding_done 标记后不再弹）
+        QTimer.singleShot(300, self._maybe_show_onboarding)
+
+    def _maybe_show_onboarding(self) -> None:
+        """首次启动：弹 6 页 OnboardingWizard（模态），关闭后写 config 标记，不再弹。"""
+        try:
+            cfg = self._ui_config()
+            if cfg is not None:
+                done = bool(cfg.get("onboarding_done", False))
+            else:
+                done = False
+            if done:
+                return
+            try:
+                wiz = OnboardingWizard(parent=self)
+                wiz.exec()
+            except Exception as e:
+                logger.warning("OnboardingWizard 弹出失败（降级为静默跳过）: %s", e)
+            # 写标记（ConfigService.set 会即时落盘）
+            try:
+                if cfg is not None:
+                    cfg.set("onboarding_done", True)
+            except Exception:
+                # 兜底走 facade 公开 API
+                try:
+                    self._facade.set_config_value("onboarding_done", "true")
+                except Exception:
+                    pass
+        except Exception as e:
+            logger.debug("引导弹窗失败（忽略）: %s", e)
 
     # ------------------------------------------------------------------ #
     # ui_settings：开关状态启动时读回（config.json 的 ui_settings 段）
@@ -261,6 +439,14 @@ class MainWindow(QMainWindow):
 
         self._build_status_bar()
 
+        # 微信实时预览 Dock（右侧停靠，默认 hidden；失败时静默降级，不影响主窗口）
+        try:
+            self._build_wechat_preview_dock()
+        except Exception as e:
+            logger.warning("微信预览 Dock 构建失败（已降级）: %s", e)
+            self._wechat_preview_dock = None
+            self._wechat_preview_panel = None
+
     def _build_top_bar(self) -> QWidget:
         bar = QWidget()
         bar.setObjectName("topBar")
@@ -317,6 +503,20 @@ class MainWindow(QMainWindow):
         )
         self._settings_btn.clicked.connect(self._on_settings)
         lay.addWidget(self._settings_btn)
+
+        # 微信预览 Dock 切换按钮（默认显示，微信登录桌面即自动露出）
+        self._wechat_preview_btn = QPushButton("微信预览")
+        self._wechat_preview_btn.setCheckable(True)
+        self._wechat_preview_btn.setChecked(True)
+        self._wechat_preview_btn.setStyleSheet(
+            "QPushButton { color: #e5e5e8; background: rgba(255,255,255,0.06);"
+            "border: 1px solid rgba(255,255,255,0.10); border-radius: 8px; padding: 6px 14px; }"
+            "QPushButton:hover { background: rgba(255,255,255,0.10); color: #fff; }"
+            "QPushButton:checked { background: rgba(99,102,241,0.35);"
+            "border: 1px solid #6366f1; color: #fff; }"
+        )
+        self._wechat_preview_btn.clicked.connect(self._on_toggle_wechat_preview)
+        lay.addWidget(self._wechat_preview_btn)
         return bar
 
     def _build_nav_bar(self) -> QWidget:
@@ -390,11 +590,25 @@ class MainWindow(QMainWindow):
         )
         tool.addWidget(self._person_combo, stretch=1)
 
+        # P0#3：新建对象入口（空库首启的唯一出路，此前全项目无 UI 调用 create_person）
+        self._create_person_btn = GildedButton("➕ 新建对象")
+        self._create_person_btn.set_gold_level(2)
+        self._create_person_btn.setToolTip("创建一个新的聊天对象（之后可在档案页补全资料）")
+        self._create_person_btn.clicked.connect(self._on_create_person_clicked)
+        tool.addWidget(self._create_person_btn)
+
         # 截图分析：可勾选项（勾选后自动截图当前屏幕识别）
         self._screenshot_check = QCheckBox("截图分析")
         self._screenshot_check.setStyleSheet("QCheckBox { color: #c8c8cf; spacing: 6px; background: transparent; }")
         self._screenshot_check.setToolTip("勾选后，分析时自动截取当前屏幕并识别文字")
         tool.addWidget(self._screenshot_check)
+
+        # 五步流程①：导入聊天记录（自动从微信拉取 / 从导出文件导入）
+        self._import_btn = GildedButton("📥 导入聊天记录")
+        self._import_btn.set_gold_level(2)
+        self._import_btn.setToolTip("把微信聊天记录导入到当前对象，导入后自动分析")
+        self._import_btn.clicked.connect(self._on_import_chat_clicked)
+        tool.addWidget(self._import_btn)
 
         self._load_btn = GildedButton("加载分析")
         self._load_btn.set_gold_level(2)
@@ -408,6 +622,32 @@ class MainWindow(QMainWindow):
         self._fill_wechat_btn.clicked.connect(self._on_fill_wechat)
         tool.addWidget(self._fill_wechat_btn)
         v.addLayout(tool)
+
+        # 五步流程②③：对方刚说的话 → 实时出3条带预期的回复建议
+        opp_row = QHBoxLayout()
+        opp_row.setSpacing(8)
+        opp_row.addWidget(QLabel("对方说："))
+        self._opponent_input = QLineEdit()
+        self._opponent_input.setPlaceholderText("粘贴对方刚发的消息，回车或点「生成回复」…")
+        self._opponent_input.setStyleSheet(
+            "QLineEdit { background: rgba(255,255,255,0.06); color:#e5e5e8;"
+            "border:1px solid rgba(255,255,255,0.10); padding:7px 10px; border-radius:8px; }"
+            "QLineEdit:focus { border:1px solid #6366f1; background: rgba(255,255,255,0.09); }"
+        )
+        self._opponent_input.returnPressed.connect(self._on_generate_replies)
+        opp_row.addWidget(self._opponent_input, stretch=1)
+        self._gen_reply_btn = GildedButton("🎯 生成回复")
+        self._gen_reply_btn.set_gold_level(2)
+        self._gen_reply_btn.setToolTip("根据对方这句话，实时生成3条不同风格的回复（含预期/风险标注）")
+        self._gen_reply_btn.clicked.connect(self._on_generate_replies)
+        opp_row.addWidget(self._gen_reply_btn)
+        v.addLayout(opp_row)
+
+        # 实时回复的状态/预期摘要（命中率、吵架预警等）
+        self._reply_status_label = QLabel("")
+        self._reply_status_label.setStyleSheet("color:#8b8b93; font-size:11px;")
+        self._reply_status_label.setWordWrap(True)
+        v.addWidget(self._reply_status_label)
 
         # 心情状态行（类似微信状态，显示当前心情，点击可手动切换）
         mood_row = QHBoxLayout()
@@ -438,7 +678,12 @@ class MainWindow(QMainWindow):
         cand_lay = QHBoxLayout(cand_group)
         cand_lay.setSpacing(8)
         self._reply_candidate_edits: list[QTextEdit] = []
+        self._candidate_select_btns: list[QPushButton] = []
+        # 五步流程④：每条候选下方挂一个「预期」小字标签（概率/风格/对方反应/风险）
+        self._reply_expected_labels: list[QLabel] = []
         for i in range(3):
+            col = QVBoxLayout()
+            col.setSpacing(3)
             box = QTextEdit()
             box.setReadOnly(True)
             box.setPlaceholderText(f"候选 {i + 1}（暂无）")
@@ -446,8 +691,29 @@ class MainWindow(QMainWindow):
             box.setStyleSheet(
                 "QTextEdit { background: rgba(255,255,255,0.04); color:#e5e5e8;"
                 "border:1px solid rgba(255,255,255,0.08); border-radius:8px; padding:8px; }")
-            cand_lay.addWidget(box, stretch=1)
+            col.addWidget(box, stretch=1)
+            # P0#6：每条候选一个「用这条」按钮，点击记录选中索引
+            sel_btn = QPushButton(f"用第 {i + 1} 条")
+            sel_btn.setCheckable(True)
+            sel_btn.setStyleSheet(
+                "QPushButton { background: rgba(99,102,241,0.15); color:#c7d2fe;"
+                "border:1px solid rgba(99,102,241,0.4); border-radius:6px; padding:4px; }"
+                "QPushButton:checked { background: rgba(99,102,241,0.55); color:#fff; font-weight:bold; }")
+            sel_btn.clicked.connect(lambda _checked=False, idx=i: self._select_candidate(idx))
+            col.addWidget(sel_btn)
+            exp_lbl = QLabel("")
+            exp_lbl.setWordWrap(True)
+            exp_lbl.setStyleSheet(
+                "QLabel { color:#9aa3b2; font-size:10px; background:transparent; }")
+            exp_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            col.addWidget(exp_lbl)
+            cand_lay.addLayout(col)
             self._reply_candidate_edits.append(box)
+            self._candidate_select_btns.append(sel_btn)
+            self._reply_expected_labels.append(exp_lbl)
+        # 默认选中第 1 条
+        if self._candidate_select_btns:
+            self._candidate_select_btns[0].setChecked(True)
         v.addWidget(cand_group)
 
         # R3.3-22 单轮分析输出卡：意图 + 预测有效度 + 策略 + 3候选 + 风险 + 预测
@@ -610,6 +876,16 @@ class MainWindow(QMainWindow):
             row.addWidget(ed, stretch=1)
             left.addLayout(row)
 
+        # P0#3：档案页保存按钮（此前 _profile_fields 只有 setText，无任何写回）
+        save_row = QHBoxLayout()
+        self._save_profile_btn = GildedButton("💾 保存档案")
+        self._save_profile_btn.set_gold_level(2)
+        self._save_profile_btn.setToolTip("把上面的基本信息写回当前对象")
+        self._save_profile_btn.clicked.connect(self._on_save_profile_clicked)
+        save_row.addStretch(1)
+        save_row.addWidget(self._save_profile_btn)
+        left.addLayout(save_row)
+
         left.addWidget(QLabel("<h3 style='color:#e5e5e8'>心理学侧写</h3>"))
         self._portrait_edit = QTextEdit()
         self._portrait_edit.setReadOnly(True)
@@ -643,6 +919,13 @@ class MainWindow(QMainWindow):
         self._timeline_widget = TimelineWidget()
         self._timeline_widget.setMinimumHeight(270)
         right.addWidget(self._timeline_widget)
+
+        # 23.9/24.1.13 危机预警 + 性别自动切面板（2026-10-27 真建，数据全走 facade）
+        right.addWidget(QLabel("<h3 style='color:#e5e5e8'>预警与性别识别</h3>"))
+        self._crisis_gender_panel = CrisisGenderPanel()
+        self._crisis_gender_panel.setMinimumHeight(190)
+        self._crisis_gender_panel.genderChanged.connect(self._on_gender_switched)
+        right.addWidget(self._crisis_gender_panel)
         h.addLayout(right, stretch=1)
 
         scroll.setWidget(host)
@@ -731,10 +1014,14 @@ class MainWindow(QMainWindow):
         # 标记按钮行（女性）
         btn_row1 = QHBoxLayout()
         self._mark_period_btn = QPushButton("标记姨妈开始")
-        self._mark_period_btn.setStyleSheet("background: #e74c3c; color: white; padding: 6px;")
+        self._mark_period_btn.setStyleSheet(
+            "QPushButton { background: #6366f1; color: #ffffff; padding: 6px 12px; border-radius: 6px; border: none; font-weight: 600; }"
+            "QPushButton:hover { background: #818cf8; }")
         self._mark_period_btn.clicked.connect(self._mark_period_start)
         self._mark_period_end_btn = QPushButton("标记姨妈结束")
-        self._mark_period_end_btn.setStyleSheet("background: #27ae60; color: white; padding: 6px;")
+        self._mark_period_end_btn.setStyleSheet(
+            "QPushButton { background: rgba(255,255,255,0.08); color: #e5e5e8; padding: 6px 12px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.14); }"
+            "QPushButton:hover { background: rgba(255,255,255,0.14); }")
         self._mark_period_end_btn.clicked.connect(self._mark_period_end)
         btn_row1.addWidget(self._mark_period_btn)
         btn_row1.addWidget(self._mark_period_end_btn)
@@ -743,12 +1030,14 @@ class MainWindow(QMainWindow):
         # 标记按钮行（男性情绪周期/大姨夫）
         btn_row_male = QHBoxLayout()
         self._mark_male_low_btn = QPushButton("标记低落期开始")
-        self._mark_male_low_btn.setStyleSheet("background: #6366f1; color: white; padding: 6px;")
+        self._mark_male_low_btn.setStyleSheet(
+            "QPushButton { background: rgba(255,255,255,0.08); color: #e5e5e8; padding: 6px 12px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.14); }"
+            "QPushButton:hover { background: rgba(255,255,255,0.14); }")
         self._mark_male_low_btn.setToolTip("男性情绪周期（大姨夫）：观察到对方情绪低落/冷漠/需要独处时标记")
         self._mark_male_low_btn.clicked.connect(self._mark_male_low_start)
         btn_row_male.addWidget(self._mark_male_low_btn)
         male_hint = QLabel("（男性大姨夫）")
-        male_hint.setStyleSheet("color: #888; font-size: 10px;")
+        male_hint.setStyleSheet("color: #71717a; font-size: 10px;")
         btn_row_male.addWidget(male_hint)
         entry_lay.addLayout(btn_row_male)
 
@@ -766,14 +1055,14 @@ class MainWindow(QMainWindow):
         len_row.addWidget(self._period_length)
         entry_lay.addLayout(len_row)
 
-        # 阶段图例
+        # 阶段图例（与主窗口 indigo 中性深色对齐，降饱和避免糖果色）
         legend = QLabel(
-            "<span style='color:#e74c3c'>■</span> 经期　"
-            "<span style='color:#3498db'>■</span> 卵泡期　"
-            "<span style='color:#f39c12'>■</span> 排卵期　"
-            "<span style='color:#9b59b6'>■</span> 黄体期"
+            "<span style='color:#c0506a'>■</span> 经期　"
+            "<span style='color:#5a7fc0'>■</span> 卵泡期　"
+            "<span style='color:#c0904a'>■</span> 排卵期　"
+            "<span style='color:#8a6ab0'>■</span> 黄体期"
         )
-        legend.setStyleSheet("font-size: 11px; padding: 4px;")
+        legend.setStyleSheet("font-size: 11px; padding: 4px; color: #a1a1aa;")
         entry_lay.addWidget(legend)
 
         # 攻略提示
@@ -1241,6 +1530,157 @@ class MainWindow(QMainWindow):
         sb.addWidget(self._status_level)
         sb.addWidget(self._status_coins)
         sb.addPermanentWidget(self._status_medals)
+        # H8: 导入进度条（busy 模式，隐藏时不占空间）
+        self._import_progress = QProgressBar()
+        self._import_progress.setRange(0, 0)  # 忙碌态（跑马灯）
+        self._import_progress.setFixedWidth(180)
+        self._import_progress.setTextVisible(True)
+        self._import_progress.setFormat("准备中…")
+        self._import_progress.hide()
+        sb.addPermanentWidget(self._import_progress)
+        # H8: 阶段轮换定时器（导入期间轮播 "连接微信/读取数据库/导入消息"）
+        self._import_stage_timer = QTimer(self)
+        self._import_stage_timer.setInterval(2500)
+        self._import_stage_timer.timeout.connect(self._rotate_import_stage)
+        self._import_stage_index = 0
+        self._import_stages_wechat = [
+            "正在连接微信…",
+            "正在读取数据库…",
+            "正在导入消息…",
+        ]
+        self._import_stages_file = [
+            "正在解析文件…",
+            "正在切分消息…",
+            "正在写入库…",
+        ]
+        self._import_stages: list[str] = self._import_stages_wechat
+
+    # ------------------------------------------------------------------ #
+    # 微信实时预览 Dock（右侧停靠，默认 hidden）
+    # ------------------------------------------------------------------ #
+    def _build_wechat_preview_dock(self) -> None:
+        """构造右侧 DockWidget，塞 WechatPreviewPanel。
+
+        - 从 facade.services 拿 ``wechat_vision_monitor`` 实例注入面板；
+        - 面板构造失败 / 服务缺失 / 模块缺失 → 直接 return，不抛异常；
+        - Dock 默认 hidden()，由顶部「微信预览」按钮 toggle。
+        """
+        self._wechat_preview_dock = None
+        self._wechat_preview_panel = None
+
+        if not _HAS_WECHAT_PREVIEW or WechatPreviewPanel is None:
+            logger.debug("WechatPreviewPanel 模块不可用，跳过 Dock 构建")
+            return
+
+        # 1) 拿 vision_monitor 实例（Facade 启动时已经注册在 services 字典里）
+        vision = None
+        try:
+            services = getattr(self._facade, "services", None)
+            if services is not None:
+                vision = services.get("wechat_vision_monitor")
+        except Exception as e:
+            logger.debug("获取 wechat_vision_monitor 服务失败: %s", e)
+            vision = None
+
+        # 2) 构造面板（任何异常都吞掉，主窗口不能因此起不来）
+        try:
+            panel = WechatPreviewPanel(vision_monitor=vision, parent=None)
+        except Exception as e:
+            logger.warning("WechatPreviewPanel 构造失败（已降级）: %s", e)
+            return
+
+        # 3) 包进 QDockWidget，右侧停靠，默认隐藏
+        try:
+            dock = QDockWidget("微信预览", self)
+            dock.setObjectName("wechatPreviewDock")
+            dock.setAllowedAreas(Qt.RightDockWidgetArea | Qt.LeftDockWidgetArea)
+            dock.setWidget(panel)
+            dock.setMinimumWidth(320)
+            dock.setMaximumWidth(420)
+            # 默认显示：微信在桌面已登录，启动即自动露出实时画面，无需用户点按钮
+            dock.show()
+            # 用户手动点 Dock 的关闭叉号时，同步按钮选中态
+            dock.visibilityChanged.connect(self._on_dock_visibility_changed)
+            self.addDockWidget(Qt.RightDockWidgetArea, dock)
+        except Exception as e:
+            logger.warning("QDockWidget 挂载失败（已降级）: %s", e)
+            return
+
+        self._wechat_preview_dock = dock
+        self._wechat_preview_panel = panel
+
+        # 微信预览面板显示时，把右侧固定的快捷面板收起来（改窄到0），
+        # 让实时微信画面成为右侧主视觉；用户点顶部「微信预览」按钮可切换回来。
+        try:
+            if hasattr(self, "_quick_panel") and self._quick_panel is not None:
+                self._quick_panel.setFixedWidth(0)
+                self._quick_panel.hide()
+            dock.show()
+            dock.raise_()
+            self.addDockWidget(Qt.RightDockWidgetArea, dock)
+            logger.info("微信预览 Dock 已挂载右侧，快捷面板已收起")
+        except Exception as e:
+            logger.warning("微信预览 Dock 后处理失败: %s", e)
+
+    def _on_dock_visibility_changed(self, visible: bool) -> None:
+        """Dock 自身可见性变化时（含用户点叉号），同步顶部按钮的选中态。"""
+        try:
+            if hasattr(self, "_wechat_preview_btn"):
+                self._wechat_preview_btn.setChecked(bool(visible))
+        except Exception:
+            pass
+
+    def _on_toggle_wechat_preview(self) -> None:
+        """顶部「微信预览」按钮 toggle：显示/隐藏右侧 Dock。"""
+        dock = getattr(self, "_wechat_preview_dock", None)
+        if dock is None:
+            QMessageBox.information(
+                self, "微信预览",
+                "微信预览面板当前不可用（wechat_vision_monitor 未就绪或面板构造失败）。",
+            )
+            try:
+                self._wechat_preview_btn.setChecked(False)
+            except Exception:
+                pass
+            return
+        try:
+            if dock.isVisible():
+                dock.hide()
+            else:
+                dock.show()
+                dock.raise_()
+        except Exception as e:
+            logger.debug("微信预览 Dock toggle 失败: %s", e)
+
+    def _begin_import_progress(self, kind: str = "wechat") -> None:
+        """H8: 导入开始——显示 busy 进度条并轮播阶段文字。"""
+        try:
+            self._import_stages = (
+                self._import_stages_wechat if kind == "wechat" else self._import_stages_file
+            )
+            self._import_stage_index = 0
+            self._import_progress.setFormat(self._import_stages[0])
+            self._import_progress.show()
+            self._import_progress.setRange(0, 0)  # 忙碌态
+            self._import_stage_timer.start()
+        except Exception:
+            pass
+
+    def _rotate_import_stage(self) -> None:
+        """H8: 每 2.5s 轮播下一个阶段文字。"""
+        try:
+            self._import_stage_index = (self._import_stage_index + 1) % len(self._import_stages)
+            self._import_progress.setFormat(self._import_stages[self._import_stage_index])
+        except Exception:
+            pass
+
+    def _end_import_progress(self) -> None:
+        """H8: 导入结束——停表、藏进度条。"""
+        try:
+            self._import_stage_timer.stop()
+            self._import_progress.hide()
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------ #
     # 信号连接
@@ -1273,6 +1713,20 @@ class MainWindow(QMainWindow):
             self._reload_affection()
             self._reload_hero_wall()
             self._reload_medal_wall()
+            # 切换人物时刷新时间线和危机面板（此前只在分析完成后才刷）
+            if getattr(self, "_timeline_widget", None) is not None and pid:
+                try:
+                    self._timeline_widget.load_from_facade(self._facade, pid)
+                except Exception:
+                    pass
+            cg = getattr(self, "_crisis_gender_panel", None)
+            if cg is not None and pid:
+                try:
+                    cg.load_crisis()
+                except Exception:
+                    pass
+            # P0-2: 重载当前对象后重算生成按钮状态
+            self._refresh_generate_button_state()
         except Exception:
             logger.exception("加载当前对象失败")
 
@@ -1281,14 +1735,23 @@ class MainWindow(QMainWindow):
         nickname = person.get("nickname") or person.get("wechat_nickname") or "未命名"
         self._nickname_label.setText(nickname)
         stage = person.get("relationship_stage", 0)
-        self._badge.setText(f"阶段 {stage} · {person.get('gender','?')} · {person.get('occupation','')}")
+        self._badge.setText(f"阶段 {stage} · {person.get('gender') or '?'} · {person.get('occupation') or ''}")
         portrait = person.get("portrait_path") or ""
         self._avatar.set_pixmap(portrait)
 
         for field, ed in self._profile_fields.items():
             val = person.get(field, "")
             ed.setText(str(val) if val is not None else "")
-        self._portrait_edit.setPlainText(person.get("soul_path") or "")
+        # 心理学侧写：读取 SOUL.md 文件内容（而非路径字符串）
+        soul_path = person.get("soul_path") or ""
+        if soul_path and os.path.exists(soul_path):
+            try:
+                with open(soul_path, encoding="utf-8") as f:
+                    self._portrait_edit.setPlainText(f.read())
+            except Exception:
+                self._portrait_edit.setPlainText(f"[无法读取灵魂档案: {soul_path}]")
+        else:
+            self._portrait_edit.setPlainText("")
 
         # 刷新实时任务列表、周期显示、备忘录
         self._refresh_task_list()
@@ -1518,6 +1981,67 @@ class MainWindow(QMainWindow):
         except Exception:
             logger.debug("刷新对象下拉框失败", exc_info=True)
 
+    def _on_create_person_clicked(self) -> None:
+        """P0#3：新建对象——输入昵称后调 facade.create_person，并切到新对象。"""
+        try:
+            name, ok = QInputDialog.getText(self, "新建对象", "对象昵称（可稍后在档案页补全）：")
+            if not ok:
+                return
+            name = (name or "").strip()
+            if not name:
+                QMessageBox.warning(self, "新建对象", "昵称不能为空")
+                return
+            resp = self._facade.create_person(
+                json.dumps({"nickname": name}, ensure_ascii=False))
+            if not resp.get("ok"):
+                QMessageBox.critical(self, "新建对象",
+                                     f"创建失败：{resp.get('error', '未知错误')}")
+                return
+            pid = (resp.get("data") or {}).get("id")
+            self._reload_person_combo()
+            if pid:
+                idx = self._person_combo.findData(pid)
+                if idx >= 0:
+                    self._person_combo.setCurrentIndex(idx)
+                r = self._facade.get_person(pid)
+                if r.get("ok"):
+                    self._current_person_id = pid
+                    self._apply_person(r.get("data") or {})
+            QMessageBox.information(
+                self, "新建对象",
+                f"已创建「{name}」，可在档案页补全资料。")
+        except Exception as e:
+            logger.exception("新建对象失败")
+            QMessageBox.critical(self, "新建对象", f"创建失败：{e}")
+
+    def _on_save_profile_clicked(self) -> None:
+        """P0#3：档案页保存——把基本信息表单写回 facade.update_person。"""
+        try:
+            pid = self._get_current_person_id()
+            if not pid:
+                QMessageBox.warning(self, "保存档案", "请先选择或新建一个对象")
+                return
+            data: dict = {}
+            for field, ed in self._profile_fields.items():
+                v = ed.text().strip()
+                if field == "relationship_stage":
+                    try:
+                        v = int(v) if v else 0
+                    except ValueError:
+                        v = 0
+                data[field] = v
+            resp = self._facade.update_person(
+                pid, json.dumps(data, ensure_ascii=False))
+            if not resp.get("ok"):
+                QMessageBox.critical(self, "保存档案",
+                                     f"保存失败：{resp.get('error', '未知错误')}")
+                return
+            QMessageBox.information(self, "保存档案", "档案已保存")
+            self._reload_active_person()
+        except Exception as e:
+            logger.exception("保存档案失败")
+            QMessageBox.critical(self, "保存档案", f"保存失败：{e}")
+
     def _reload_affection(self) -> None:
         if not self._current_person_id:
             return
@@ -1628,6 +2152,8 @@ class MainWindow(QMainWindow):
             config = self._facade._config if hasattr(self._facade, '_config') else None
             dlg = SettingsDialog(config, self._facade, self)
             dlg.exec()
+            # P0-2: 设置改完 Key/模型后，回来重新点亮/置灰生成按钮
+            self._refresh_generate_button_state()
         except Exception as e:
             logger.error(f"打开设置面板失败: {e}", exc_info=True)
             QMessageBox.warning(self, "设置", f"设置面板打开失败: {e}")
@@ -1775,6 +2301,300 @@ class MainWindow(QMainWindow):
         if not r.get("ok"):
             QMessageBox.warning(self, "分析失败", r.get("error", "未知错误"))
 
+    # ------------------------------------------------------------------ #
+    # 五步流程①：导入聊天记录（自动从微信拉取 / 从导出文件导入）
+    # ------------------------------------------------------------------ #
+    def _on_import_chat_clicked(self) -> None:
+        """「📥 导入聊天记录」按钮：弹出来源选择菜单。"""
+        pid = self._get_current_person_id()
+        if not pid:
+            QMessageBox.warning(self, "提示", "请先在上方下拉框选择（或新建）对象")
+            return
+        menu = QMenu(self)
+        act_wechat = QAction("从微信自动拉取（实时读取微信聊天）", self)
+        act_wechat.triggered.connect(self._on_import_from_wechat)
+        menu.addAction(act_wechat)
+        act_file = QAction("从导出文件导入（txt / csv / json / html）", self)
+        act_file.triggered.connect(self._on_import_from_file)
+        menu.addAction(act_file)
+        menu.exec(self._import_btn.mapToGlobal(self._import_btn.rect().bottomLeft()))
+
+    def _on_import_from_wechat(self) -> None:
+        """自动从微信拉取当前对象的聊天记录，成功后自动跑一次分析。
+
+        实际拉取放到后台 QThread，避免百万条消息阻塞 UI 线程导致假死。
+        """
+        pid = self._get_current_person_id()
+        if not pid:
+            return
+        # 防止重复点击：已有导入线程在跑就直接忽略
+        running = getattr(self, "_wx_import_worker", None)
+        if running is not None and running.isRunning():
+            return
+        self._set_reply_status("正在从微信拉取聊天记录…")
+        self._import_btn.setEnabled(False)
+        self._begin_import_progress("wechat")
+
+        worker = _WechatImportWorker(self._facade, pid, limit=0, parent=self)
+        self._wx_import_worker = worker
+        worker.done.connect(self._on_wechat_import_done)
+        worker.failed.connect(self._on_wechat_import_failed)
+        worker.start()
+
+    def _on_wechat_import_done(self, r: dict) -> None:
+        """后台拉取完成（已在主线程）：弹结果框并按需触发分析。"""
+        self._set_reply_status("")
+        self._end_import_progress()
+        self._import_btn.setEnabled(True)
+        if not r.get("ok"):
+            QMessageBox.warning(self, "导入失败", r.get("error", "未知错误"))
+            return
+        d = r.get("data") or {}
+        new_count = d.get("new_count", 0)
+        total = d.get("total", 0)
+        wechat_name = d.get("wechat_name", "")
+        if total == 0:
+            QMessageBox.information(self, "导入",
+                f"未从微信拉到「{wechat_name}」的新消息。\n"
+                "请确认微信已登录并打开了与对方的聊天窗口，或改用「从导出文件导入」。")
+            return
+        QMessageBox.information(self, "导入完成",
+            f"已从微信拉取「{wechat_name}」：共 {total} 条，新增 {new_count} 条。\n"
+            "正在自动分析…")
+        # 五步流程③：导入成功后自动触发一次分析（复用现有异步链路）
+        QTimer.singleShot(200, self._on_load_analysis)
+
+    def _on_wechat_import_failed(self, err: str) -> None:
+        """后台拉取抛异常（已在主线程）：弹错误框。"""
+        self._set_reply_status("")
+        self._end_import_progress()
+        self._import_btn.setEnabled(True)
+        QMessageBox.warning(self, "导入失败", f"从微信拉取异常：{err}")
+
+    def _on_import_from_file(self) -> None:
+        """从本地导出文件导入聊天记录，成功后自动跑一次分析。
+
+        B-12: 大文件解析放到 QThread，不再同步阻塞 UI 线程。
+        """
+        pid = self._get_current_person_id()
+        if not pid:
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择微信导出的聊天记录文件", "",
+            "聊天记录 (*.txt *.csv *.json);;所有文件 (*.*)")
+        if not path:
+            return
+        # 防重复点击
+        running = getattr(self, "_file_import_worker", None)
+        if running is not None and running.isRunning():
+            return
+        self._set_reply_status("正在解析聊天记录文件…（大文件可能需要几秒）")
+        try:
+            self._import_btn.setEnabled(False)
+        except Exception:
+            pass
+        self._begin_import_progress("file")
+
+        worker = _FileImportWorker(self._facade, pid, path, parent=self)
+        self._file_import_worker = worker
+        worker.done.connect(self._on_file_import_done)
+        worker.failed.connect(self._on_file_import_failed)
+        worker.start()
+
+    def _on_file_import_done(self, r: dict) -> None:
+        """B-12: 文件导入后台完成（主线程）。"""
+        self._set_reply_status("")
+        self._end_import_progress()
+        try:
+            self._import_btn.setEnabled(True)
+        except Exception:
+            pass
+        if not r.get("ok"):
+            QMessageBox.warning(self, "导入失败", r.get("error", "未知错误"))
+            return
+        d = r.get("data") or {}
+        new_count = d.get("new_count", 0)
+        parsed = d.get("parsed", 0)
+        total = d.get("total", 0)
+        QMessageBox.information(self, "导入完成",
+            f"解析 {parsed} 条，新增 {new_count} 条，库内累计 {total} 条。\n正在自动分析…")
+        QTimer.singleShot(200, self._on_load_analysis)
+
+    def _on_file_import_failed(self, err: str) -> None:
+        """B-12: 文件导入后台抛异常（主线程）。"""
+        self._set_reply_status("")
+        self._end_import_progress()
+        try:
+            self._import_btn.setEnabled(True)
+        except Exception:
+            pass
+        QMessageBox.warning(self, "导入失败", f"文件导入异常：{err}")
+
+    # ------------------------------------------------------------------ #
+    # 五步流程②④：输入对方一句话 → 实时生成3条带预期的回复
+    # ------------------------------------------------------------------ #
+    def _on_generate_replies(self) -> None:
+        """根据对方刚发的一句话，实时生成3条回复（含风格/反应/概率/风险标注）。
+
+        B-13: LLM 网关调用放 QThread，避免 UI 冻结 5-30s；期间按钮置灰 + 文字"生成中…"。
+        """
+        text = self._opponent_input.text().strip()
+        if not text:
+            QMessageBox.information(self, "提示", "请先在上方粘贴对方刚发的消息")
+            return
+        # 防重复点击
+        running = getattr(self, "_gen_replies_worker", None)
+        if running is not None and running.isRunning():
+            return
+        pid = self._get_current_person_id() or ""
+        self._set_reply_status("正在生成回复建议…")
+        # 按钮置灰 + 文案改"生成中…"
+        btn = getattr(self, "_gen_reply_btn", None)
+        if btn is not None:
+            try:
+                self._gen_reply_orig_text = btn.text()
+                btn.setEnabled(False)
+                btn.setText("生成中…")
+            except Exception:
+                pass
+
+        worker = _GenerateRepliesWorker(self._facade, text, pid, parent=self)
+        self._gen_replies_worker = worker
+        worker.done.connect(self._on_generate_replies_done)
+        worker.failed.connect(self._on_generate_replies_failed)
+        worker.start()
+
+    def _restore_gen_reply_btn(self) -> None:
+        """B-13: 恢复生成按钮可点 + 原文案。"""
+        btn = getattr(self, "_gen_reply_btn", None)
+        if btn is None:
+            return
+        try:
+            orig = getattr(self, "_gen_reply_orig_text", None)
+            if orig:
+                btn.setText(orig)
+        except Exception:
+            pass
+        # P0-2: 恢复文案后再按"是否有可用模型"重新决定 enable 状态
+        self._refresh_generate_button_state()
+
+    def _refresh_generate_button_state(self) -> None:
+        """P0-2: 根据当前是否有可用模型，决定「🎯 生成回复」按钮是否可点。
+        无云端 Key 且无本地模型时置灰并提示；否则点亮。任何异常都不影响主窗口。"""
+        btn = getattr(self, "_gen_reply_btn", None)
+        if btn is None:
+            return
+        # 生成中状态下不要抢 UI（worker 完成会再调一次本方法）
+        worker = getattr(self, "_gen_replies_worker", None)
+        if worker is not None and getattr(worker, "isRunning", lambda: False)():
+            return
+        try:
+            llm = getattr(self._facade, "_llm", None)
+            cfg = self._ui_config()
+            available = False
+            if llm is not None:
+                # 1) 本地 Ollama / L2 可用
+                if getattr(llm, "local_available", False):
+                    available = True
+                else:
+                    # 2) 任意云端 Key 配了就算可用（DeepSeek / 豆包 / 通用 cloud）
+                    if cfg is not None:
+                        for k in ("llm.l3.deepseek.api_key", "llm.l3.doubao.api_key",
+                                  "llm.cloud.api_key", "llm.api_key"):
+                            try:
+                                v = cfg.get(k, "")
+                            except Exception:
+                                v = ""
+                            if v:
+                                available = True
+                                break
+            if available:
+                btn.setEnabled(True)
+                btn.setToolTip("根据对方这句话，实时生成3条不同风格的回复（含预期/风险标注）")
+            else:
+                btn.setEnabled(False)
+                btn.setToolTip("请先在「⚙ 设置 → 大模型」里配置云端 API Key，或启动本机 Ollama 选一个本地模型；配好后按钮自动点亮")
+        except Exception:
+            logger.debug("刷新生成按钮状态失败", exc_info=True)
+
+    def _on_generate_replies_done(self, r: dict) -> None:
+        """B-13: 后台生成完成（主线程）。"""
+        self._restore_gen_reply_btn()
+        if not r.get("ok"):
+            QMessageBox.warning(self, "生成失败", r.get("error", "未知错误"))
+            self._set_reply_status("")
+            return
+        data = r.get("data") or {}
+        replies = data.get("replies") or []
+        self._render_reply_candidates(replies)
+        # 摘要：命中率 / 吵架预警 / 延迟建议
+        predicted = data.get("predicted") or {}
+        delay = data.get("delay_suggestion") or {}
+        fight = bool(data.get("fight_detected", False))
+        bits = []
+        sr = predicted.get("success_rate")
+        if sr not in (None, "", 0, "0"):
+            bits.append(f"预估命中率 {sr}")
+        if fight:
+            bits.append("⚠️ 检测到吵架风险，建议降温")
+        if delay.get("label"):
+            bits.append(f"建议节奏：{delay.get('label')}")
+        advice = predicted.get("advice")
+        if advice:
+            bits.append(str(advice))
+        self._set_reply_status("　|　".join(bits) if bits else "已生成3条候选，选一条点「填入微信」")
+
+    def _on_generate_replies_failed(self, err: str) -> None:
+        """B-13: 后台生成抛异常（主线程）。"""
+        self._restore_gen_reply_btn()
+        QMessageBox.warning(self, "生成失败", f"生成回复异常：{err}")
+        self._set_reply_status("")
+
+    def _render_reply_candidates(self, replies: list) -> None:
+        """把 generate_reply_candidates 返回的 replies 渲染到3个候选框+预期标签。
+
+        replies 元素结构（见 service_facade._chat_assist_to_overlay）：
+            {text, reply, style, reaction, prob, needs_review}
+        """
+        edits = getattr(self, "_reply_candidate_edits", [])
+        labels = getattr(self, "_reply_expected_labels", [])
+        cache_texts: list[str] = []
+        for i in range(3):
+            box = edits[i] if i < len(edits) else None
+            lbl = labels[i] if i < len(labels) else None
+            item = replies[i] if i < len(replies) else None
+            if not item:
+                if box:
+                    box.setPlainText("")
+                if lbl:
+                    lbl.setText("")
+                continue
+            txt = str(item.get("text") or item.get("reply") or "").strip()
+            if box:
+                box.setPlainText(txt)
+            cache_texts.append(txt)
+            # 组装「预期」小字：风格 · 对方可能反应 · 成功概率 · 需复核风险
+            parts = []
+            style = str(item.get("style") or "").strip()
+            if style:
+                parts.append(f"【{style}】")
+            reaction = str(item.get("reaction") or "").strip()
+            if reaction:
+                parts.append(f"对方反应：{reaction}")
+            prob = str(item.get("prob") or "").strip()
+            if prob and prob not in ("0", "0.0", "None"):
+                parts.append(f"概率 {prob}")
+            if item.get("needs_review"):
+                parts.append("⚠️ 发送前请复核")
+            if lbl:
+                lbl.setText("　".join(parts) if parts else "")
+        # 写入缓存，供「填入微信」直接取第一条
+        self._reply_candidates_cache = [t for t in cache_texts if t]
+
+    def _set_reply_status(self, text: str) -> None:
+        if hasattr(self, "_reply_status_label") and self._reply_status_label is not None:
+            self._reply_status_label.setText(text)
+
     def _ocr_screenshot_recognize(self) -> str:
         """截取当前屏幕并OCR识别，返回识别到的文字；失败返回空串不阻塞分析。"""
         try:
@@ -1793,21 +2613,43 @@ class MainWindow(QMainWindow):
             logger.warning("截图分析：OCR异常: %s", e)
             return ""
 
+    def _select_candidate(self, idx: int) -> None:
+        """P0#6：记录用户选中的候选索引，并同步「用这条」按钮勾选态。"""
+        try:
+            self._selected_cand_idx = max(0, int(idx))
+            for j, btn in enumerate(getattr(self, "_candidate_select_btns", [])):
+                btn.setChecked(j == self._selected_cand_idx)
+        except Exception:
+            logger.debug("选中候选失败", exc_info=True)
+
     def _on_fill_wechat(self) -> None:
         """把建议回复一键填入微信输入框（不自动发送）。"""
         pid = self._person_combo.currentData() or self._current_person_id
         if not pid:
             QMessageBox.warning(self, "提示", "请先选择对象")
             return
-        # 从回复建议卡片获取建议回复
-        reply_lbl = self._analysis_card_labels.get("reply")
-        reply_text = ""
-        if reply_lbl:
-            reply_text = reply_lbl.text()
-        # 清理卡片标签前缀
-        for prefix in ["建议回复：", "回复：", "（暂无数据）"]:
-            reply_text = reply_text.replace(prefix, "")
-        reply_text = reply_text.strip()
+        # 【回复】链路：直接取真实候选话术（与三个候选框/「回复建议」卡片同源），
+        # 不再从卡片标签文本剥前缀（卡片为空时旧写法必然报「暂无建议回复」）。
+        cands = [c for c in (getattr(self, "_reply_candidates_cache", None) or []) if c]
+        if not cands:
+            # 兼容：缓存缺失时读三个候选框里用户可见/可改的文本
+            for box in (getattr(self, "_reply_candidate_edits", None) or []):
+                t = box.toPlainText().strip()
+                if t:
+                    cands.append(t)
+        # P0#6：用用户选中的那条，不再恒取第一条
+        _sel = getattr(self, "_selected_cand_idx", 0)
+        if cands and 0 <= _sel < len(cands):
+            reply_text = cands[_sel]
+        else:
+            reply_text = cands[0] if cands else ""
+        if not reply_text:
+            # 旧路径兼容：卡片标签文本（剥掉历史前缀）
+            reply_lbl = self._analysis_card_labels.get("reply")
+            legacy = reply_lbl.text() if reply_lbl else ""
+            for prefix in ["建议回复：", "回复：", "（暂无数据）"]:
+                legacy = legacy.replace(prefix, "")
+            reply_text = legacy.strip()
         if not reply_text:
             QMessageBox.information(self, "提示", "暂无建议回复，请先执行分析")
             return
@@ -1817,7 +2659,16 @@ class MainWindow(QMainWindow):
             if hasattr(self._facade, 'services'):
                 wechat = self._facade.services.get('wechat')
             if wechat and hasattr(wechat, 'fill_text'):
-                ok = wechat.fill_text(reply_text)
+                # P0-4：把当前下拉框选中的对象昵称透传给 fill_text，
+                # 让微信服务在 Ctrl+V 前校验"现在打开的聊天就是这个人"。
+                # 拿不到昵称（没选对象）时留空，走旧行为不校验。
+                target_nickname = ""
+                try:
+                    if hasattr(self, "_person_combo"):
+                        target_nickname = (self._person_combo.currentText() or "").strip()
+                except Exception:
+                    target_nickname = ""
+                ok = wechat.fill_text(reply_text, target_nickname=target_nickname)
                 if ok:
                     QMessageBox.information(self, "填入微信", "建议回复已填入微信输入框，请检查后手动发送。")
                 else:
@@ -1864,6 +2715,17 @@ class MainWindow(QMainWindow):
     # ---- 全局信号回调 ----
     def _on_person_switched(self, payload: dict) -> None:
         pid = payload.get("person_id") or payload.get("id")
+        # P1#11：微信采集发的事件只带 wechat_nickname，这里按昵称反查 person_id
+        if not pid:
+            nick = payload.get("wechat_nickname") or payload.get("nickname")
+            if nick:
+                try:
+                    r = self._facade.find_person_by_nickname(nick)
+                    if r.get("ok") and r.get("data"):
+                        pid = r["data"].get("id") or r["data"].get("person_id")
+                        logger.info("微信聊天对象「%s」自动切换到 person_id=%s", nick, pid)
+                except Exception as e:
+                    logger.debug("按昵称反查 person 失败: %s", e)
         if pid:
             self._current_person_id = pid
             # 先同步下拉框到新对象，保证 _apply_person 内取到的是切换后的 id
@@ -1874,6 +2736,8 @@ class MainWindow(QMainWindow):
         self._reload_affection()
         self._reload_hero_wall()
         self._reload_medal_wall()
+        # P0-2: 切对象后重算生成按钮状态
+        self._refresh_generate_button_state()
 
     def _on_affection_changed(self, payload: dict) -> None:
         total = payload.get("total")
@@ -1891,16 +2755,27 @@ class MainWindow(QMainWindow):
                 tl.load_from_facade(self._facade, pid)
             except Exception:
                 pass
+        # 危机预警/性别面板联动刷新（2026-10-27）
+        cg = getattr(self, "_crisis_gender_panel", None)
+        if cg is not None and pid:
+            try:
+                cg.set_person(self._facade, pid)
+                cur = self._profile_fields.get("gender")
+                cg.set_current_gender_text(cur.text() if cur else "")
+            except Exception:
+                pass
         self._refresh_quick_panel()
 
     def _on_analysis_ready(self, payload: dict) -> None:
         data = payload.get("data") or {}
+        # 【回复】链路：先提取真实候选话术（顶层 reply_candidates 或嵌套 orchestration）
+        cands = _extract_reply_candidates(data)
+        self._reply_candidates_cache = cands
         # 8 张卡片填充；data 可能是嵌套 dict
+        # 「回复建议」卡片与三个候选框共用同一真实数据源（见 _analysis_card_value）
         for key, lbl in self._analysis_card_labels.items():
-            val = data.get(key, "")
-            if isinstance(val, (dict, list)):
-                val = json.dumps(val, ensure_ascii=False, indent=2)
-            lbl.setText(str(val) if val else "（暂无数据）")
+            val = _analysis_card_value(key, data, cands)
+            lbl.setText(val if val else "（暂无数据）")
         # R3.3-22 单轮分析输出卡（六字段）
         if getattr(self, "_analysis_output_card", None) is not None:
             try:
@@ -1920,31 +2795,44 @@ class MainWindow(QMainWindow):
                 self._timeline_widget.load_from_facade(self._facade, pid)
             except Exception:
                 pass
+        cg = getattr(self, "_crisis_gender_panel", None)
+        if cg is not None and pid:
+            try:
+                cg.load_crisis()
+            except Exception:
+                pass
         self._refresh_quick_panel()
 
+    def _on_gender_switched(self, info: dict) -> None:
+        """性别自动切回抛：同步左侧基本信息性别框展示（数据已由 facade 回写 persons.gender）。"""
+        try:
+            ed = self._profile_fields.get("gender")
+            if ed is not None and info.get("to"):
+                ed.setText(str(info["to"]))
+            cg = getattr(self, "_crisis_gender_panel", None)
+            if cg is not None and info.get("to"):
+                cg.set_current_gender_text(str(info["to"]))
+        except Exception:
+            pass
+
     def _populate_reply_candidates(self, data: dict) -> None:
-        """从分析结果提取最多 3 条候选话术，并排填入三栏；无数据则清空。"""
+        """从分析结果提取最多 3 条候选话术，并排填入三栏；无数据则清空。
+
+        数据源与生产侧 service_facade.collect_reply_candidates 一致：
+        data["reply_candidates"] 或嵌套 data["orchestration"]["candidates"]。
+        """
+        cands = _extract_reply_candidates(data)
+        # 缓存真实候选：供「一键填入微信」直接取用（不再从卡片标签文本剥前缀）
+        self._reply_candidates_cache = cands
         edits = getattr(self, "_reply_candidate_edits", None)
         if not edits:
             return
-        cands: list[str] = []
-        for key in ("reply_candidates", "replies", "suggested_replies", "reply_options"):
-            raw = data.get(key)
-            if isinstance(raw, list) and raw:
-                for item in raw:
-                    if isinstance(item, str):
-                        cands.append(item)
-                    elif isinstance(item, dict):
-                        cands.append(str(item.get("text") or item.get("reply") or item.get("content") or ""))
-                break
-        # 兜底：没有列表时，把 reply 卡片文本作为候选 1
-        if not cands:
-            reply = data.get("reply", "")
-            if isinstance(reply, str) and reply.strip():
-                cands.append(reply)
-        cands = [c.strip() for c in cands if c and str(c).strip()]
+        exp_labels = getattr(self, "_reply_expected_labels", [])
         for i, box in enumerate(edits):
             box.setPlainText(cands[i] if i < len(cands) else "")
+            # 分析链路给的是纯文本候选、无结构化预期，清空上一次「生成回复」留下的预期小字
+            if i < len(exp_labels):
+                exp_labels[i].setText("")
 
     def _on_task_updated(self, payload: dict) -> None:
         # 任务更新时自动刷新实时任务列表、四列看板与右侧快捷面板

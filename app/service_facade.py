@@ -739,6 +739,15 @@ class ServiceFacade:
                 {"pid": person_id, "scores": json.dumps({}, ensure_ascii=False)},
             )
             logger.info("创建对象: %s (%s)", person_id, data.get("nickname"))
+            # H2/H4：手动建人后同样唤醒桥接网（星图 add_node + PROFILE_UPDATED）
+            try:
+                self._graph_ensure_node(person_id, nickname=data.get("nickname", ""))
+                from services.event_bus import PROFILE_UPDATED
+                self._emit_event(PROFILE_UPDATED, {
+                    "person_id": person_id, "layer": "manual_create",
+                    "evidence_count": 0})
+            except Exception:
+                pass
             return {"ok": True, "data": {"id": person_id}}
         except Exception as e:
             logger.exception("create_person 失败")
@@ -1181,6 +1190,14 @@ class ServiceFacade:
                     self.signals.analysis_ready.emit(result)
                     # 分析完成后更新好感度
                     self._update_affection_from_analysis(pid, chat_text, result)
+                    # P1 桥接：record_interaction 首次接生产路径——记录这次聊天互动，
+                    # 让 game_system 单例的粗粒度 affinity/intimacy/trust 有微弱增长信号；
+                    # 精确分以 current_affection 表为准（_update_affection_from_analysis 已写库）。
+                    try:
+                        from services.game_system import get_game_system
+                        get_game_system().record_interaction(chat_text, "")
+                    except Exception:
+                        pass
                     # 反哺训练：轻量登记回复候选为训练样本（失败静默，不阻塞）
                     self._maybe_collect_reply_candidates(chat_text, pid, result)
                 except Exception as ex:
@@ -3196,6 +3213,27 @@ class ServiceFacade:
         except Exception as e:
             logger.debug("发布事件失败 %s: %s", event, e)
 
+    def _graph_ensure_node(self, person_id: str, nickname: str = "") -> None:
+        """H4：把新建/更新的对象节点补进关系星图（幂等，只 add_node）。
+
+        桥网由 app.application._mount_bridge_network 挂在 facade._bridge_net 上；
+        headless/测试未挂载时静默跳过。当前导入路径无法从共同好友/标签推断边，
+        故按任务口径只 add_node，不补 add_edge。节点 name 取 person_id，与
+        RelationshipTaskBridge 用 ``node.name == pid`` 定位中心节点保持一致。
+        """
+        try:
+            net = getattr(self, "_bridge_net", None)
+            graph = (net or {}).get("graph") if isinstance(net, dict) else None
+            if graph is None:
+                return
+            for n in getattr(graph, "nodes", {}).values():
+                if getattr(n, "name", None) == person_id:
+                    return  # 已存在，幂等
+            graph.add_node(person_id, relation_type="暧昧对象", intimacy=40.0)
+        except Exception as e:  # 星图建节点失败不炸业务
+            logger.debug("星图补节点失败 pid=%s: %s", person_id, e)
+
+
     def _extract_suggested_reply(self, llm_output: str | None) -> str:
         """从 LLM 输出中提取建议回复（简单解析：找【建议回复】或【回复】标记）。"""
         if not llm_output:
@@ -3472,7 +3510,20 @@ class ServiceFacade:
             if not text:
                 return {"ok": False, "error": "text 不能为空"}
             if self._wechat:
-                ok = self._wechat.fill_text(text)
+                # P0-4：读当前激活对象的昵称透传，让微信服务粘贴前校验
+                # "现在打开的聊天窗口就是这个人"。拿不到就留空走旧行为。
+                target_nickname = ""
+                try:
+                    ap = self.get_active_person() or {}
+                    person = (ap.get("data") or {}).get("person") or {}
+                    target_nickname = (
+                        person.get("nickname")
+                        or person.get("wechat_nickname")
+                        or ""
+                    ).strip()
+                except Exception:
+                    target_nickname = ""
+                ok = self._wechat.fill_text(text, target_nickname=target_nickname)
                 return {"ok": True, "data": {"filled": ok, "length": len(text)}}
             # 无微信服务时降级：复制到剪贴板
             import pyperclip
@@ -3586,7 +3637,13 @@ class ServiceFacade:
             {replies: [...], game_state: {...}, delay_suggestion: {...}, predicted: {...}, fight_detected: bool}
             任何异常静默返回空结构，绝不阻塞分析主流程。
         """
-        result = {"replies": [], "game_state": {}, "delay_suggestion": {}, "predicted": {}, "fight_detected": False}
+        result = {
+            "replies": [], "game_state": {}, "delay_suggestion": {},
+            "predicted": {}, "fight_detected": False,
+            # P2-3: 限时任务触发结果（命中时填 task dict，未命中为 []）
+            "limited_task_fired": [],
+            "limited_task_expired": [],
+        }
         try:
             llm = self._llm
             if not llm:
@@ -3623,6 +3680,37 @@ class ServiceFacade:
                 context=ctx_str or "",
                 contact_profile=contact,
             )
+
+            # P2-3: 限时任务联动——代聊生成回复后，顺手跑一次 TaskEngine 的
+            #   ① generate_limited_task(pid, chat_text)：关键词命中则新建限时任务
+            #   ② check_limited_task_expiry(pid)：把已过期任务标 missed
+            # 两条都包 try/except，绝不阻塞主回复。结果塞进 overlay 契约，UI 可展示。
+            try:
+                te_local = self.services.get("task_engine")
+                if te_local and pid:
+                    try:
+                        _lt = te_local.generate_limited_task(pid, chat_text or "")
+                        if isinstance(_lt, dict):
+                            result["limited_task_fired"] = [_lt]
+                    except Exception as _e:
+                        logger.debug("[P2-3] 限时任务触发失败：%s", _e)
+                    try:
+                        # fixH3：原写法 te_local.check_limited_task_expiry(pid) 在
+                        #   TaskEngine 缺该方法时 AttributeError 被下面 except 吞掉，
+                        #   过期检查生产中从未执行。改为 getattr 防御调用 + 缺失时
+                        #   显式 warning（不再静默）。方法本身已在 TaskEngine 主类实现。
+                        _expiry_fn = getattr(te_local, "check_limited_task_expiry", None)
+                        if callable(_expiry_fn):
+                            _expired = _expiry_fn(pid) or []
+                        else:
+                            logger.warning("[P2-3] task_engine 缺 check_limited_task_expiry 方法，跳过过期检查")
+                            _expired = []
+                        if isinstance(_expired, list):
+                            result["limited_task_expired"] = _expired
+                    except Exception as _e:
+                        logger.warning("[P2-3] 限时任务过期检查失败：%s", _e)
+            except Exception as _e:
+                logger.debug("[P2-3] task_engine 联动异常（静默）：%s", _e)
 
             # 兼容新旧格式：新格式返回 dict，旧格式返回 list
             if isinstance(replies_data, dict):
@@ -3755,6 +3843,9 @@ class ServiceFacade:
                 "delay_suggestion": overlay_data.get("delay_suggestion", {}),
                 "predicted": overlay_data.get("predicted", {}),
                 "fight_detected": overlay_data.get("fight_detected", False),
+                # P2-3: 限时任务触发/过期
+                "limited_task_fired": overlay_data.get("limited_task_fired", []),
+                "limited_task_expired": overlay_data.get("limited_task_expired", []),
             }}
         except Exception as e:
             logger.exception("generate_reply_candidates 失败")
@@ -4686,9 +4777,11 @@ class ServiceFacade:
                 person = db.find_person_by_wechat(nickname=name)
                 if not person:
                     pid = str(uuid.uuid4())[:8]
+                    # 自动导入的联系人默认 is_active=0（仅作数据来源，不是攻略对象）
+                    # 用户需手动在 UI 中激活某联系人为攻略对象
                     db.execute(
                         "INSERT INTO persons (id, nickname, wechat_nickname, gender, is_active) "
-                        "VALUES (:id, :name, :name, 'unknown', 1)",
+                        "VALUES (:id, :name, :name, 'unknown', 0)",
                         {"id": pid, "name": name}
                     )
                     person = {"id": pid, "nickname": name, "wechat_nickname": name}
@@ -4696,6 +4789,18 @@ class ServiceFacade:
                 else:
                     pid = person["id"]
                 total_persons += 1
+
+                # H2/H4：人物落库（新增或已存在更新）后 → 唤醒桥接网：
+                #   1) 关系星图自动 add_node(pid)（H4，幂等，当前不推断边）
+                #   2) 发 PROFILE_UPDATED 事件（H2，复用既有事件，桥接网通电）
+                try:
+                    self._graph_ensure_node(pid, nickname=name)
+                    from services.event_bus import PROFILE_UPDATED
+                    self._emit_event(PROFILE_UPDATED, {
+                        "person_id": pid, "layer": "wechat_import",
+                        "evidence_count": 0})
+                except Exception:
+                    pass
 
                 # 拉取消息
                 try:
@@ -4732,6 +4837,25 @@ class ServiceFacade:
                             [{"pid": b[0], "dir": b[1], "c": b[2], "t": b[3], "ts": b[4]} for b in batch]
                         )
                         conn.commit()
+
+                    # H2：chat_messages 写入后 → 发 MEMORY_FACT_LEARNED，唤醒
+                    # MemoryTaskBridge（记忆→任务线索：用最近一句作为话题切入点跟进）。
+                    # 取最近一条真实对方发言作 fact；无则用导入条数兜底。
+                    try:
+                        fact = ""
+                        for b in reversed(batch):
+                            _d, _c = b[1], b[2]
+                            if _d == "received" and _c and not str(_c).startswith("["):
+                                fact = str(_c)[:60]
+                                break
+                        if not fact:
+                            fact = f"导入{len(batch)}条与对方的聊天记录"
+                        from services.bridges import events as _bev
+                        self._emit_event(_bev.MEMORY_FACT_LEARNED, {
+                            "person_id": pid, "content": fact,
+                            "memory_type": "imported_chat"})
+                    except Exception:
+                        pass
 
                 total_messages += len(msgs)
                 new_messages += len(batch)
