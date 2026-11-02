@@ -240,9 +240,9 @@ class LoveAIApplication(QObject):
                         pass
                     return default
 
-                enabled = bool(_get_cfg("chat_retention.enabled", True))
-                keep_per_person = int(_get_cfg("chat_retention.keep_per_person", 500))
-                max_age_days = int(_get_cfg("chat_retention.max_age_days", 180))
+                enabled = bool(_get_cfg("chat_retention.enabled", False))
+                keep_per_person = int(_get_cfg("chat_retention.keep_per_person", 0))
+                max_age_days = int(_get_cfg("chat_retention.max_age_days", 0))
                 interval_hours = int(_get_cfg("chat_retention.interval_hours", 6))
             except Exception:
                 pass

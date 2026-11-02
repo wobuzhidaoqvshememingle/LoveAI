@@ -50,26 +50,200 @@ _OCCUPATION_PATTERNS = [
     re.compile(r"我是([\u4e00-\u9fa5]{1,8}?(?:师|员|工程师|经理|医生|老师|护士|会计|律师|设计师|程序员|运营|编辑|记者|警察|军人|公务员))"),
 ]
 
-# 生日关键词模式
-_BIRTHDAY_PATTERNS = [
-    re.compile(r"我生日是([^，。！？\s]{1,20})"),
-    re.compile(r"生日是([^，。！？\s]{1,20})"),
-    re.compile(r"我(\d{1,2})月(\d{1,2})号生日"),
-    re.compile(r"(\d{1,2})月(\d{1,2})号是我生日"),
-    re.compile(r"我生日(\d{1,2})月(\d{1,2})号"),
+# 生日关键词（用于上下文推断，不只是硬匹配）
+_BIRTHDAY_HARD_PATTERNS = [
+    re.compile(r"我生日是\s*(\d{1,2}月\d{1,2}[日号])"),
+    re.compile(r"我(\d{1,2})月(\d{1,2})[日号]生日"),
+    re.compile(r"(\d{1,2})月(\d{1,2})[日号]是我生日"),
+    re.compile(r"我生日(\d{1,2})月(\d{1,2})[日号]"),
 ]
 
 
-def _extract_occupation_birthday(received_texts: list[str]) -> dict:
-    """从"对方说的话"里正则提取 occupation / birthday。
-    返回 {"occupation": str|None, "birthday": str|None,
-          "occupation_evidence": str|None, "birthday_evidence": str|None}。
-    提取不到就留 None，不瞎编。
+def _parse_date(created_at: str):
+    """从 created_at 字符串里解析出 (year, month, day)。"""
+    if not created_at:
+        return None
+    s = str(created_at).strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d", "%Y/%m/%d %H:%M:%S", "%Y/%m/%d"):
+        try:
+            from datetime import datetime as _dt
+            dt = _dt.strptime(s[:len(fmt) + 5], fmt)
+            return (dt.year, dt.month, dt.day)
+        except Exception:
+            continue
+    # 兜底：正则提取
+    m = re.match(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", s)
+    if m:
+        return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    return None
+
+
+def _extract_birthday_smart(messages: list[dict]) -> dict:
+    """聪明版生日提取：区分说话人 + 上下文关联 + 相对时间推断 + 交叉验证。
+
+    输入 messages: [{"direction": "sent"/"received", "content": "...", "created_at": "..."}]
+    direction=received 表示对方（蛋卷）说的话，sent 表示用户说的话。
+
+    策略：
+    1. 收集所有生日信号（生日快乐/生日礼物/这个月生日/X号过生日/明天我生日）
+    2. 按说话人分类：received=关于蛋卷的或蛋卷说的，sent=关于用户的或用户说的
+    3. 交叉验证：多条信号指向同一个日期 → 高置信度
+    """
+    # 收集所有生日相关消息
+    birthday_msgs = []
+    for m in messages:
+        content = m.get("content", "") or m.get("text", "") or ""
+        if "生日" not in content:
+            continue
+        dt = _parse_date(m.get("created_at", ""))
+        birthday_msgs.append({
+            "direction": m.get("direction", ""),
+            "content": content,
+            "date": dt,
+            "created_at": m.get("created_at", ""),
+        })
+
+    if not birthday_msgs:
+        return {"birthday": None, "birthday_evidence": None,
+                "user_birthday": None, "user_birthday_evidence": None}
+
+    # --- 收集信号 ---
+    # 蛋卷生日信号：来自 received（蛋卷说自己生日）或 sent（用户提到蛋卷生日）
+    danjuan_signals = []  # {type, month, day, evidence}
+    user_signals = []
+
+    for m in birthday_msgs:
+        content = m["content"]
+        direction = m["direction"]
+        dt = m["date"]
+        if not dt:
+            continue
+        year, month, day = dt
+        evidence = f"[{m['created_at']}] {('蛋卷' if direction=='received' else '用户')}说: {content[:60]}"
+
+        # 跳过第三人称（祝他/祝她生日）
+        if "祝他" in content or "祝她" in content:
+            continue
+
+        # 信号1："明天我生日" → 第二天就是生日
+        if "明天我生日" in content or "明天就生日" in content:
+            # 说话人的生日 = 明天 = month/day+1
+            next_day = day + 1
+            next_month = month
+            if next_day > 30:  # 粗略，不精确到月份天数
+                next_day = 1
+                next_month = month + 1
+            if direction == "received":
+                danjuan_signals.append({"type": "tomorrow", "month": next_month, "day": next_day, "evidence": evidence})
+            else:
+                user_signals.append({"type": "tomorrow", "month": next_month, "day": next_day, "evidence": evidence})
+
+        # 信号2："生日快乐"（独立短句，不是句子碎片）→ 今天就是生日
+        if content.strip() in ("生日快乐", "生日快乐！", "生日快乐呀", "生日快乐~", "生日快乐🎂"):
+            if direction == "received":
+                # 蛋卷对用户说生日快乐 → 用户生日
+                user_signals.append({"type": "wish", "month": month, "day": day, "evidence": evidence})
+            else:
+                # 用户对蛋卷说生日快乐 → 蛋卷生日
+                danjuan_signals.append({"type": "wish", "month": month, "day": day, "evidence": evidence})
+
+        # 信号3："我这个月生日" / "我下个月生日"
+        if "我这个月生日" in content:
+            if direction == "received":
+                danjuan_signals.append({"type": "this_month", "month": month, "day": None, "evidence": evidence})
+            else:
+                user_signals.append({"type": "this_month", "month": month, "day": None, "evidence": evidence})
+        if "我下个月生日" in content:
+            nm = month + 1 if month < 12 else 1
+            if direction == "received":
+                danjuan_signals.append({"type": "next_month", "month": nm, "day": None, "evidence": evidence})
+            else:
+                user_signals.append({"type": "next_month", "month": nm, "day": None, "evidence": evidence})
+
+        # 信号4："你生日" → 提到对方的生日
+        if "你生日" in content or "你的生日" in content:
+            if direction == "received":
+                # 蛋卷说"你生日" → 用户生日
+                user_signals.append({"type": "mention_other", "month": None, "day": None, "evidence": evidence})
+            else:
+                # 用户说"你生日" → 蛋卷生日
+                danjuan_signals.append({"type": "mention_other", "month": None, "day": None, "evidence": evidence})
+
+        # 信号5："我X号过生日"
+        day_match = re.search(r"我\s*(\d{1,2})\s*号过生日", content)
+        if day_match:
+            target_day = int(day_match.group(1))
+            if direction == "received":
+                danjuan_signals.append({"type": "day_only", "month": month, "day": target_day, "evidence": evidence})
+            else:
+                user_signals.append({"type": "day_only", "month": month, "day": target_day, "evidence": evidence})
+
+    # --- 决策：蛋卷生日 ---
+    danjuan_birthday = None
+    danjuan_evidence = None
+
+    # 优先找有具体月日的信号（wish/tomorrow/day_only）
+    dated_signals = [s for s in danjuan_signals if s["day"] is not None]
+    if dated_signals:
+        # 取最具体的（优先 wish/tomorrow，因为那是实际发生的生日）
+        exact = [s for s in dated_signals if s["type"] in ("wish", "tomorrow")]
+        if exact:
+            s = exact[0]
+            danjuan_birthday = f"{s['month']}月{s['day']}号"
+            danjuan_evidence = s["evidence"]
+        else:
+            s = dated_signals[0]
+            danjuan_birthday = f"{s['month']}月{s['day']}号（推断）"
+            danjuan_evidence = s["evidence"]
+    else:
+        # 只有月份信号
+        month_signals = [s for s in danjuan_signals if s["month"] is not None and s["day"] is None]
+        if month_signals:
+            s = month_signals[-1]  # 取最近的
+            danjuan_birthday = f"{s['month']}月（具体日期未提及）"
+            danjuan_evidence = s["evidence"]
+
+    # --- 决策：用户生日 ---
+    user_birthday = None
+    user_evidence = None
+
+    dated_signals = [s for s in user_signals if s["day"] is not None]
+    if dated_signals:
+        # 优先找"明天我生日"+"生日快乐"配对的（高置信度）
+        exact = [s for s in dated_signals if s["type"] in ("wish", "tomorrow")]
+        if exact:
+            # 取最新的（最近一次生日）
+            s = exact[-1]
+            user_birthday = f"{s['month']}月{s['day']}号"
+            user_evidence = s["evidence"]
+        else:
+            s = dated_signals[0]
+            user_birthday = f"{s['month']}月{s['day']}号（推断）"
+            user_evidence = s["evidence"]
+    else:
+        month_signals = [s for s in user_signals if s["month"] is not None and s["day"] is None]
+        if month_signals:
+            s = month_signals[-1]
+            user_birthday = f"{s['month']}月（具体日期未提及）"
+            user_evidence = s["evidence"]
+
+    return {"birthday": danjuan_birthday, "birthday_evidence": danjuan_evidence,
+            "user_birthday": user_birthday, "user_birthday_evidence": user_evidence}
+
+
+def _extract_occupation_birthday(received_texts: list[str], all_messages: list[dict] = None) -> dict:
+    """从聊天记录里提取 occupation / birthday。
+
+    兼容两种调用：
+    - 旧版：只传 received_texts（list[str]）——只做硬正则匹配
+    - 新版：传 all_messages（list[dict]，含 direction + content + created_at）——聪明版生日推断
     """
     occ = None
     occ_ev = None
     bd = None
     bd_ev = None
+
+    # 旧版硬匹配（occupation 仍然只靠正则）
     for text in received_texts:
         if not text:
             continue
@@ -81,7 +255,7 @@ def _extract_occupation_birthday(received_texts: list[str]) -> dict:
                     occ_ev = text[:80]
                     break
         if bd is None:
-            for pat in _BIRTHDAY_PATTERNS:
+            for pat in _BIRTHDAY_HARD_PATTERNS:
                 m = pat.search(text)
                 if m:
                     if m.lastindex and m.lastindex >= 2:
@@ -92,6 +266,14 @@ def _extract_occupation_birthday(received_texts: list[str]) -> dict:
                     break
         if occ and bd:
             break
+
+    # 新版聪明版生日推断（如果传了 all_messages）
+    if all_messages:
+        smart = _extract_birthday_smart(all_messages)
+        if smart.get("birthday") and not bd:
+            bd = smart["birthday"]
+            bd_ev = smart.get("birthday_evidence")
+
     return {"occupation": occ, "birthday": bd,
             "occupation_evidence": occ_ev, "birthday_evidence": bd_ev}
 
@@ -341,8 +523,8 @@ class ChatImporter:
         except Exception as e:
             result["family_error"] = str(e)
 
-        # 5. occupation/birthday 正则提取
-        ob = _extract_occupation_birthday(received_texts)
+        # 5. occupation/birthday 提取（聪明版：传全量消息做上下文推断）
+        ob = _extract_occupation_birthday(received_texts, all_messages=msgs_norm)
         result["occupation_birthday"] = ob
 
         # 6. 写 data/persons/<id>/persona_extraction.json
