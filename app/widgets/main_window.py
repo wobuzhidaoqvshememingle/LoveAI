@@ -9,6 +9,7 @@ import os
 import json
 import logging
 import threading
+import time
 
 from PySide6.QtCore import Qt, QTimer, QSize, QThread, Signal
 from PySide6.QtGui import QCloseEvent, QPixmap, QPainter, QBrush, QColor, QAction
@@ -18,7 +19,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QGroupBox, QTextEdit, QStatusBar, QFrame,
     QButtonGroup, QMessageBox, QCheckBox, QCalendarWidget, QListWidget,
     QListWidgetItem, QSplitter, QDateEdit, QProgressBar, QSlider,
-    QFileDialog, QMenu, QInputDialog, QDockWidget,
+    QFileDialog, QMenu, QInputDialog, QDockWidget, QToolButton,
 )
 
 from app.service_facade import ServiceFacade
@@ -953,6 +954,18 @@ class MainWindow(QMainWindow):
             "color:#e5e5e8; font-size:10pt; background:transparent;")
         self._v4_report_label.setWordWrap(True)
         right.addWidget(self._v4_report_label)
+        # R7-G7g：自学日志只读入口（最近10条：时间+缺口类型+摘要；可展开看搜索结果）
+        right.addWidget(QLabel("<h3 style='color:#e5e5e8'>自学日志（只读）</h3>"))
+        self._selfstudy_label = QLabel("暂无自学记录")
+        self._selfstudy_label.setStyleSheet(
+            "color:#e5e5e8; font-size:10pt; background:transparent;")
+        self._selfstudy_label.setWordWrap(True)
+        right.addWidget(self._selfstudy_label)
+        self._selfstudy_expand_btn = QToolButton()
+        self._selfstudy_expand_btn.setText("展开搜索结果详情 ▸")
+        self._selfstudy_expand_btn.setCheckable(True)
+        self._selfstudy_expand_btn.toggled.connect(lambda _c: self._refresh_self_study_panel())
+        right.addWidget(self._selfstudy_expand_btn)
         self._diag_btn = QPushButton("🔬 完整诊断报告（18部分）")
         self._diag_btn.setStyleSheet(
             "QPushButton { color:#ffffff; background:#6366f1; padding:8px 12px; font-weight:600; border-radius:8px; border:none; }"
@@ -2191,6 +2204,11 @@ class MainWindow(QMainWindow):
                 self._apply_v4_report_panel(d.get("person_id") or "")
             except Exception:
                 logger.debug("v4 定性面板刷新失败", exc_info=True)
+            # R7-G7g：自学日志只读面板同步刷新
+            try:
+                self._refresh_self_study_panel()
+            except Exception:
+                logger.debug("自学日志面板刷新失败", exc_info=True)
         except Exception:
             logger.debug("刷新 v4 好感度失败", exc_info=True)
 
@@ -2235,6 +2253,53 @@ class MainWindow(QMainWindow):
             f"<span style='color:#9ca3af;font-size:9pt'>"
             f"{d.get('computed_at') or ''} · {d.get('mode') or ''}</span>"
         )
+
+    def _refresh_self_study_panel(self) -> None:
+        """R7-G7g：经 facade.get_self_study_log 拉最近 10 条自学记录填只读面板。
+
+        列表：时间(MM-DD HH:MM) + gap_type + summary 前 50 字；
+        勾选「展开搜索结果详情」后每条展开 search_results_json 前 3 条
+        （标题 + URL + 前 200 字摘要）。空表显「暂无自学记录」。
+        """
+        lbl = getattr(self, "_selfstudy_label", None)
+        if lbl is None:
+            return
+        try:
+            resp = self._facade.get_self_study_log(10)
+            rows = (resp or {}).get("data") or []
+            if not rows:
+                lbl.setText("暂无自学记录")
+                return
+            expand = bool(getattr(self, "_selfstudy_expand_btn", None)
+                          and self._selfstudy_expand_btn.isChecked())
+            if expand:
+                self._selfstudy_expand_btn.setText("收起搜索结果详情 ▾")
+            else:
+                self._selfstudy_expand_btn.setText("展开搜索结果详情 ▸")
+            lines = []
+            for r in rows:
+                ts = (r.get("created_at") or "")
+                ts = ts[5:16] if len(ts) >= 16 else ts
+                summary = (r.get("summary") or "").strip()
+                summary = summary[:50] if summary else "—"
+                lines.append(f"<b>{ts}</b>　[{r.get('gap_type') or '-'}]　{summary}")
+                if expand:
+                    for it in (r.get("results") or [])[:3]:
+                        if isinstance(it, dict):
+                            title = it.get("title") or it.get("name") or "-"
+                            url = it.get("url") or ""
+                            snip = (it.get("snippet") or it.get("content")
+                                    or it.get("text") or "")[:200]
+                        else:
+                            title, url, snip = str(it), "", ""
+                        lines.append(
+                            f"<br>&nbsp;&nbsp;· {title}<br>"
+                            f"&nbsp;&nbsp;&nbsp;&nbsp;<span style='color:#7dd3fc'>{url}</span><br>"
+                            f"&nbsp;&nbsp;&nbsp;&nbsp;<span style='color:#9ca3af'>{snip}</span>")
+                    lines.append("<br>")
+            lbl.setText("<br>".join(lines).rstrip("<br>"))
+        except Exception:
+            logger.debug("刷新自学日志面板失败", exc_info=True)
 
     def _reload_hero_wall(self) -> None:
         # 清空旧 item
@@ -2872,22 +2937,61 @@ class MainWindow(QMainWindow):
             f"padding:8px 14px; border-radius:10px; display:inline-block;'>{_u}</span></div>"
         )
         self._consult_input.clear()
+        t0 = time.perf_counter()
         try:
             resp = self._facade.consult(text, mode)
+            dur = time.perf_counter() - t0
             if resp.get("ok"):
                 data = resp.get("data") or {}
                 answer = data.get("answer") or data.get("reply") or str(data)
-                _a = _html.escape(answer)
-                self._consult_history.append(
-                    f"<div style='margin:6px 0;'>"
-                    f"<span style='color:#e5e5e8; padding:4px 0;'>{_a}</span></div>"
-                )
+                # R7-G7g-UI：指挥室四元素——模型徽章/耗时/（token 行：响应无元数据则降级不显示）
+                self._append_consult_card(answer, dur=dur)
             else:
                 self._consult_history.append(
                     f"<p style='color:#f87171; margin:6px 0;'><b>错误:</b> {_html.escape(resp.get('error',''))}</p>"
                 )
         except Exception as e:
             self._consult_history.append(f"<p style='color:#ef5350'>异常: {e}</p>")
+
+    def _append_consult_card(self, answer: str, dur: float = 0.0, proactive: bool = False) -> None:
+        """R7-G7g-UI：消息卡片四元素渲染（借鉴指挥室 COMMAND CENTER，不搬骨架）。
+
+        1) 模型徽章：左上角圆角小方块，读 gateway.last_l3_provider 真值
+           DeepSeek=蓝 / WordBuddy·HY3=橙 / OpenCode=绿 / 其他非空=青 / 空=灰「规则」。
+        2) Token 仪表盘：consult 响应无 token 元数据 → 降级不显示（不伪造）。
+        3) 耗时：右上角绿色小字「完成·X.Xs」（GUI 侧 perf_counter 实测）。
+        4) 主动消息高亮：proactive=True 时玫红边框；用户问出的默认深色卡。
+        """
+        import html as _html
+        _a = _html.escape(answer or "")
+        prov = ""
+        try:
+            gw = self._facade.services.get("llm")
+            prov = (getattr(gw, "last_l3_provider", "") or "").strip()
+        except Exception:
+            prov = ""
+        p = prov.lower()
+        if "deepseek" in p:
+            badge, color = "DS", "#4f8ef7"
+        elif "wordbuddy" in p or "hy3" in p:
+            badge, color = "WB", "#f59e0b"
+        elif "opencode" in p:
+            badge, color = "OC", "#34d399"
+        elif prov:
+            badge, color = "AI", "#22d3ee"
+        else:
+            badge, color = "规则", "#9ca3af"
+        border = "2px solid #ec4899" if proactive else "1px solid rgba(255,255,255,0.10)"
+        self._consult_history.append(
+            f"<div style='margin:8px 0; padding:8px 10px; border:{border}; border-radius:8px;'>"
+            f"<div style='font-size:8pt; margin-bottom:3px;'>"
+            f"<span style='background:{color}; color:#111111; padding:1px 7px; border-radius:5px; "
+            f"font-weight:700;'>{badge}</span>"
+            f"<span style='color:#4ade80; margin-left:8px;'>完成·{dur:.1f}s</span>"
+            f"</div>"
+            f"<span style='color:#e5e5e8;'>{_a}</span>"
+            f"</div>"
+        )
 
     # ---- 全局信号回调 ----
     def _on_person_switched(self, payload: dict) -> None:

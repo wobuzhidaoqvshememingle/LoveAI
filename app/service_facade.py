@@ -1339,6 +1339,39 @@ class ServiceFacade:
             logger.exception("get_affection_v4_report 失败: id=%s", person_id)
             return {"ok": True, "data": None}  # 面板降级，不崩界面
 
+    def get_self_study_log(self, limit: int = 10) -> dict:
+        """R7-G7g：self_study_log 最新 N 条（人物档案页只读面板数据源）。
+        fail-soft：表不存在/空表/异常 → ok=True 且 data=[]（UI 显示"暂无自学记录"）。
+        """
+        try:
+            if self._db is None:
+                return {"ok": True, "data": []}
+            rows = self._db.fetch_all(
+                "SELECT created_at, gap_type, gap_detail, search_query,"
+                " search_results_json, summary, confidence, used_count"
+                " FROM self_study_log ORDER BY id DESC LIMIT :lim",
+                {"lim": int(limit)})
+            out = []
+            for r in rows:
+                try:
+                    res = json.loads(r["search_results_json"] or "[]")
+                except (json.JSONDecodeError, TypeError):
+                    res = []
+                out.append({
+                    "created_at": r["created_at"],
+                    "gap_type": r["gap_type"],
+                    "gap_detail": r["gap_detail"],
+                    "search_query": r["search_query"],
+                    "summary": r["summary"],
+                    "confidence": r["confidence"],
+                    "used_count": r["used_count"],
+                    "results": res if isinstance(res, list) else [],
+                })
+            return {"ok": True, "data": out}
+        except Exception:
+            logger.exception("get_self_study_log 失败 limit=%s", limit)
+            return {"ok": True, "data": []}
+
     # ================================================================== #
     # 聊天分析域（阶段二：真实分析流水线）
     # ================================================================== #
