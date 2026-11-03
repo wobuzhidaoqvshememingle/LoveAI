@@ -560,6 +560,45 @@ class LLMGateway:
                 logger.warning("免费模型启动探活失败（忽略）: %s", e)
         return self._free_router
 
+    # ------------------------------------------------------------------ #
+    # G7d 接线：model_race 多模型竞速（C38）
+    # ------------------------------------------------------------------ #
+    def chat_race(self, system_prompt: str, user_prompt: str,
+                  timeout: float = 15.0) -> dict:
+        """竞速模式：并行多档 complexity/temperature 候选，取最快合法返回。
+
+        受配置 ``llm.model_race.enabled`` 开关控制（默认关，保持原单路行为）；
+        不绕过 L1/L2/L3 降级——每个候选内部仍是一次完整 ``self.chat(...)``。
+        全部失败/超时时回退单路 self.chat，不向上抛。
+        """
+        if not self._flag_yes("llm.model_race.enabled", False):
+            # 开关未开：退化为单路，保持向后兼容
+            try:
+                text = self.chat(system_prompt=system_prompt,
+                                 user_prompt=user_prompt)
+                return {"text": text, "winner": None, "raced": False,
+                        "attempts": []}
+            except Exception as e:  # noqa: BLE001
+                return {"text": "", "winner": None, "raced": False,
+                        "error": str(e), "attempts": []}
+        try:
+            from services.model_race import get_model_racer
+            racer = get_model_racer()
+            res = racer.race(system_prompt=system_prompt, user_prompt=user_prompt,
+                             gateway=self, timeout=timeout)
+            res["raced"] = True
+            return res
+        except Exception as e:  # noqa: BLE001
+            logger.warning("model_race 失败，回退单路: %s", e)
+            try:
+                text = self.chat(system_prompt=system_prompt,
+                                 user_prompt=user_prompt)
+                return {"text": text, "winner": None, "raced": False,
+                        "error": f"race failed: {e}", "attempts": []}
+            except Exception as e2:  # noqa: BLE001
+                return {"text": "", "winner": None, "raced": False,
+                        "error": str(e2), "attempts": []}
+
     def _call_free(self, system_prompt, user_prompt, temperature, max_tokens,
                    messages: Optional[list] = None,
                    multi_turn: Optional[bool] = None) -> str:

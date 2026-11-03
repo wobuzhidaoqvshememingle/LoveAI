@@ -168,6 +168,136 @@ def transcribe_audio_path(path: str) -> str:
 
 
 # --------------------------------------------------------------------------- #
+# G7d：真实语音转写（VoiceInfo blob → SILK → PCM → faster-whisper）
+# 微信4.x 语音音频不落在 .dat，而在解密库 media_0.db 的 VoiceInfo.voice_data
+# （\x02 + #!SILK_V3 容器）。按 (chat_name_id, create_time) 与 chat_messages.created_at join。
+# 全程懒加载 + 异常降级：任何一步失败不崩，返回 None 走原「媒体不可映射」分支。
+# --------------------------------------------------------------------------- #
+VOICE_MEDIA_DB = os.path.join(
+    PROJECT_ROOT, "data", "wechat_decrypted", "4.x",
+    "db_storage", "message", "media_0.db")
+
+# {person_id: [(create_time_unix_utc, voice_data_bytes), ...]} 懒缓存
+_VOICE_INDEX_CACHE: dict = {}
+
+
+def _cst_str_to_unix_utc(s: str) -> Optional[int]:
+    """'YYYY-MM-DD HH:MM:SS'（CST/UTC+8）-> unix 秒（UTC）。失败 None。"""
+    try:
+        from datetime import datetime, timedelta, timezone
+        dt = datetime.strptime((s or "").strip()[:19], "%Y-%m-%d %H:%M:%S")
+        dt = dt.replace(tzinfo=timezone(timedelta(hours=8)))
+        return int(dt.timestamp())
+    except Exception:
+        return None
+
+
+def _voice_blobs_for_person(person_id: str) -> list:
+    """从 media_0.db 取该对象的语音 blob 时间序列。失败返回 []。"""
+    global _VOICE_INDEX_CACHE
+    if person_id in _VOICE_INDEX_CACHE:
+        return _VOICE_INDEX_CACHE[person_id]
+    out: list = []
+    try:
+        if not os.path.exists(VOICE_MEDIA_DB):
+            logger.warning("语音媒体库不存在: %s", VOICE_MEDIA_DB)
+            _VOICE_INDEX_CACHE[person_id] = out
+            return out
+        import sqlite3 as _sq
+        con = _sq.connect(f"file:{VOICE_MEDIA_DB}?mode=ro", uri=True)
+        # chat_name_id：通过 Name2Id 找该对象的会话 id。
+        # 蛋卷对端 wxid=wxid_ke3ghgo2z1ok22；通用做法：取 VoiceInfo 里非空、按 create_time 近 chat_messages 的会话。
+        # 这里直接用已知对端映射表，避免对每个 person 猜会话。
+        cid = _PEER_WXID_TO_CHATNAMEID.get(person_id)
+        if cid is None:
+            # 退化：扫所有 VoiceInfo 的 create_time 范围（代价高，仅兜底）
+            rows = con.execute(
+                "SELECT chat_name_id, create_time, voice_data FROM VoiceInfo").fetchall()
+        else:
+            rows = con.execute(
+                "SELECT create_time, voice_data FROM VoiceInfo WHERE chat_name_id=?",
+                (cid,)).fetchall()
+            rows = [(None,) + r for r in rows]
+        for _cid, ct, vd in rows:
+            if vd:
+                out.append((int(ct), vd))
+        out.sort(key=lambda x: x[0])
+        con.close()
+    except Exception as e:
+        logger.warning("读 VoiceInfo 失败: %s", e)
+        out = []
+    _VOICE_INDEX_CACHE[person_id] = out
+    return out
+
+
+# person_id -> VoiceInfo.chat_name_id（从 Name2Id 解析；蛋卷=211）
+_PEER_WXID_TO_CHATNAMEID: dict = {
+    "0d3d74cd": 211,
+}
+
+
+def _decode_silk_to_pcm16(blob: bytes, sample_rate: int = 16000) -> bytes:
+    """微信语音 blob（\x02+#!SILK_V3）-> PCM16 bytes @sample_rate。失败 raise。"""
+    silk = blob[1:] if blob[:1] == b"\x02" else blob
+    import io as _io
+    import pysilk  # type: ignore
+    out = _io.BytesIO()
+    pysilk.decode(_io.BytesIO(silk), out, sample_rate)
+    return out.getvalue()
+
+
+def _enrich_voice(person_id: str, created_at: str, sec: Optional[float]) -> Optional[dict]:
+    """真实语音转写 + 语气。返回 {text, tone, wav_path} 或 None（降级）。"""
+    import bisect
+    ut = _cst_str_to_unix_utc(created_at)
+    if ut is None:
+        return None
+    blobs = _voice_blobs_for_person(person_id)
+    if not blobs:
+        return None
+    cts = [b[0] for b in blobs]
+    i = bisect.bisect_left(cts, ut)
+    best = None
+    for j in (i - 1, i, i + 1):
+        if 0 <= j < len(cts):
+            d = abs(cts[j] - ut)
+            if d <= 3 and (best is None or d < best[0]):
+                best = (d, blobs[j][1])
+    if best is None:
+        return None
+    try:
+        pcm = _decode_silk_to_pcm16(best[1], 16000)
+    except Exception as e:
+        logger.warning("SILK 解码失败: %s", e)
+        return None
+    # faster-whisper 转写
+    text = ""
+    try:
+        from services.stt_service import WhisperSTT
+        text = WhisperSTT().transcribe_pcm16(pcm, 16000).strip()
+    except Exception as e:
+        logger.warning("whisper 转写失败: %s", e)
+    # 语气标签（写临时 wav 给 voice_emotion；失败降级）
+    tone = ""
+    try:
+        import tempfile, wave as _wave
+        wav_path = os.path.join(tempfile.gettempdir(), "loveai_voice_tone.wav")
+        with _wave.open(wav_path, "wb") as wf:
+            wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(16000)
+            wf.writeframes(pcm)
+        from services.voice_emotion import VoiceEmotionService
+        vr = VoiceEmotionService().analyze_voice(wav_path, text_override=text or None)
+        tone = vr.get("tone_hint") or ""
+    except Exception as e:
+        logger.debug("语气分析降级: %s", e)
+    if not text and not tone:
+        return None
+    return {"text": text, "tone": tone}
+
+
+
+
+# --------------------------------------------------------------------------- #
 # XML 解析：按 local_type 出标注
 # --------------------------------------------------------------------------- #
 def _xml_root(xml: str) -> Optional[ET.Element]:
@@ -564,28 +694,53 @@ def upsert_annotation(conn: sqlite3.Connection, chat_message_id: int, fields: di
     )
 
 
-def iter_nontext_messages(conn: sqlite3.Connection):
+def iter_nontext_messages(conn: sqlite3.Connection, person_id: str = PERSON_ID):
     cur = conn.execute(
-        """SELECT id, msg_type, content FROM chat_messages
+        """SELECT id, msg_type, content, created_at FROM chat_messages
            WHERE person_id=? AND msg_type!='1' ORDER BY id""",
-        (PERSON_ID,),
+        (person_id,),
     )
     return cur.fetchall()
 
 
-def run(batch_log: Optional[str] = None, limit: Optional[int] = None) -> dict:
+def run(batch_log: Optional[str] = None, limit: Optional[int] = None,
+        person_id: str = PERSON_ID) -> dict:
     """跑全量（或 limit 条）非文本消息。返回统计 dict。"""
     conn = sqlite3.connect(LOVAI_DB)
     init_table(conn)
-    rows = iter_nontext_messages(conn)
+    rows = iter_nontext_messages(conn, person_id=person_id)
     if limit:
         rows = rows[:limit]
     stats = {"total": len(rows), "parsed": 0, "partial": 0, "failed": 0,
-             "by_type": {}, "errors": 0}
-    for i, (cid, mtype, content) in enumerate(rows):
+             "by_type": {}, "errors": 0, "voice_asr": 0}
+    for i, (cid, mtype, content, created_at) in enumerate(rows):
         try:
             xml = decompress_content(content)
             fields = parse_record(str(mtype), xml)
+            # G7d：语音消息真实 ASR + 语气（失败自动降级，不影响规则解析结果）
+            if str(mtype) == "34":
+                try:
+                    sec = None
+                    vlen = ""
+                    root = _xml_root(xml)
+                    if root is not None:
+                        vm = root.find("voicemsg")
+                        if vm is not None:
+                            vlen = vm.get("voicelength", "")
+                    if vlen.isdigit():
+                        sec = int(vlen) / 1000.0
+                    enr = _enrich_voice(person_id, created_at or "", sec)
+                    if enr and enr.get("text"):
+                        fields["text_content"] = enr["text"]
+                        fields["parse_status"] = "parsed"
+                        fields["source"] = "asr"
+                        fields["confidence"] = 0.75
+                        if enr.get("tone"):
+                            fields["emotion_hint"] = f"语音语气:{enr['tone']}"
+                        fields["label"] = (fields.get("label") or "语音") + f" [{enr['tone']}]" if enr.get("tone") else fields.get("label")
+                        stats["voice_asr"] += 1
+                except Exception as ve:
+                    logger.warning("语音富化 id=%s 降级: %s", cid, ve)
             upsert_annotation(conn, cid, fields)
             st = fields["parse_status"]
             stats[st] += 1

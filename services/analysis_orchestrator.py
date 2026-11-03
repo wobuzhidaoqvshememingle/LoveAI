@@ -709,6 +709,90 @@ class AnalysisOrchestrator:
             result["modules_called"]["superstition_playalong"] = "failed"
             logger.debug("superstition_playalong 失败（已降级，不阻断）: %s", e)
 
+        # 5.8 psych_catalog（G7d 接线）：把本轮命中的场景/风险映射回心理学主用理论
+        #     目录（attachment/gottman/gaslighting/pua...），作为"关于/理论依据"的
+        #     实时注入，让静态 catalog 真正参与每一轮分析输出（不再是死数据）。
+        try:
+            import hashlib as _hashlib
+            from services import psych_catalog as _pc
+            _risk_text = " ".join(str(x) for x in (
+                result.get("risk_warnings") or []))
+            _combined = f"{scene} {_risk_text}"
+            _matched = []
+            for _k in _pc.all_keep():
+                # 按标签 + loveai_module 关键词做轻量命中：操纵/反制类命中欺骗或冲突场景，
+                # 依恋/婚姻类命中关系场景，命中即带出该理论的 why_keep。
+                _tags = " ".join(_k.get("tags", []))
+                if any(w in _combined for w in ("冲突", "分手", "金钱", "冷淡",
+                                                "骗", "操纵", "PUA", "杀猪盘")) \
+                        and ("manipulation" in _tags or "gaslighting" in _k["id"]
+                             or "pua" in _k["id"]):
+                    _matched.append({"id": _k["id"], "name": _k["name"],
+                                     "why_keep": _k["why_keep"]})
+                elif any(w in _combined for w in ("暧昧", "表白", "邀约", "已读不回",
+                                                  "日常", "主动")) \
+                        and ("love" in _tags or "attachment" in _tags):
+                    _matched.append({"id": _k["id"], "name": _k["name"],
+                                     "why_keep": _k["why_keep"]})
+            result["psych_theory"] = {
+                "matched": _matched[:5],
+                "keep_total": _pc.catalog()["stats"]["keep_count"],
+            }
+            result["modules_called"]["psych_catalog"] = "ok"
+        except Exception as e:  # noqa: BLE001
+            result["modules_called"]["psych_catalog"] = "failed"
+            logger.debug("psych_catalog 接线失败（已降级，不阻断）: %s", e)
+
+        # 5.9 attribution_registry（G7d 接线）：每轮分析把"本轮策略/话术来自内置语料"的
+        #     出处落一行 built_in 登记到 data/attribution_registry.db，使知识/话术来源
+        #     可按 origin=built_in 回溯（B6 外部来源登记簿真正进生产写路径）。
+        try:
+            import hashlib as _hashlib2
+            from services.attribution_registry import AttributionRegistry
+            _cands = result.get("candidates") or []
+            _src = f"analysis_orchestrator:{person_id}:{scene}"
+            _h = _hashlib2.sha1(_src.encode("utf-8")).hexdigest()[:16]
+            _tags = ["analysis", f"scene:{scene}"]
+            if _cands:
+                _tags.append("strategy_candidate")
+            with AttributionRegistry() as _reg:
+                _reg.record(source=_src, content_hash=_h,
+                            origin="built_in", tags=_tags)
+            result["modules_called"]["attribution_registry"] = "ok"
+        except Exception as e:  # noqa: BLE001
+            result["modules_called"]["attribution_registry"] = "failed"
+            logger.debug("attribution_registry 接线失败（已降级，不阻断）: %s", e)
+
+        # 5.10 realtime_feedback（G7d 接线）：对方消息到达即实时跑情感+趋势+反馈卡片，
+        #     挂回本轮 result（供悬浮球/UI 实时语气提示），崩了不阻断主流程。
+        try:
+            from services.realtime_feedback import get_realtime_feedback_engine
+            _rf = get_realtime_feedback_engine()
+            result["realtime_feedback"] = _rf.on_incoming_message(
+                contact_id=person_id or "unknown", text=chat_text or "",
+                direction="received")
+            result["modules_called"]["realtime_feedback"] = "ok"
+        except Exception as e:  # noqa: BLE001
+            result["modules_called"]["realtime_feedback"] = "failed"
+            logger.debug("realtime_feedback 接线失败（已降级，不阻断）: %s", e)
+
+        # 5.11 tts_emotion（G7d 接线）：按本轮推荐战术选 TTS 语气参数（voice/rate/pitch），
+        #     供桌宠 speak() 直接用；edge-tts 不可得时本步只做离线映射、不合成、不报错。
+        try:
+            from services.tts_emotion import get_tts_emotion_service
+            _strategy = "safe"
+            _ap = result.get("action_panel") or {}
+            if isinstance(_ap, dict):
+                _strategy = str(_ap.get("strategy") or _ap.get("strategy_id")
+                                or "safe")
+            _tts = get_tts_emotion_service()
+            result["tts_voice"] = _tts.get_voice_for_strategy(_strategy)
+            result["tts_voice"]["strategy"] = _strategy
+            result["modules_called"]["tts_emotion"] = "ok"
+        except Exception as e:  # noqa: BLE001
+            result["modules_called"]["tts_emotion"] = "failed"
+            logger.debug("tts_emotion 接线失败（已降级，不阻断）: %s", e)
+
         return result
 
     # ------------------------------------------------------------------ #

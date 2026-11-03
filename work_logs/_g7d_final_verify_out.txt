@@ -1,0 +1,30 @@
+=== G7d final post hashes (prefix) ===
+services/affection_engine.py: preTrue  08A137C74567…9EDC1A
+services/game_system.py: preTrue  C27A88842251…237895
+MISSING services/background_scheduler.py
+services/analysis_orchestrator.py: preTrue  9EAF8821A6A3…92140A
+services/llm_gateway.py: preTrue  64B78CCFD25F…1FECE5
+services/hf_ssh_channel.py: preTrue  FF008DDA14C1…E01D65
+services/nontext_processing.py: preTrue  98DA71D47F76…A26566
+services/persona_analyzer.py: preTrue  47DFBEE5C2CD…F99EEC
+services/portrait_service.py: preTrue  D49DDAAC117D…7F9EC7
+app/service_facade.py: preTrue  8A7704F10A77…1F47A5
+services/boost_glide_planner.py: preTrue  70BAADFA2D75…78F3A2
+services/free_model_router.py: preTrue  E8C83A3FC12B…391215
+
+=== DB mode=ro ===
+integrity= ok
+chat_messages= 24489
+danju= 11608
+danju_total= 67.8
+loyalty= 28
+nontext_total= 139
+nontext_asr_count= 60
+nontext_orphan= 0
+  asr_sample= {'id': 1862, 'source': 'asr', 'label': '语音转写 [激动]', 'tc': '我受到了方便,然后残在什么短期'}
+  asr_sample= {'id': 1863, 'source': 'asr', 'label': '语音转写 [激动]', 'tc': '我吃了几口烤豆面然后吃了一个这样一条'}
+  asr_sample= {'id': 1864, 'source': 'asr', 'label': '语音转写 [平静]', 'tc': '讀定认有电,我就成长了9点睡觉那种感觉'}
+
+=== frozen wechat x17 mtime ===
+wechat count= 17  modified_after_11:30= []
+knowledge exists= True

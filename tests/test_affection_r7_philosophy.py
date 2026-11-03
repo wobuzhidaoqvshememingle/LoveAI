@@ -305,5 +305,173 @@ class TestR7CLlmLayers(unittest.TestCase):
         self.assertEqual(sum(AffectionEngine.WEIGHTS.values()), AffectionEngine.WEIGHT_SUM)
 
 
+class TestR7DNonTextSignals(unittest.TestCase):
+    """G7d：非文本消息作为独立信号，不再稀释文本指标。"""
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix="loveai_r7d_")
+        self.db = Database(os.path.join(self.tmpdir, "t.db"))
+        self.db.init_tables()
+
+    def tearDown(self):
+        try:
+            self.db.engine.dispose()
+        except Exception:
+            pass
+        shutil.rmtree(self.tmpdir, ignore_errors=True)
+
+    def _msg(self, direction, content, msg_type="1", hour=12):
+        t = datetime(2026, 1, 1, hour, 0)
+        return {"direction": direction, "content": content, "msg_type": msg_type,
+                "created_at": t.strftime("%Y-%m-%d %H:%M:%S")}
+
+    def test_classify_type(self):
+        c = AffectionEngine._r7d_classify_type
+        self.assertEqual(c("1", "hi"), "text")
+        self.assertEqual(c("3", "bin"), "image")
+        self.assertEqual(c("34", "bin"), "voice")
+        self.assertEqual(c("47", "bin"), "emoji")
+        self.assertEqual(c("10000", "sys"), "system")
+
+    def test_nontext_counted_as_signals(self):
+        eng = AffectionEngine(self.db)
+        msgs = []
+        for i in range(40):
+            msgs.append(self._msg("sent", "在干嘛", hour=i % 24))
+            msgs.append(self._msg("received", "你周末想去哪玩呀？", hour=(i + 1) % 24))
+        for i in range(20):
+            msgs.append(self._msg("received", "b'(bin)", "3", hour=i % 24))   # image
+        for i in range(15):
+            msgs.append(self._msg("received", "b'(bin)", "47", hour=i % 24))  # emoji
+        sig, off = eng._b_signals(msgs)
+        self.assertGreaterEqual(sig["r7d_image_recv"], 15)
+        self.assertGreaterEqual(sig["r7d_emoji_recv"], 12)
+        self.assertGreater(sig["r7d_text_recv"], 0)
+
+    def test_image_binary_not_counted_as_substantive(self):
+        """图片二进制串 >15 字不得误计为'认真接话'(substantive_rate)。"""
+        eng = AffectionEngine(self.db)
+        long_bin = "b'(" + "x" * 40 + "'"
+        msgs = []
+        for i in range(40):
+            msgs.append(self._msg("sent", "在干嘛", hour=i % 24))
+            msgs.append(self._msg("received", long_bin, "3", hour=(i + 1) % 24))  # 图片
+        for i in range(20):
+            msgs.append(self._msg("received", "短", hour=i % 24))
+        sig, off = eng._b_signals(msgs)
+        # 图片不进文本分母，substantive_rate 不应被图片串抬高
+        self.assertLess(sig["r7b_b2_substantive_rate"], 0.5)
+
+    def test_18_dim_keys_unchanged_g7d(self):
+        self.assertEqual(len(AffectionEngine.WEIGHTS), 18)
+        self.assertEqual(sum(AffectionEngine.WEIGHTS.values()), AffectionEngine.WEIGHT_SUM)
+
+
+class TestR7N4DerivedAudit(unittest.TestCase):
+    """G7d-N4：bonus 跨档 / health_offset 跳变 → affection_events 审计行。"""
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix="loveai_r7n4_")
+        self.db = Database(os.path.join(self.tmpdir, "t.db"))
+        self.db.init_tables()
+        self.pid = "n4_person"
+
+    def tearDown(self):
+        try:
+            self.db.engine.dispose()
+        except Exception:
+            pass
+        shutil.rmtree(self.tmpdir, ignore_errors=True)
+
+    def _scores(self, health=50.0):
+        s = {k: 50.0 for k in AffectionEngine.WEIGHTS}
+        s[AffectionEngine.HEALTH_KEY] = health
+        return s
+
+    def _events(self):
+        return self.db.fetch_all(
+            "SELECT * FROM affection_events WHERE person_id=:p ORDER BY rowid", {"p": self.pid})
+
+    def test_first_call_no_audit_row(self):
+        eng = AffectionEngine(self.db)
+        eng.get_total_with_bonus(self.pid, self._scores())
+        rows = [r for r in self._events() if r.get("event_type") in ("tier_bonus", "health_shift")]
+        self.assertEqual(len(rows), 0, "首次只建快照，不补发历史审计")
+
+    def test_tier_bonus_writes_row(self):
+        eng = AffectionEngine(self.db)
+        # 第一次：建快照
+        eng.get_total_with_bonus(self.pid, self._scores())
+        # 模拟 bonus 跨档：直接改快照里的 bonus 为旧档（0），再算一次 bonus=2
+        self.db.execute("UPDATE affection_derived_snapshot SET bonus=0.0, health_offset=0.0 WHERE person_id=:p",
+                        {"p": self.pid})
+        # 强制 _get_relation_bonus 返回 2：打补丁
+        eng._get_relation_bonus = lambda pid: 2.0  # noqa:
+        eng.get_total_with_bonus(self.pid, self._scores())
+        rows = [r for r in self._events() if r.get("event_type") == "tier_bonus"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["dim"], "__derived__")
+        for f in ("person_id", "total_before", "total_after", "event_type", "delta", "reason"):
+            self.assertIn(f, rows[0], f"缺字段 {f}")
+
+    def test_no_change_no_row(self):
+        eng = AffectionEngine(self.db)
+        eng.get_total_with_bonus(self.pid, self._scores())   # 建快照
+        eng.get_total_with_bonus(self.pid, self._scores())   # 同参数稳态
+        rows = [r for r in self._events() if r.get("event_type") in ("tier_bonus", "health_shift")]
+        self.assertEqual(len(rows), 0)
+
+    def test_health_shift_writes_row(self):
+        eng = AffectionEngine(self.db)
+        eng.get_total_with_bonus(self.pid, self._scores(health=50.0))  # hoff=0 建快照
+        # health 从 50(hoff=0) 跳到 100(hoff=+6)，|Δhoff|=6 ≥ 5
+        eng.get_total_with_bonus(self.pid, self._scores(health=100.0))
+        rows = [r for r in self._events() if r.get("event_type") == "health_shift"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["dim"], "__derived__")
+
+
+class TestV4NontextDims(unittest.TestCase):
+    """G7d-v4：nontext_annotations 真实注解维度（纯函数 compute_hardcoded_metrics）。"""
+
+    def _m(self, is_from_user, category, content="好"):
+        return {"content": content, "ts": "2026-01-01 12:00:00",
+                "is_from_user": is_from_user, "msg_type": "other",
+                "ann_category": category, "ann_text": ""}
+
+    def test_cost_gift_positive(self):
+        from services.affection_engine_v4 import compute_hardcoded_metrics, AffectionEngineV4
+        msgs = [self._m(False, "红包"), self._m(False, "转账"), self._m(True, "", "在吗")]
+        mm = compute_hardcoded_metrics(msgs)
+        self.assertEqual(mm["her_cost_send_count"], 2)
+        self.assertEqual(mm["my_cost_send_count"], 0)
+        hard = AffectionEngineV4._hardcode_to_scores(mm)
+        self.assertGreater(hard["behav"], 50.0)
+
+    def test_unidirectional_cost_anti_signal(self):
+        from services.affection_engine_v4 import compute_hardcoded_metrics, AffectionEngineV4
+        # 我发红包/转账她从不回 → 单向索取反信号
+        msgs = [self._m(True, "红包"), self._m(True, "转账"), self._m(False, "", "嗯")]
+        mm = compute_hardcoded_metrics(msgs)
+        self.assertEqual(mm["unidirectional_cost_flag"], 1)
+        self.assertEqual(mm["cost_reciprocation_ratio"], 0.0)
+
+    def test_voice_and_quote_counted(self):
+        from services.affection_engine_v4 import compute_hardcoded_metrics
+        msgs = [self._m(False, "语音"), self._m(False, "引用回复"), self._m(False, "引用回复")]
+        mm = compute_hardcoded_metrics(msgs)
+        self.assertEqual(mm["voice_call_count"], 1)
+        self.assertEqual(mm["quote_reply_count"], 2)
+
+    def test_join_no_annotation_text_path_unchanged(self):
+        """无注解的纯文本消息口径不被破坏。"""
+        from services.affection_engine_v4 import compute_hardcoded_metrics
+        msgs = [{"content": "你好吗", "ts": "2026-01-01 12:00:00",
+                 "is_from_user": False, "msg_type": "text"} for _ in range(10)]
+        mm = compute_hardcoded_metrics(msgs)
+        self.assertEqual(mm["total_messages"], 10)
+        self.assertEqual(mm["her_cost_send_count"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

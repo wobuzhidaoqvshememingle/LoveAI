@@ -1,4 +1,14 @@
 """
+.. deprecated:: 2026-11-03 (G7d)
+    本模块已 **deprecated（弃用保留，勿在生产调用）**。
+    依据：
+      * 需求文档自记：「⛔实测不可达（2026-10-10 chat.hf.co/benchmark-hf.co exit=255）」；
+      * ``services/free_channel_catalog.py:167-174`` 已将本通道标 disabled 占位；
+      * R5/R6 registry 收口时 ``huggingface_ssh`` 已设
+        ``enabled_by_default=False``、priority 沉底，不参与自动路由。
+    保留本文件仅作历史证据（勿删），未来若用户自备可登录跳板再行启用；
+    生产代码不得 import 本模块。
+
 LoveAI v2 - R3.3-42 HuggingFace 公开 SSH 聊天通道（占位/已探测不可用）
 ====================================================================
 

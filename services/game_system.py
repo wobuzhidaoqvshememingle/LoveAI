@@ -213,10 +213,6 @@ class GameSystem:
         return "\n".join(context_parts)
 
     def record_interaction(self, user_message: str, ai_reply: str):
-        """记录一次互动，更新好感度等指标（内存累加 + DB 增量回写，保持两处一致）。"""
-        self.last_active = datetime.now()
-
-    def record_interaction(self, user_message: str, ai_reply: str):
         """记录一次互动：刷新活跃时间，并把内存好感重载到权威 DB 值。
 
         N5：旧版这里做 random(1~3)/random(2~5) 的内存 bump，但 R6 后
@@ -317,6 +313,20 @@ class GameSystem:
             logger.debug("game_system.load_from_db 失败（保持默认 0/stranger）：%s", e)
             return False
 
+    def get_level_status(self, milestones_done: list | None = None) -> dict:
+        """G7d 接线（level_clearing）：按当前好感度产出 11 关闯关状态/通关奖励文案。
+
+        真实数据流：affinity（load_from_db 已对齐 current_affection.total_score）→
+        level_clearing.level_clear_status。里程碑默认空集（尚未接里程碑库），
+        仅展示段位与下一关解锁条件，不阻断主流程。
+        """
+        try:
+            from services.level_clearing import level_clear_status
+            return level_clear_status(self.affinity, milestones_done or [])
+        except Exception as e:  # noqa: BLE001
+            logger.debug("game_system.get_level_status 失败（降级）：%s", e)
+            return {}
+
     def get_status_summary(self) -> dict:
         """获取状态摘要。"""
         return {
@@ -325,6 +335,7 @@ class GameSystem:
             "affinity": self.affinity,
             "intimacy": self.intimacy,
             "trust": self.trust,
+            "level_clearing": self.get_level_status(),
             "current_event": self.current_event["name"] if self.current_event else None,
             "last_active": self.last_active.isoformat(),
         }

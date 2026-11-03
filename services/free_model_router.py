@@ -1136,8 +1136,9 @@ class FreeModelRouter:
         # key 引用模式：config 里写哨兵 "env:OPENROUTER_API_KEY" 才去读环境变量，
         # 避免真 key 明文落盘 / 打进发布包；空配置不触发 env 读取，单测可复现。
         or_keys_raw = self._cfg("llm.free.openrouter_key", "")
-        if isinstance(or_keys_raw, str) and or_keys_raw.strip() == "env:OPENROUTER_API_KEY":
-            or_keys_raw = os.environ.get("OPENROUTER_API_KEY", "")
+        # R7-G7d：key 黑箱化。支持 env:ENV / @<本地文件> 引用；config 不落明文。
+        # 解析失败/缺失 → 空串，OpenRouter 候选自然为空，fail-soft 降级到本地/免费通道。
+        or_keys_raw = self._resolve_key_ref(or_keys_raw)
         or_keys = [k.strip() for k in or_keys_raw.split(",") if k.strip()]
         for or_key in or_keys:
             # key后4位做标识，避免不同key互相污染
@@ -1365,6 +1366,34 @@ class FreeModelRouter:
     def _project_root() -> str:
         return os.path.abspath(
             os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+    @staticmethod
+    def _resolve_key_ref(raw: str) -> str:
+        """把 config 里的 key 引用解析成实际 key 字符串（fail-soft，不抛错）。
+
+        支持三种形态（config 里不再落明文真 key）：
+          - ``env:ENV_NAME``：从环境变量读；
+          - ``@<path>``：从 gitignored 本地文件读（相对工程根，如
+            ``@data/secrets/openrouter.key``）；读失败/文件缺失 → 空串；
+          - 其他：原样返回（向后兼容单测里直接写的 sk-* 字面量）。
+        """
+        if not isinstance(raw, str):
+            return ""
+        s = raw.strip()
+        if not s:
+            return ""
+        if s.startswith("env:"):
+            return os.environ.get(s[4:].strip(), "") or ""
+        if s.startswith("@"):
+            try:
+                p = s[1:].strip()
+                if not os.path.isabs(p):
+                    p = os.path.join(FreeModelRouter._project_root(), p)
+                with open(p, "r", encoding="utf-8") as f:
+                    return (f.read() or "").strip()
+            except Exception:
+                return ""
+        return s
 
     @staticmethod
     def _route_tag(c: Candidate) -> str:

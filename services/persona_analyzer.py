@@ -185,7 +185,7 @@ class PersonaAnalyzer:
         # 读取消息。is_withdrawn=1 为微信撤回系统通知（<sysmsg type="revokemsg">），
         # 不携带对话语义：既不参与情感/关键词分析，也不计入冲突/修复。
         # 旧库无该列时退化为"全部未撤回"，保证向后兼容（防御式 SELECT）。
-        _BASE_COLS = "direction, content, msg_type, created_at"
+        _BASE_COLS = "id, direction, content, msg_type, created_at"
         _WD_COLS = _BASE_COLS + ", COALESCE(is_withdrawn, 0) AS is_withdrawn"
         _ORDER = " ORDER BY created_at ASC, id ASC"
         if self.db:
@@ -205,6 +205,12 @@ class PersonaAnalyzer:
 
         if not messages:
             return {"error": "无聊天记录", "person_id": person_id}
+
+        # ---- G7d 断链1：LEFT JOIN nontext_annotations ----
+        # 非文本消息（转账/红包/引用回复/通话/位置/分享卡片/语音转写）的可读文本
+        # 此前是 b'\\x..' repr 被当垃圾丢；这里用 nontext_annotations.text_content
+        # 替换进 content，使画像语料真正"看得见"这些内容。
+        messages = _join_nontext_annotations(self.db, messages, person_id=person_id)
 
         # ---- 撤回消息口径（P1）----
         # message_count 保留全量入库消息（含撤回）；情感/统计分析一律用非撤回子集。
@@ -4611,6 +4617,46 @@ PERSONA_LAYERS = {
     4: "Conflict & Boundaries 冲突与边界（升级链/冷战模式/和解信号/底线）",
     5: "Triggers 触发因素（讨厌/消失信号/回归方式/开心触发）",
 }
+
+
+def _join_nontext_annotations(db, messages, person_id: str = None):
+    """G7d 断链1：把 nontext_annotations.text_content 并入非文本消息的 content。
+
+    转账金额/备注、红包金额、引用回复正文、通话时长/状态、位置 POI、分享卡片标题、
+    语音转写文本——此前非文本 content 是 b'\\x..' repr 被当垃圾丢；这里用注解可读文本
+    替换，使画像语料真正"看得见"。只读 nontext_annotations；表不存在/无标注时原样返回。
+    """
+    if not db or not messages:
+        return messages
+    try:
+        if person_id:
+            rows = db.fetch_all(
+                """SELECT a.chat_message_id AS cid, a.text_content AS tc, a.category AS cat
+                   FROM nontext_annotations a JOIN chat_messages m ON a.chat_message_id=m.id
+                   WHERE m.person_id=:pid""",
+                {"pid": person_id})
+        else:
+            rows = []
+    except Exception:
+        return messages
+    if not rows:
+        return messages
+    ann = {}
+    for r in rows:
+        tc = (r.get("tc") or "").strip()
+        if tc:
+            ann[r["cid"]] = (tc, r.get("cat") or "")
+    if not ann:
+        return messages
+    for m in messages:
+        mid = m.get("id")
+        if mid in ann:
+            tc, cat = ann[mid]
+            cur = (m.get("content") or "").strip()
+            # 仅当原 content 为空/非文本 repr（b'\x..'）时用注解可读文本替换，不覆盖明文文本
+            if not cur or cur[:2] in ("b'", 'b"'):
+                m["content"] = f"[{cat}] {tc}" if cat else tc
+    return messages
 
 
 def build_persona_6layer(person_id: str, chat_messages: list = None) -> dict:

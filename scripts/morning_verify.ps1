@@ -4,7 +4,7 @@
 # 输出：每项 PASS/FAIL，最后 SUMMARY，exit 0=全过 / 1=有 FAIL
 
 $ErrorActionPreference = "Stop"
-$proj = "F:\LoveAI_Portable\LoveAI-v2"
+$proj = Split-Path $PSScriptRoot -Parent   # scripts\ 的上一级 = LoveAI-v2（不再写死盘符）
 $script:results = @()   # @{name; ok; msg}
 
 function Check($name, $ok, $msg) {

@@ -437,6 +437,81 @@ class PortraitService:
         }
 
     # ------------------------------------------------------------------ #
+    # AI 立绘生成（G7d 接线 portrait_generator）
+    # ------------------------------------------------------------------ #
+    def ai_generate_portrait(self, person_id: str, character_desc: str = None,
+                             style: str = "chibi") -> dict:
+        """AI 立绘生成：接入 services/portrait_generator.PortraitGenerator。
+
+        降级链（与 PortraitGenerator 一致）：本地 SD/ComfyUI(:7860) -> PIL 程序化 ->
+        内置预设。无 ComfyUI 时 PIL 程序化兜底，始终能出图。
+
+        生成后：
+          1. 写 person_photos(type='ai_generated')；
+          2. 更新 persons.portrait_path；
+          3. 感知哈希「不撞脸」检测：与该人物已有 ai_generated 图汉明距离 <=10 视为撞脸。
+
+        :param person_id: 人物 id
+        :param character_desc: 角色描述（如 "温柔学姐"）；缺省按性别给稳定描述
+        :param style: chibi/realistic/anime
+        :return: {"ok","path","photo_id","character_desc","dedupe_ok",
+                  "existing_hashes","sd_alive"}
+        """
+        # 延迟导入，避免无 Pillow 环境时 PortraitService 初始化受影响
+        from services.portrait_generator import PortraitGenerator, dedupe_portrait
+
+        # 角色描述缺省 -> 按性别稳定选取（女->温柔学姐 / 男->阳光学长）
+        if not character_desc:
+            person = self.db.fetch_one(
+                "SELECT gender FROM persons WHERE id=:id", {"id": person_id})
+            gender = _normalize_gender(person.get("gender") if person else None)
+            character_desc = "温柔学姐" if gender == "female" else "阳光学长"
+
+        gen = PortraitGenerator()
+        sd_alive = bool(gen._sd_alive())
+        path = gen.generate_portrait(character_desc, style)
+        if not path or not os.path.isfile(path):
+            return {"ok": False, "error": "立绘生成失败",
+                    "character_desc": character_desc, "sd_alive": sd_alive}
+
+        # 撞脸检测：与该人物已有 ai_generated 图比对感知哈希
+        existing_rows = self.get_photos(person_id, "ai_generated")
+        existing_hashes = []
+        for r in existing_rows:
+            h = gen.hash_of(r.get("path", ""))
+            if h:
+                existing_hashes.append(h)
+        new_hash = gen.hash_of(path)
+        dedupe_ok = dedupe_portrait(new_hash, existing_hashes) if new_hash else True
+
+        abs_path = os.path.abspath(path)
+        photo_id = self._insert(
+            "INSERT INTO person_photos (person_id, path, type) "
+            "VALUES (:person_id, :path, :type)",
+            {"person_id": person_id, "path": abs_path, "type": "ai_generated"},
+        )
+        self.db.execute(
+            "UPDATE persons SET portrait_path=:path, updated_at=datetime('now') "
+            "WHERE id=:pid",
+            {"path": abs_path, "pid": person_id},
+        )
+        logger.info(
+            "AI立绘生成: person=%s desc=%s sd=%s photo_id=%d dedupe_ok=%s",
+            person_id, character_desc, sd_alive, photo_id, dedupe_ok,
+        )
+        return {
+            "ok": True,
+            "path": abs_path,
+            "photo_id": photo_id,
+            "character_desc": character_desc,
+            "dedupe_ok": dedupe_ok,
+            "new_hash": new_hash,
+            "existing_hashes": existing_hashes,
+            "sd_alive": sd_alive,
+            "via": "sd" if sd_alive else "pil_procedural",
+        }
+
+    # ------------------------------------------------------------------ #
     # 配置读取
     # ------------------------------------------------------------------ #
     def get_portrait_config(self, person_id: str) -> dict:

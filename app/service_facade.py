@@ -2828,6 +2828,109 @@ class ServiceFacade:
         except Exception as e:
             logger.debug("timeline接线失败: %s", e)
         try:
+            # G7d 接线：character_file_renderer 角色档案渲染
+            # 喂真实生产数据：analysis result + current_affection + relationship_stage + chat_messages + strategy_history
+            import json as _cf_json
+            import os as _cf_os
+            from services.character_file_renderer import render_character_file
+            _cf_pid = person_id or self._get_active_person_id()
+            if _cf_pid and self._db:
+                # 关系阶段：persons.relationship_stage 数字 -> 中文（affection_engine: <60有好感/<70暧昧/<80热恋）
+                _STAGE_MAP = {1: "初识", 2: "初识", 3: "初识", 4: "初识", 5: "初识",
+                              6: "暧昧", 7: "热恋", 8: "稳定", 9: "矛盾", 10: "倦怠"}
+                _p = self._db.fetch_one(
+                    "SELECT relationship_stage, nickname FROM persons WHERE id=:id",
+                    {"id": _cf_pid}) or {}
+                try:
+                    _stage_num = int(_p.get("relationship_stage") or 0)
+                except (TypeError, ValueError):
+                    _stage_num = 0
+                _stage = _STAGE_MAP.get(_stage_num, "暧昧")
+                # 好感度：current_affection.scores_json 16 维均值（0-100）
+                _aff = 50
+                _ca = self._db.fetch_one(
+                    "SELECT scores_json FROM current_affection WHERE person_id=:pid",
+                    {"pid": _cf_pid})
+                if _ca and _ca.get("scores_json"):
+                    try:
+                        _sc = _cf_json.loads(_ca["scores_json"])
+                        _vals = [float(v) for v in _sc.values()
+                                 if isinstance(v, (int, float))]
+                        _aff = round(sum(_vals) / len(_vals)) if _vals else 50
+                    except Exception:
+                        _aff = 50
+                # 情绪趋势：affection_snapshots（total_score 0-100 -> /10 映射到 0-10）
+                _series = []
+                for _r in (self._db.fetch_all(
+                        "SELECT date, total_score FROM affection_snapshots "
+                        "WHERE person_id=:pid ORDER BY date ASC LIMIT 20",
+                        {"pid": _cf_pid}) or []):
+                    try:
+                        _series.append({
+                            "date": str(_r.get("date", ""))[5:10],
+                            "score": round(float(_r.get("total_score") or 50) / 10, 1),
+                        })
+                    except Exception:
+                        pass
+                # 近期互动：chat_messages（跳过乱码/超长二进制消息）
+                _recents = []
+                for _r in (self._db.fetch_all(
+                        "SELECT direction, content, created_at FROM chat_messages "
+                        "WHERE person_id=:pid ORDER BY rowid DESC LIMIT 8",
+                        {"pid": _cf_pid}) or []):
+                    _c = str(_r.get("content") or "")
+                    if _c.startswith("b'") or len(_c) > 200:
+                        continue
+                    _recents.append({
+                        "direction": _r.get("direction", "received"),
+                        "content": _c,
+                        "time": _r.get("created_at", ""),
+                    })
+                _recents.reverse()
+                # 当前策略：strategy_history 最新一条
+                _strat = None
+                _sh = self._db.fetch_one(
+                    "SELECT attachment_type, conflict_style, recommended_strategies_json "
+                    "FROM strategy_history WHERE person_id=:pid ORDER BY id DESC LIMIT 1",
+                    {"pid": _cf_pid})
+                if _sh:
+                    try:
+                        _strats = _cf_json.loads(_sh.get("recommended_strategies_json") or "[]")
+                        _strat = {
+                            "name": _strats[0] if _strats else "维持",
+                            "start": "",
+                            "basis": f"{_sh.get('attachment_type', '')}/{_sh.get('conflict_style', '')}",
+                        }
+                    except Exception:
+                        _strat = {"name": "维持", "start": "",
+                                  "basis": str(_sh.get("attachment_type", ""))}
+                _profile = {
+                    "relationship_stage": {"stage": _stage},
+                    "affection_adjustment": {"score": _aff},
+                    "emotion_pattern": {"stability": "中等"},
+                    "risk_warning": {"risks": []},
+                    "summary": (result.get("summary")
+                                or (result.get("digital_twin", {}) or {}).get("portrait_plain", "")
+                                or "")[:300],
+                    "message_count": len(_recents),
+                }
+                _html = render_character_file(
+                    _profile, emotion_series=_series, recent_messages=_recents,
+                    strategy=_strat, affection=_aff)
+                # 写盘供档案页/QWebEngine 加载：data/character_files/{pid}.html
+                _out_dir = _cf_os.path.join(
+                    _cf_os.path.dirname(_cf_os.path.dirname(_cf_os.path.abspath(__file__))),
+                    "data", "character_files")
+                _cf_os.makedirs(_out_dir, exist_ok=True)
+                _out_path = _cf_os.path.join(_out_dir, f"{_cf_pid}.html")
+                with open(_out_path, "w", encoding="utf-8") as _f:
+                    _f.write(_html)
+                result["character_file_html"] = _html
+                result["character_file_path"] = _out_path
+                result["character_file_stage"] = _stage
+        except Exception as e:
+            logger.debug("character_file渲染接线失败: %s", e)
+        try:
             # 16 用户成长四维
             from services.batch6_growth import UserGrowth
             result["user_growth"] = UserGrowth().dims
@@ -5604,6 +5707,22 @@ class ServiceFacade:
             return {"ok": True, "data": frames}
         except Exception as e:
             logger.exception("list_available_frames 失败")
+            return {"ok": False, "error": str(e)}
+
+    def generate_ai_portrait(self, person_id: str, character_desc: str = None) -> dict:
+        """AI 立绘生成（G7d 接线 portrait_generator）。
+
+        无 ComfyUI/SD 时走 PIL 程序化兜底，始终可出图；生成结果写入 person_photos
+        并更新 persons.portrait_path。档案页/设置「生成头像」按钮调用本接口。
+        """
+        try:
+            if not self._portrait:
+                return {"ok": False, "error": "画像服务未初始化"}
+            pid = person_id or self._get_active_person_id() or ""
+            out = self._portrait.ai_generate_portrait(pid, character_desc)
+            return {"ok": bool(out.get("ok")), "data": out}
+        except Exception as e:
+            logger.exception("generate_ai_portrait 失败")
             return {"ok": False, "error": str(e)}
 
     # ================================================================== #

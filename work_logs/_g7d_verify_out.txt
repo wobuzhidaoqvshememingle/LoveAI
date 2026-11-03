@@ -1,0 +1,23 @@
+=== G7d post hashes ===
+POST services/affection_engine.py: 5D40ED6B97B0FA6A75515EFA03E7F45583AE04C02F6247C3AE45895F52914F79  pre=True suf=True  MATCH=True
+POST services/free_model_router.py: E8C83A3FC12B2D356D818A0EAF4CF94733EA34BB773E040DF392099A99391215  pre=True suf=True  MATCH=True
+POST services/boost_glide_planner.py: 70BAADFA2D7518EFCCA0FAB5692717519F660CA916E7F273135A35B10378F3A2  pre=True suf=-  MATCH=True
+POST data/config.json: 053E7BDBB588C7111EB65AB40265D9F466FF1F45731861B9D294681866B90423  pre=True suf=-  MATCH=True
+
+=== DB mode=ro ===
+integrity= ok
+chat_messages= 24489
+danju= 11608
+danju_total= 67.8
+loyalty= 28
+
+=== frozen: wechat_*.py count + mtime ===
+wechat_*.py count= 17
+wechat modified after 11:00 today: []
+knowledge/ exists= True
+boost_glide_planner mtime= 2026-11-03 11:11:07.523178
+
+=== key blackbox ===
+config.json: contains sk-or-v1-= False
+data/config.json: contains sk-or-v1-= False
+data/secrets/openrouter.key exists= True

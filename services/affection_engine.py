@@ -408,6 +408,15 @@ class AffectionEngine:
             )
         except Exception as e:  # noqa: BLE001
             logger.debug("stage_log 唯一索引创建失败（可能有重复行）: %s", e)
+        # R7-G7d-N4：派生档位审计快照（bonus 跨档 / health_offset 跳变 → affection_events 对账）。
+        try:
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS affection_derived_snapshot ("
+                " person_id TEXT PRIMARY KEY,"
+                " bonus REAL, health_offset REAL, total REAL, updated_at TEXT)"
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.debug("派生审计快照表创建失败（审计将降级为不写）: %s", e)
         # R3.3-81：分析→delta 推理层（替代旧"关键词→固定delta"机械打分）。
         # 懒加载导入，失败不影响引擎启动（退化为空报告=无变化）。
         self._reasoner = None
@@ -511,7 +520,52 @@ class AffectionEngine:
         health = scores.get(self.HEALTH_KEY)
         if health is None:
             health = self._read_stored_health(person_id)
-        return round(self._clamp_value(base + bonus + self.health_offset(health)), 1)
+        hoff = self.health_offset(health)
+        total = round(self._clamp_value(base + bonus + hoff), 1)
+        # R7-G7d-N4：纯审计追加（不改数值）。bonus 跨档 或 |health_offset| 跳变 ≥5 时，
+        # 写 affection_events（dim=__derived__）让 total_before/after 可对账。
+        try:
+            self._audit_derived(person_id, bonus, hoff, total)
+        except Exception as e:  # noqa: BLE001
+            logger.debug("派生审计追加失败（忽略，不影响总分）: %s", e)
+        return total
+
+    # R7-G7d-N4：health_offset 跳变触发阈值
+    R7N4_HEALTH_JUMP: float = 5.0
+
+    def _audit_derived(self, person_id: str, bonus: float, hoff: float, total_after: float) -> None:
+        """bonus 跨档 / health_offset 跳变时补写 affection_events 审计行。
+
+        纯追加、不改 get_total 数值；稳态（无变化）不写不 upsert，避免读路径刷屏。
+        字段对齐既有 recalc 审计行（person_id/dim/delta/reason/total_before/after/event_type）。
+        """
+        old = self.db.fetch_one(
+            "SELECT bonus, health_offset, total FROM affection_derived_snapshot WHERE person_id=:pid",
+            {"pid": person_id},
+        )
+        if not old:
+            # 首次只建快照，不补发历史审计
+            self._upsert_derived_snapshot(person_id, bonus, hoff, total_after)
+            return
+        tier_changed = abs(float(old["bonus"]) - bonus) > 1e-9
+        hoff_changed = abs(float(old["health_offset"]) - hoff) >= self.R7N4_HEALTH_JUMP
+        if not (tier_changed or hoff_changed):
+            return
+        et = "tier_bonus" if tier_changed else "health_shift"
+        delta = round(total_after - float(old["total"]), 2)
+        reason = (f"派生档位变化: bonus {old['bonus']}->{bonus}, "
+                  f"health_offset {old['health_offset']}->{hoff}")
+        self._log_event(person_id, "__derived__", delta, reason,
+                        float(old["total"]), total_after, event_type=et)
+        self._upsert_derived_snapshot(person_id, bonus, hoff, total_after)
+
+    def _upsert_derived_snapshot(self, person_id: str, bonus: float, hoff: float, total: float) -> None:
+        self.db.execute(
+            "INSERT INTO affection_derived_snapshot (person_id, bonus, health_offset, total, updated_at) "
+            "VALUES (:pid, :b, :h, :t, datetime('now')) "
+            "ON CONFLICT(person_id) DO UPDATE SET bonus=:b, health_offset=:h, total=:t, updated_at=datetime('now')",
+            {"pid": person_id, "b": round(bonus, 2), "h": round(hoff, 4), "t": round(total, 1)},
+        )
 
     # ------------------------------------------------------------------ #
     # R3.3-84 关系健康度（health）：Gottman 正负比 + 四骑士 → 总分有界偏移
@@ -1299,47 +1353,53 @@ class AffectionEngine:
             return signals, offsets
 
         recv = [m for m in messages if m.get("direction") == "received"]
-        n = max(1, len(recv))
+        # R7-G7d：非文本（图片/语音/表情/链接/系统）是有效信号，不当垃圾稀释文本指标。
+        # 文本派生比率（B1/B2/B4/B5/B10/B13）按"纯文本 received"分母；
+        # 非文本单独分类计数落 r7d_*（扩展键，不喂 get_total）。
+        recv_text = [m for m in recv
+                     if self._r7d_classify_type(m.get("msg_type"), m.get("content")) == "text"]
+        n = max(1, len(recv_text))   # 文本指标分母 = 纯文本条数（非文本不再稀释）
+        n_all = max(1, len(recv))     # 全量分母（夜间等跨类型指标用）
 
         def _has(t, kws):
             return any(k in t for k in kws)
 
-        # B1 探索提问率（指向"你"的疑问句占比）
-        b1 = sum(1 for m in recv
+        # B1 探索提问率（指向"你"的疑问句占比）—— 仅文本
+        b1 = sum(1 for m in recv_text
                  if "你" in (m.get("content") or "") and _has(m.get("content") or "", self._B_QUESTION_MARK))
         b1_rate = b1 / n
-        # B3 反问/抛新话题率（疑问句占比）
-        b3 = sum(1 for m in recv if _has(m.get("content") or "", self._B_QUESTION_MARK))
+        # B3 反问/抛新话题率（疑问句占比）—— 仅文本
+        b3 = sum(1 for m in recv_text if _has(m.get("content") or "", self._B_QUESTION_MARK))
         b3_rate = b3 / n
-        # B2 敷衍短冷 vs 认真接话
-        b2_cold = sum(1 for m in recv
+        # B2 敷衍短冷 vs 认真接话 —— 仅文本（图片二进制串不再误判为 >15 字接话）
+        b2_cold = sum(1 for m in recv_text
                       if len((m.get("content") or "").strip()) <= 3
                       and (m.get("content") or "").strip() in ("嗯", "哦", "哦哦", "呵呵", "。。。", "好"))
-        b2_sub = sum(1 for m in recv if len(m.get("content") or "") > 15)
+        b2_sub = sum(1 for m in recv_text if len(m.get("content") or "") > 15)
         sub_rate = b2_sub / n
-        # B4 自我披露率（暴露性）
-        b4 = sum(1 for m in recv if _has(m.get("content") or "", self._B_DISCLOSE))
+        # B4 自我披露率（暴露性）—— 仅文本
+        b4 = sum(1 for m in recv_text if _has(m.get("content") or "", self._B_DISCLOSE))
         b4_rate = b4 / n
-        # B5 单向倾诉（自我披露且不反问你 = 情绪垃圾桶）
-        b5 = sum(1 for m in recv
+        # B5 单向倾诉（自我披露且不反问你 = 情绪垃圾桶）—— 仅文本
+        b5 = sum(1 for m in recv_text
                  if _has(m.get("content") or "", self._B_DISCLOSE)
                  and not ("你" in (m.get("content") or "")
                           and _has(m.get("content") or "", self._B_QUESTION_MARK)))
         b5_rate = b5 / n
-        # B6 行动词频
-        b6 = sum(1 for m in recv if _has(m.get("content") or "", self._B_ACT))
-        # B9 专属昵称
-        b9 = sum(1 for m in recv if _has(m.get("content") or "", self._B_NICK))
-        # B10 无实质内容
-        b10 = sum(1 for m in recv if _has(m.get("content") or "", self._B_LOW_SUBSTANCE))
-        # B11 深夜互动 + 查岗
+        # B6 行动词频 —— 仅文本
+        b6 = sum(1 for m in recv_text if _has(m.get("content") or "", self._B_ACT))
+        # B9 专属昵称 —— 仅文本
+        b9 = sum(1 for m in recv_text if _has(m.get("content") or "", self._B_NICK))
+        # B10 无实质内容 —— 仅文本
+        b10 = sum(1 for m in recv_text if _has(m.get("content") or "", self._B_LOW_SUBSTANCE))
+        # B11 深夜互动 + 查岗 —— 夜间是跨类型指标，分母用全量 n_all
         b11_night = 0
         for m in recv:
             dt = self._parse_dt(m.get("created_at") or "")
             if dt is not None and (dt.hour >= 23 or dt.hour < 6):
                 b11_night += 1
-        night_rate = b11_night / n
-        b11_check = sum(1 for m in recv if _has(m.get("content") or "", self._B_CHECK))
+        night_rate = b11_night / n_all
+        b11_check = sum(1 for m in recv_text if _has(m.get("content") or "", self._B_CHECK))
         # B7 主动联系活跃天数（received 开启的会话按天去重）
         active_days = set()
         last_dt = None
@@ -1358,16 +1418,28 @@ class AffectionEngine:
             last_dt = dt
         span_days = max(1, len({m.get("created_at", "")[:10] for m in messages}))
         active_day_ratio = len(active_days) / span_days
-        # B13 行为一致性（前段 vs 后段：疑问率/接话率是否持续升温）
-        half = len(recv) // 2
-        r1, r2 = recv[:half], recv[half:]
+        # B13 行为一致性（前段 vs 后段：疑问率/接话率是否持续升温）—— 仅文本
+        half = len(recv_text) // 2
+        r1, r2 = recv_text[:half], recv_text[half:]
         q1 = (sum(1 for m in r1 if _has(m.get("content") or "", self._B_QUESTION_MARK)) / max(1, len(r1)))
         q2 = (sum(1 for m in r2 if _has(m.get("content") or "", self._B_QUESTION_MARK)) / max(1, len(r2)))
         s1 = (sum(1 for m in r1 if len(m.get("content") or "") > 15) / max(1, len(r1)))
         s2 = (sum(1 for m in r2 if len(m.get("content") or "") > 15) / max(1, len(r2)))
-        # LLM 维度关键词 fallback 信号记录（fail-soft，不计分）
-        b8 = sum(1 for m in recv if _has(m.get("content") or "", self._B_JEALOUSY))
-        b12 = sum(1 for m in recv if _has(m.get("content") or "", self._B_EXCLUSIVE))
+        # LLM 维度关键词 fallback 信号记录（fail-soft，不计分）—— 仅文本
+        b8 = sum(1 for m in recv_text if _has(m.get("content") or "", self._B_JEALOUSY))
+        b12 = sum(1 for m in recv_text if _has(m.get("content") or "", self._B_EXCLUSIVE))
+
+        # R7-G7d：非文本消息分类计数（有效信号，扩展键落 scores_json，不喂 get_total）
+        r7d = {"image": 0, "voice": 0, "video": 0, "emoji": 0,
+               "link": 0, "location": 0, "call": 0, "system": 0, "other": 0}
+        for m in recv:
+            _t = self._r7d_classify_type(m.get("msg_type"), m.get("content"))
+            if _t in r7d:
+                r7d[_t] += 1
+        # 她主动发来图片/语音/表情 = 非文本亲密投入（正向，有界小幅加权入 offsets）
+        nontext_intimate = r7d["emoji"] + r7d["image"] + r7d["voice"]
+        offsets["intimacy"] += min(2.0, nontext_intimate / 120.0)
+        offsets["chat_resonance"] += min(1.5, (r7d["image"] + r7d["voice"]) / 180.0)
 
         # --- 分数效应（走既有 18 维偏移，全部有界）---
         offsets["chat_resonance"] += max(-2.0, min(5.0, (b1_rate - 0.02) * 100))      # B1
@@ -1416,8 +1488,43 @@ class AffectionEngine:
             "r7b_b13_q_trend": round(q2 - q1, 3),
             "r7b_b8_jealousy": b8,   # LLM fallback，fail-soft
             "r7b_b12_exclusive": b12,  # LLM fallback，fail-soft
+            # R7-G7d：非文本信号（扩展键，不喂 get_total）
+            "r7d_image_recv": r7d["image"],
+            "r7d_voice_recv": r7d["voice"],
+            "r7d_video_recv": r7d["video"],
+            "r7d_emoji_recv": r7d["emoji"],
+            "r7d_link_recv": r7d["link"],
+            "r7d_system_recv": r7d["system"],
+            "r7d_nontext_recv": nontext_intimate + r7d["video"] + r7d["link"] + r7d["system"] + r7d["location"] + r7d["call"] + r7d["other"],
+            "r7d_text_recv": len(recv_text),
+            "r7d_imagevoice_ratio": round((r7d["image"] + r7d["voice"]) / n_all, 3),
+            "r7d_emoji_freq": round(r7d["emoji"] / n_all, 3),
         })
         return signals, offsets
+
+    @staticmethod
+    def _r7d_classify_type(msg_type, content) -> str:
+        """R7-G7d：微信 msg_type → 语义类型。非文本是有效信号，不当垃圾。"""
+        t = str(msg_type or "1").strip()
+        if t in ("1", "text", "", "0"):
+            return "text"
+        if t == "3":
+            return "image"
+        if t == "34":
+            return "voice"
+        if t == "43":
+            return "video"
+        if t == "47":
+            return "emoji"
+        if t == "48":
+            return "location"
+        if t == "50":
+            return "call"
+        if t == "10000":
+            return "system"
+        if t.startswith("49"):
+            return "link"
+        return "other"
 
     # R7-G7c：LLM 通道维度参数
     R7C_LLM_SAMPLE_LIMIT: int = 120

@@ -377,6 +377,71 @@ class BackgroundUpdater:
             except Exception as e:
                 logger.debug("[bg] task_engine.check_completion(%s) 批量失败: %s", person_id, e)
 
+        # ---- 9. 主动触达建议（G7d 接线：baseline_surprise + proactive_outreach）----
+        # 真实数据流：chat_messages 真消息 → extract_reply_lags → evaluate_reply_surprise
+        # → should_recommend_outreach（G1~G5 门控）→ 命中则 task_engine.add_custom_task。
+        # 纯降级：任何异常只记 debug，不阻断主流水线。
+        try:
+            from services.baseline_surprise import (
+                extract_reply_lags, evaluate_reply_surprise,
+            )
+            from services.proactive_outreach import should_recommend_outreach
+            from datetime import datetime as _dt
+
+            def _mget(m, k):
+                if isinstance(m, dict):
+                    return m.get(k)
+                try:
+                    return m[k]
+                except Exception:
+                    return None
+
+            seq_msgs = [
+                {"direction": _mget(m, "direction") or "received",
+                 "created_at": _mget(m, "created_at")}
+                for m in recent_msgs
+            ]
+            lags = extract_reply_lags(seq_msgs)
+            # 最后一条 sent 时间 → 距上次主动 / 当前等待分钟
+            last_sent = None
+            for m in sorted(seq_msgs, key=lambda x: str(x.get("created_at") or ""), reverse=True):
+                if str(m.get("direction", "")).lower() == "sent":
+                    last_sent = str(m.get("created_at") or "")
+                    break
+            now = _dt.now()
+            waiting_min = 0.0
+            hours_since_outreach = 999.0
+            if last_sent:
+                try:
+                    t0 = _dt.strptime(last_sent.replace("T", " ")[:16], "%Y-%m-%d %H:%M")
+                    waiting_min = max(0.0, (now - t0).total_seconds() / 60.0)
+                    hours_since_outreach = waiting_min / 60.0
+                except Exception:
+                    t0 = None
+            surprise = evaluate_reply_surprise(waiting_min, lags)
+            out["baseline_surprise"] = {
+                "available": surprise.get("available"),
+                "information_value": surprise.get("information_value"),
+                "n_lags": len(lags),
+            }
+            rec = should_recommend_outreach(
+                now_hour=now.hour,
+                hours_since_last_outreach=hours_since_outreach,
+                surprise=surprise,
+                north_star=None,
+                attachment="",
+                rng=0.9,  # 后台确定性偏放行（冷却/静默门仍拦截）
+            )
+            out["proactive_outreach"] = {"fire": rec.get("fire"), "reason": rec.get("reason")}
+            if rec.get("fire") and task_engine is not None:
+                t = task_engine.add_custom_task(
+                    person_id, rec.get("title") or "主动联系建议",
+                    source="proactive_outreach",
+                )
+                out["proactive_outreach_task"] = (t or {}).get("id") if t else None
+        except Exception as e:  # noqa: BLE001
+            logger.debug("[bg] proactive_outreach/baseline_surprise 接线失败（降级）: %s", e)
+
         return out
 
     # ------------------------------------------------------------------ #

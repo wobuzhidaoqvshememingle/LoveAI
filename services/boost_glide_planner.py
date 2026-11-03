@@ -46,6 +46,11 @@ from services.decision_contract import (
 
 __all__ = ["BoostGlidePlanner", "build_decision_context", "raw_to_task_cand", "compute_pma"]
 
+# R3.3-78 双轨：忠诚度（loyalty/听话程度）为反制线主指标。
+# decision_contract.OBJECTIVE_KEYS 七维冻结不含 loyalty，故此处仅作为"路线加权附加奖励项"
+# 参与 Q 值塑形，不改冻结 MORL 向量本身。reward_loyalty 与 reward_affection 按当前路线加权。
+OBJECTIVE_LOYALTY = "loyalty"
+
 
 # ------------------------------------------------------------------ #
 # 数值工具
@@ -119,6 +124,11 @@ class BoostGlidePlanner:
         self._arm_mean: dict[str, float] = {}
         self._arm_count: dict[str, int] = {}
         self._decide_t: int = 0
+        # R3.3-78 双轨：路线加权（反制线=忠诚主，引导线=好感主）。缺省=引导线旧行为。
+        self.route_weights = {
+            "counter": {"w_loyalty": 0.60, "w_affection": -0.15},
+            "guide":   {"w_loyalty": 0.05, "w_affection": 0.0},
+        }
 
     # ---- ALG-36：延迟信用分配（可运行骨架） ---- #
     def recent_trace(self, limit: int = 20) -> list[dict[str, Any]]:
@@ -295,6 +305,8 @@ class BoostGlidePlanner:
         chain_dur = sum(max(1, int(c.duration or 1)) for c in cands)
         horizon = max(int(ctx.horizon or 12), min(chain_dur, 40))
         weights = self._adaptive_weights(state)
+        # R3.3-78：当前路线（反制/引导），缺省引导线（旧行为）
+        route = str((ctx.extras or {}).get("route", "guide"))
         # 帕累托前沿（在可行候选的奖励向量上）
         pareto_map = self._pareto(cands, horizon)
 
@@ -343,6 +355,9 @@ class BoostGlidePlanner:
                 explore = self.ucb_c * math.sqrt(
                     math.log(max(2, self._decide_t)) / n_a)
                 q += explore
+
+            # R3.3-78：双轨路线加权——反制线忠诚主、引导线好感主（Q 塑形）
+            q += self._route_shaping(cand, route)
 
             # ALG-36 trace：记录该动作的解锁关系，供延迟信用归因
             self._credit_trace.append({
@@ -522,6 +537,19 @@ class BoostGlidePlanner:
     def _scalarize(self, reward: dict[str, float], weights: dict[str, float]) -> float:
         r = _safe_norm_vec(reward, OBJECTIVE_KEYS)
         return sum(weights.get(k, 0.0) * r[k] for k in OBJECTIVE_KEYS)
+
+    def _route_shaping(self, cand: TaskCandidate, route: str) -> float:
+        """R3.3-78：按当前路线区分 reward_affection 与 reward_loyalty 的加权附加项。
+
+        - 反制线(counter)：忠诚度(听话程度)为主指标 → reward_loyalty 正加权，
+          reward_affection 弱负加权（反制期不堆亲昵）。
+        - 引导线(guide，缺省旧行为)：好感为主，reward_loyalty 弱正加权（不堆好感）。
+        仅作用于 Q 值塑形，不改动冻结 OBJECTIVE_KEYS 七维标量化。
+        """
+        w = self.route_weights.get(route, self.route_weights["guide"])
+        aff = max(0.0, float(cand.reward.get(OBJECTIVE_AFFECTION, 0.0) or 0.0))
+        loy = max(0.0, float(cand.reward.get(OBJECTIVE_LOYALTY, 0.0) or 0.0))
+        return float(w["w_loyalty"]) * loy + float(w["w_affection"]) * aff
 
     def _pareto(self, cands: list[TaskCandidate], horizon: int) -> dict[str, dict[str, Any]]:
         """在可行候选的奖励向量上求非支配前沿（最大化所有目标）。"""
@@ -704,6 +732,13 @@ def raw_to_task_cand(raw: dict[str, Any], idx: int = 0,
                                                   OBJECTIVE_TRUST: 0.10}))
     # 归一化到 OBJECTIVE_KEYS
     reward = {k: float(reward.get(k, 0.0)) for k in OBJECTIVE_KEYS}
+    # R3.3-78：保留反制线任务携带的 reward_loyalty（非冻结七维，仅作路线加权附加项）
+    _raw_reward = raw.get("reward") if isinstance(raw.get("reward"), dict) else {}
+    try:
+        reward[OBJECTIVE_LOYALTY] = float(
+            _raw_reward.get(OBJECTIVE_LOYALTY, raw.get(OBJECTIVE_LOYALTY, 0.0)) or 0.0)
+    except (TypeError, ValueError):
+        reward[OBJECTIVE_LOYALTY] = 0.0
     difficulty = str(raw.get("difficulty", "普通"))
     success_prob = _DIFFICULTY_P.get(difficulty, 0.70)
     duration = _DIFFICULTY_DUR.get(difficulty, 2)
@@ -836,11 +871,14 @@ def build_decision_context(person_id: str,
                            direction: str = "维稳",
                            horizon: int = 12,
                            now_index: int = 0,
-                           persona: Optional[dict] = None) -> DecisionContext:
+                           persona: Optional[dict] = None,
+                           route: str = "guide") -> DecisionContext:
     """task_engine 调用：原始任务 + 引擎数据 → DecisionContext。
 
     persona（ALG-22 心理适配）：映射为 ctx.extras 的 self_profile/other_profile；
     缺失或异常时回退中性默认，不影响推荐主流程。
+    route（R3.3-78 双轨）："counter"=反制线（忠诚主）/ "guide"=引导线（好感主，缺省），
+    透传到 ctx.extras，供规划器按路线加权 reward_loyalty/reward_affection。
     """
     P, M, A, aff_total, hist = compute_pma(person_id, affection, compass_result, stage)
     cands = [raw_to_task_cand(raw, i, direction) for i, raw in enumerate(raw_candidates or [])]
@@ -850,5 +888,6 @@ def build_decision_context(person_id: str,
         history_totals=hist,
     )
     profiles = _persona_to_profiles(persona)
+    profiles["route"] = str(route)
     return DecisionContext(person_id=person_id, state=state, candidates=cands,
                            horizon=horizon, now_index=now_index, extras=profiles)

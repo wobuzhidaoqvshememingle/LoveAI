@@ -201,10 +201,12 @@ def compute_hardcoded_metrics(messages: list[dict]) -> dict:
         ts_raw = (msg.get("ts") or "") if isinstance(msg, dict) else ""
         is_from_user = bool(msg.get("is_from_user", False)) if isinstance(msg, dict) else False
         msg_type = (msg.get("msg_type") or "text") if isinstance(msg, dict) else "text"
+        ann_category = (msg.get("ann_category") or "") if isinstance(msg, dict) else ""
+        ann_text = (msg.get("ann_text") or "") if isinstance(msg, dict) else ""
         dt = _parse_dt(ts_raw) if isinstance(ts_raw, str) else None
         parsed.append({
             "content": content, "dt": dt, "is_from_user": is_from_user,
-            "msg_type": msg_type,
+            "msg_type": msg_type, "ann_category": ann_category, "ann_text": ann_text,
         })
 
     total = len(parsed)
@@ -307,6 +309,21 @@ def compute_hardcoded_metrics(messages: list[dict]) -> dict:
         if p["msg_type"] in ("image", "voice", "video", "sticker", "animation", "emoji")
     )
     m["image_voice_ratio"] = nontext / total if total else 0.0
+
+    # ---- R7-G7d-v4：非文本真实注解维度（来自 nontext_annotations）----
+    # 为你花钱（红包/转账）：她(received)发给你的 = 正向行为投入；我发她收=观察索取。
+    _COST_CATS = ("红包", "转账")
+    her_cost = sum(1 for p in their_msgs if p["ann_category"] in _COST_CATS)
+    my_cost = sum(1 for p in my_msgs if p["ann_category"] in _COST_CATS)
+    m["her_cost_send_count"] = her_cost
+    m["my_cost_send_count"] = my_cost
+    # 花钱 reciprocation：她回礼占比；只我发她收(<0.3) = 单向索取/赎买反信号
+    tot_cost = her_cost + my_cost
+    m["cost_reciprocation_ratio"] = (her_cost / tot_cost) if tot_cost else 1.0
+    m["unidirectional_cost_flag"] = 1 if (my_cost > 0 and her_cost == 0) else 0
+    # 通话（语音）行为投入 + 引用回复对话质量
+    m["voice_call_count"] = sum(1 for p in their_msgs if p["ann_category"] == "语音")
+    m["quote_reply_count"] = sum(1 for p in their_msgs if p["ann_category"] == "引用回复")
 
     # ---- night_active_ratio：23:00-06:00 消息占比 ----
     night = 0
@@ -477,11 +494,24 @@ class AffectionEngineV4:
     # DB 读取
     # ------------------------------------------------------------------ #
     def _fetch_messages(self, person_id: str) -> list[dict]:
-        rows = self.db.fetch_all(
-            "SELECT direction, content, msg_type, created_at FROM chat_messages "
-            "WHERE person_id=:pid ORDER BY id ASC",
-            {"pid": person_id},
-        )
+        # R7-G7d-v4：LEFT JOIN nontext_annotations，把非文本（红包/转账/语音/引用/位置/分享卡片）
+        # 的真实注解（category/text_content）带到每条消息，不再是 [占位符] 被丢。
+        # fail-soft：注解表不存在（老库/测试库）时退回纯 chat_messages 查询，不抛栈。
+        try:
+            rows = self.db.fetch_all(
+                "SELECT cm.id AS _id, cm.direction, cm.content, cm.msg_type, cm.created_at, "
+                "       na.category AS ann_category, na.text_content AS ann_text "
+                "FROM chat_messages cm "
+                "LEFT JOIN nontext_annotations na ON na.chat_message_id = cm.id "
+                "WHERE cm.person_id=:pid ORDER BY cm.id ASC",
+                {"pid": person_id},
+            )
+        except Exception:
+            rows = self.db.fetch_all(
+                "SELECT direction, content, msg_type, created_at FROM chat_messages "
+                "WHERE person_id=:pid ORDER BY id ASC",
+                {"pid": person_id},
+            )
         out: list[dict] = []
         for r in rows or []:
             out.append({
@@ -489,6 +519,8 @@ class AffectionEngineV4:
                 "msg_type": r.get("msg_type") or "text",
                 "ts": r.get("created_at") or "",
                 "is_from_user": (r.get("direction") == "sent"),
+                "ann_category": r.get("ann_category") or "",
+                "ann_text": r.get("ann_text") or "",
             })
         return out
 
@@ -515,6 +547,11 @@ class AffectionEngineV4:
         behav += min(15.0, float(m.get("cost_care_mention", 0)) * 3)
         behav += min(10.0, float(m.get("msg_length_avg_chars", 0)) * 0.3)
         behav -= min(20.0, float(m.get("boundary_violation_count", 0)) * 6)
+        # R7-G7d-v4：非文本真实花钱/通话/引用（行为投入，有界）
+        behav += min(8.0, float(m.get("her_cost_send_count", 0)) * 2.0)      # 她为你花钱
+        behav += min(5.0, float(m.get("voice_call_count", 0)) * 1.5)       # 语音通话
+        behav += min(4.0, float(m.get("quote_reply_count", 0)) * 1.0)     # 引用回复对话质量
+        behav -= min(8.0, float(m.get("unidirectional_cost_flag", 0)) * 6.0)  # 单向索取反信号
 
         psych = 50.0
         psych += float(m.get("pos_msg_ratio", 0.3)) * 40

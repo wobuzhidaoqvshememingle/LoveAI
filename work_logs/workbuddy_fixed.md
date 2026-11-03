@@ -269,3 +269,41 @@
 - 探活复核（只读重跑）：**overall=ok**（5 ok/2 degraded/0 fail；l3_api_key=degraded 不在核心集）
 - 功能源码：pet_launcher:194 _list_dev_electron_pids 绝对路径 powershell.exe；startup_probe:35 _CORE_ITEMS={ollama,sqlite_db}；application:687/716 llm_gateway 注入在位
 - 证据：acceptance_evidence_20261103_g7c.md；fix md：fix_20261103_g7c_pet_probe.md / fix_20261103_g7c_affection_llm.md
+
+## G7d 拍板轮（2026-11-03，用户四项拍板）已修
+
+| # | 条目 | 状态 | 修复要点 |
+|---|------|------|----------|
+| 1 | 非文本消息独立信号维度（用户：一条不许删） | ✅ 已修 | 核查确认 v3 _b_signals 文本比率分母含非文本（稀释+图片二进制>15字误计"认真接话"）；改文本派生指标（B1/B2/B4/B5/B6/B9/B10/B13）只用纯文本分母 + _r7d_classify_type（兼容 "1"/"text"/空）分类计数 r7d_* 扩展键（image157/voice65/emoji91/video8/system87/text3680，不喂 get_total）+ 非文本有界加权（intimacy +min(2,表情/图/声÷120)、chat_resonance +min(1.5,(图+声)÷180)）；副本蛋卷 67.8→67.9（Δ+0.1）±2 内；v4 只读核查已有独立 emoji_freq/image_voice_ratio 无同类稀释（登记交接未碰）；DB 1,755 条全保留、11,608 基线不动；affection 83 passed（+4） |
+| 2 | 删除工程内历史 .bak（前置=git 链完整） | ✅ 已执行 | v4 commit e8d1f7e+tag fix_20261103_v4、G7c commit 573d157+tag fix_20261103_g7c、工作树干净后执行；删 **333 个 .bak、释放 1,438,110,854 B（1371.5 MB）、0 错误**；删除前经 .git/index 逐个校验 0 个被跟踪（全 gitignored）；删后复扫残留 0、git status 无污染、活库 data\loveai.db 完好（-wal/-shm 未碰）；清单 work_logs\deleted_baks_20261103_g7d.md（333 行明细）；保留 backups\、_archived_baks\、scripts\*.bak_20261103_r7_scripts×10（R7 现场保险） |
+| 3 | OpenRouter key 黑箱化（不吊销） | ✅ 已修 | 明文唯一落点 data\config.json:62 llm.free.openrouter_key → 引用 "@data/secrets/openrouter.key"（真 key 存 gitignored 的 data\secrets\openrouter.key）；free_model_router.py 新增 _resolve_key_ref() 统一解析 env:/@file/字面量三形态，文件缺失 fail-soft 空串降级本地 Ollama/pollinations 不崩；端到端：真实 config 构造 16 个 openrouter 候选均带 key_tail4=2923；明文扫描根+data config 零残留；.gitignore 覆盖（data/:34、*.key:83、secrets.*:82、config.json:144）；free_model_router 测试 36 passed；登记遗留：nvidia_key 未走 _resolve_key_ref |
+| 4 | boost_glide_planner.py 解冻 + R3.3-78（用户拍板唯一例外） | ✅ 已修 | R3.3-78 验收点3：奖励信号区分 reward_affection/reward_loyalty 按路线加权（反制线主指标=忠诚度、引导线主指标=好感度）；新增 OBJECTIVE_LOYALTY 常量 + __init__ route_weights（counter w_loy=0.60/w_aff=-0.15、guide w_loy=0.05/w_aff=0.0）+ _route_shaping(cand,route) + _score_all 从 ctx.extras["route"]（缺省 guide）读路线加塑形项 + raw_to_task_cand 保留 reward_loyalty + build_decision_context 可选 route 透传（向后兼容）；decision_contract 未动；功能回归：guide→top1=好感任务、counter→top1=忠诚任务排序翻转；boost/glide/planner/decision 40 passed；SHA256 55D1235C→70BAADFA |
+- 备份：engine .bak_20261103_g7d（BA89→5D40）、planner .bak_20261103_g7d_unfreeze（55D12→70BAADFA）、free_model_router 改前 9D873204（编辑前捕获）；**全局 .bak 已按拍板2 删除，哈希以 fix md 改前记录值为准**
+- 铁律：冻结区其余未碰（knowledge\、wechat_*.py×17）；v4 三件套未碰（已由 v4 会话 commit e8d1f7e）；生产库 current_affection=67.8 未动
+- 证据：fix_20261103_g7d_nontext_signals.md / deleted_baks_20261103_g7d.md / fix_20261103_g7d_key_blackbox.md / fix_20261103_g7d_boost_glide.md
+
+## G7d 追加批（2026-11-03，N1-N5 核实补漏 + 语音断链 + 孤岛接线 20 模块过筛）已修
+
+| # | 条目 | 状态 | 修复要点（含用户可复跑命令/真实证据） |
+|---|------|------|----------|
+| N1 | 双阶段体系漂移 | ✅ 已具备 | llm_gateway:280-281 注入=STAGE_NAMES_V10 权威 10 级映射，无 5 级残留；legacy get_stage 已标不注入；蛋卷 DB stage=6（G7b recalc 后）注入="暧昧中"忠实反映权威库（验证：persons.relationship_stage 查询=6） |
+| N2 | settings monitor 默认 | ✅ 已具备 | settings_dialog.py:694 monitor_enabled 默认 False（R7 G2 已改，行号下移核实），三处口径一致 |
+| N5 | 随机 bump 死代码 | ✅ 已修 | 删除 stale 重复 record_interaction stub（docstring 与现状不符），只留真方法；reload 保 DB 权威（R6 红线）未动；game_system 40 passed；SHA 6B3DDD21→841C8836→C27A88… |
+| N3 | scripts 硬编码路径 | ✅ 已修 | 补漏 2 个 ps1（cybergf_watchdog 4 处/morning_verify 1 处）→ $PSScriptRoot 派生；复扫 clean、ParseFile OK；10 py + 2 ps1 共 12 脚本统一 |
+| N4 | get_total_with_bonus 审计 | ✅ 已修 | 新增 _audit_derived()：跨档→tier_bonus、\|health_offset 跳变\|≥5→health_shift，affection_derived_snapshot 幂等快照表+_log_event 审计行（dim=__derived__，total_before/after 可对账）；87 passed（+4）；数值不变 67.9 |
+| 断链2 | 语音转写真跑通（用户死命令） | ✅ 已修 | 根因：微信4.x 语音不在 .dat，在解密库 media_0.db VoiceInfo.voice_data（#!SILK_V3），旧 resolve_media 只查图片索引恒 None；装 pysilk 解码 SILK→PCM→faster-whisper；**蛋卷 83 条语音：blob 命中 62、真出 ASR 文本 60 条**（如「我愛你媽媽」[平静]），21 条 blob 微信端已清理如实报缺；写回 nontext_annotations source='asr'；一键复跑脚本 _g7d_backfill.py 幂等 |
+| 断链1 | persona_analyzer LEFT JOIN | ✅ 已修 | _join_nontext_annotations() 把转账/红包/引用/通话/位置/语音转写纳入画像语料（2000 条中 361 条非文本垃圾替换） |
+| 孤岛1 | voice_emotion 语气接线 | ✅ 已修（历史假报·本轮重接） | grep 取证：VoiceEmotionService 此前生产零调用仅测试；本轮 nontext_processing.py:289 真实实例化，语气标签写 label（「我愛你媽媽」[平静]）；降级 degraded 不崩 |
+| 孤岛2 | emotion_analyzer merge_emotion_hint | ⏳ 未完成（诚实标注） | 本轮未改 emotion_analyzer（避免影响好感度主链），已登记 |
+| 孤岛3 | 图片 OCR 死分支 | ⏳ 未完成（诚实标注） | 实测图片 XML md5≠.dat 文件名，须重建媒体索引，本轮未做，已登记 |
+| 批次1 | psych_catalog/attribution_registry/model_race/realtime_feedback/tts_emotion + hf_ssh deprecated | ✅ 已修 | 全接 analysis_orchestrator/llm_gateway（psych_theory 命中 4 条、attribution_registry.db 落 2 行、chat_race 开关默认关、实时反馈卡、战术→语气映射）；tts_emotion 真 mp3 卡外部（需 edge-tts+联网，离线 ok=False 不抛错）；hf_ssh_channel docstring 标 @deprecated（exit=255 不可达） |
+| 批次2 | level_clearing/baseline_surprise/proactive_outreach | ✅ 已修 | game_system.get_level_status（蛋卷 67.8→level 未婚夫妻 level_idx=7）+ background_scheduler 第9步（蛋卷沉默 20.8 天→surprise_z=538→information_value=high→真实落 tasks 表 custom:proactive_outreach） |
+| 批次3 | character_file_renderer/portrait_generator | ✅ 已修 | service_facade _wire_batch3 注入（蛋卷档案 HTML 8029 字节含真实消息「对自家老婆好一点」）+ PortraitService.ai_generate_portrait（PIL 兜底出图、撞脸检测、person_photos 真实落 2 行）；SD 生图卡点登记 |
+- 卡外部登记：digital_human/realtime_digital_human（需 GPU+外置 SadTalker/Wav2Lip）、wechat_login_window_monitor（需微信登录窗口事件）、tts_emotion 真 mp3（需 edge-tts+联网）、portrait SD（需用户自起端点）
+- 交付证据格式（用户硬规矩）：每项附验证命令原文+真实输出+蛋卷真实数据片段+用户可复跑命令，见各 fix md
+- 验收规矩（用户新规）：单测绿不算完成，蛋卷真实数据端到端跑通才算
+- 证据：survey_20261103_g7d_orphans.md（20 模块四类分布：3 已接线纠正/13 要接/3 卡外部/1 deprecated）；fix_20261103_g7d_voice_asr.md / _orphans_batch1/2/3.md / _n1_n5.md / _n3_scripts.md / _n4_audit.md / _v4_nontext_dims.md
+
+## G7d 最终验证轮结论（2026-11-03）
+
+## G7d 验证轮结论（2026-11-03）

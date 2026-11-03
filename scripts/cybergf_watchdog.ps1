@@ -1,7 +1,10 @@
 # cybergf watchdog: restart batch script if it dies
-$python = "F:\LoveAI_Portable\ComfyUI\venv\Scripts\python.exe"
-$script = "F:\LoveAI_Portable\LoveAI-v2\scripts\cybergf_sd_batch_gen.py"
-$logDir = "F:\LoveAI_Portable\LoveAI-v2\scripts\logs"
+# 从脚本位置推导，不再写死盘符（与 R7 路径统一同口径）
+$proj = Split-Path $PSScriptRoot -Parent          # LoveAI-v2（scripts 的上一级）
+$portable = Split-Path $proj -Parent              # LoveAI_Portable（LoveAI-v2 的上一级）
+$python = Join-Path $portable "ComfyUI\venv\Scripts\python.exe"
+$script = Join-Path $PSScriptRoot "cybergf_sd_batch_gen.py"
+$logDir = Join-Path $PSScriptRoot "logs"
 $watchdogLog = Join-Path $logDir "watchdog.log"
 
 function Log($msg) {
@@ -34,7 +37,7 @@ while ($true) {
             ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
         Start-Sleep -Seconds 5
         # Restart ComfyUI
-        Start-Process -FilePath $python -ArgumentList "main.py --lowvram --port 8188" -WorkingDirectory "F:\LoveAI_Portable\ComfyUI" -WindowStyle Hidden
+        Start-Process -FilePath $python -ArgumentList "main.py --lowvram --port 8188" -WorkingDirectory (Join-Path $portable "ComfyUI") -WindowStyle Hidden
         Log "ComfyUI restarted, waiting 120s..."
         Start-Sleep -Seconds 120
     }
