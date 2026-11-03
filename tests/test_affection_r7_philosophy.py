@@ -226,5 +226,84 @@ class TestR7B1B15Signals(unittest.TestCase):
         self.assertNotEqual(sig["quadrant"], "short_term")
 
 
+class _FakeGateway:
+    """测试用假 LLM 通道：按脚本返回文本。"""
+    def __init__(self, reply=None, raises=None):
+        self.reply = reply; self.raises = raises; self.calls = 0
+
+    def chat(self, system_prompt, user_prompt, **kw):
+        self.calls += 1
+        if self.raises:
+            raise self.raises
+        return self.reply
+
+
+class TestR7CLlmLayers(unittest.TestCase):
+    """G7c：B8/B12/B14/B15 LLM 通道加权（fail-soft）。"""
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix="loveai_r7c_")
+        self.db = Database(os.path.join(self.tmpdir, "t.db"))
+        self.db.init_tables()
+
+    def tearDown(self):
+        try:
+            self.db.engine.dispose()
+        except Exception:
+            pass
+        shutil.rmtree(self.tmpdir, ignore_errors=True)
+
+    def _msgs(self, n=30):
+        base = datetime(2026, 1, 1)
+        out = []
+        for i in range(n):
+            t = base + timedelta(hours=i)
+            out.append({"direction": "received", "content": "你在干嘛呀", "msg_type": "text",
+                        "created_at": t.strftime("%Y-%m-%d %H:%M:%S")})
+        return out
+
+    def test_no_gateway_degrades_no_score(self):
+        """无 LLM 通道 → unavailable，offsets 全 0，不加分不抛栈。"""
+        eng = AffectionEngine(self.db)  # 默认 llm_gateway=None
+        sig, off = eng._llm_dimensions(self._msgs())
+        self.assertEqual(sig["r7c_llm_status"], "unavailable")
+        self.assertEqual(sum(off.values()), 0.0)
+
+    def test_valid_llm_json_weights_score(self):
+        """LLM 返回有效 JSON → 按置信度加权入 offsets。"""
+        reply = ('{"jealousy":70,"jealousy_conf":0.9,"exclusive":80,"exclusive_conf":0.9,'
+                 '"tsundere":60,"tsundere_conf":0.8,"memory":50,"memory_conf":0.8}')
+        eng = AffectionEngine(self.db, llm_gateway=_FakeGateway(reply=reply))
+        sig, off = eng._llm_dimensions(self._msgs())
+        self.assertEqual(sig["r7c_llm_status"], "ok")
+        self.assertGreater(off["trust"], 0.0)    # exclusive 80 + memory 50
+        self.assertGreater(off["security"], 0.0)   # jealousy 70
+        self.assertGreater(off["intimacy"], 0.0)  # jealousy 70
+
+    def test_non_json_degrades_no_score(self):
+        """LLM 返回非 JSON → bad_json，offsets 全 0。"""
+        eng = AffectionEngine(self.db, llm_gateway=_FakeGateway(reply="不好意思我不会分析"))
+        sig, off = eng._llm_dimensions(self._msgs())
+        self.assertEqual(sig["r7c_llm_status"], "bad_json")
+        self.assertEqual(sum(off.values()), 0.0)
+
+    def test_llm_exception_degrades(self):
+        """LLM 抛异常 → error，不抛栈，offsets 全 0。"""
+        eng = AffectionEngine(self.db, llm_gateway=_FakeGateway(raises=TimeoutError("timeout")))
+        sig, off = eng._llm_dimensions(self._msgs())
+        self.assertEqual(sig["r7c_llm_status"], "error")
+        self.assertEqual(sum(off.values()), 0.0)
+
+    def test_parse_llm_json_strips_fence(self):
+        """```json 围栏能被剥掉并解析。"""
+        out = AffectionEngine._parse_llm_json('```json\n{"a":1}\n```')
+        self.assertEqual(out, {"a": 1})
+
+    def test_18_dim_keys_unchanged(self):
+        """18 维键集合 / get_total 不受 LLM 信号影响。"""
+        self.assertEqual(len(AffectionEngine.WEIGHTS), 18)
+        self.assertEqual(sum(AffectionEngine.WEIGHTS.values()), AffectionEngine.WEIGHT_SUM)
+
+
 if __name__ == "__main__":
     unittest.main()

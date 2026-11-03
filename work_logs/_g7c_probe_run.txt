@@ -1,0 +1,23 @@
+=== 单项 ===
+  [OK      ] ollama                 http://127.0.0.1:11434 在线，2 个模型
+  [DEGRADED] l3_api_key             未配置 L3 云端 key，但免费路由(free_model_router)兜底已启用
+  [OK      ] free_router_sources    OpenRouter 公开目录可达
+  [OK      ] sqlite_db              F:\LoveAI_Portable\LoveAI-v2\data\loveai.db 可读写
+  [OK      ] l1_onnx_model          F:\LoveAI_Portable\LoveAI-v2\models_local\smollm2-135m/model_q4.onnx
+  [DEGRADED] voice_deps             缺失: pyaudio
+  [OK      ] playwright             playwright 可导入，浏览器目录=bundled
+=== summary ===
+{
+  "overall_status": "ok",
+  "ts": 1793674523.3529086,
+  "ok": 5,
+  "degraded": 2,
+  "fail": 0,
+  "core_fail_items": [],
+  "optional_degraded_items": [
+    "l3_api_key",
+    "voice_deps"
+  ]
+}
+degraded_log -> F:\LoveAI_Portable\LoveAI-v2\logs\startup_probe.log
+OVERALL = ok

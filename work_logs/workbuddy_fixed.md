@@ -247,3 +247,25 @@
 - 双侧 config 四键一致
 - 功能源码抽查：_b_signals 接线在 recalc 内 _behavior_offsets(:1127) 之后(:1137)；r7b_* 扩展键不在 WEIGHTS 不影响 get_total；LLM 维度 fail-soft 只记录
 - 证据：acceptance_evidence_20261103_g7b.md；fix md：fix_20261103_g7b_affection_sources.md
+
+## G7c 轮（2026-11-03，桌宠三项 + 情绪投入二期，用户"要干就干"）已修
+
+| # | 条目 | 状态 | 修复要点 |
+|---|------|------|----------|
+| a | 桌宠 launch_failed（npm 2 秒误判退出） | ✅ 已修 | 根因：dev 模式进程名 electron.exe，存活探测只扫打包态 LoveAIPet.exe，补的探测又用裸 powershell（venv 子进程 PATH 不含 FileNotFoundError 被吞）；手动 npm start 实测 electron 正常存活。app\pet_launcher.py 新增 _list_dev_electron_pids()（绝对路径 powershell.exe + CIM 过滤 main.js），npm 存活判定回退；降级链保持。实测 launch_pet()=ok、4 个 electron 存活 13s>10s、stop 后残留 0 |
+| b | 桌宠版本 30.5.1 vs 3.1.0 | ✅ 已核实一致 | 30.5.1 是 devDependency electron:^30.5.1 引擎版本非 app 版本；主程序 pet_config.app_version()=3.1.0（config.json）、桌宠 package.json version=3.1.0（WS sendHello 上报）、electron-builder 继承 package.json；package.json 未改 SHA256 一致，无打包 dist |
+| c | 启动探活 overall=fail | ✅ 已修 | 根因：l3_api_key 列核心集无 key 即 FAIL（R7 已有免费路由兜底），且任何 degraded 拖垮整体。services\startup_probe.py 将 l3_api_key 移出核心集（未配 key 但免费路由开→degraded），overall 规则改"核心(ollama/sqlite)无 fail 即 ok"；重跑 **overall=ok**（ok=5/degraded=2/fail=0，留痕 _g7c_probe_run.txt）；既有测试同步新口径 13 passed |
+| 二期 | 情绪投入指标（B8/B12/B14/B15 LLM 加权落地） | ✅ 已修 | AffectionEngine 加可选 llm_gateway 注入 + _llm_dimensions() 一次调 LLM 判四维：B8吃醋→security+3.0%/intimacy+2.0%、B12排他→trust+4.0%、B14嘴硬→chat_resonance+1.0%（只解释背离）、B15细节记忆→trust+3.0%/emotional_value+2.0%；置信度≥0.5 且信号≥40 才生效；fail-soft 五态（unavailable/insufficient/empty/bad_json/error）记录 r7c_llm_status 不阻塞。接线点 app\application.py:712 注入 self.services.get("llm")（同款范式，orchestrator:1064 只读无需注入）；副本注入模拟 LLM=68.2/status=ok（无 LLM=67.8/unavailable，Δ+0.4 合理）；affection 全套 79 passed（+6）；生产库 current_affection 保持 67.8 未动 |
+- 备份：pet_launcher/startup_probe/test_startup_probe .bak_20261103_g7c_*、affection_engine .bak_20261103_g7c、application .bak_20261103_g7c_link；SHA256 见 fix md 附表
+- 铁律：冻结区未碰；v4 三件套（affection_engine_v4.py/prompts/test_v4）未碰未提交；生产库未动
+- 证据：fix_20261103_g7c_pet_probe.md / fix_20261103_g7c_affection_llm.md；探活留痕 _g7c_probe_run.txt
+
+## G7c 验证轮结论（2026-11-03）
+- pytest 全量 **2617 passed / 2 skipped / 0 failed**（417s；=G7b 2598 + G7c 新增 19）
+- SHA256：pet_launcher=C2ACA366…47837、startup_probe=51109870…67E2、test_startup_probe=2E940C66…1EF3D 全串 MATCH；affection_engine=BA89D2BA…122AB459、application=1E131814…C94E575F、package.json=CF61FB92…（未改）
+- .bak 链：affection_engine.bak_g7c=F293…3C78C（G7b 改后）、application.bak_g7c_link=6CE2…F2DF2（R1），链闭合
+- DB 红线：production total=67.8（G7b recalc 后，本轮未动）、integrity=ok、24,489/11,608、loyalty 28
+- 冻结 10 前缀零漂移 + v4 三件套 mtime 10:22-10:25 无新写入
+- 探活复核（只读重跑）：**overall=ok**（5 ok/2 degraded/0 fail；l3_api_key=degraded 不在核心集）
+- 功能源码：pet_launcher:194 _list_dev_electron_pids 绝对路径 powershell.exe；startup_probe:35 _CORE_ITEMS={ollama,sqlite_db}；application:687/716 llm_gateway 注入在位
+- 证据：acceptance_evidence_20261103_g7c.md；fix md：fix_20261103_g7c_pet_probe.md / fix_20261103_g7c_affection_llm.md

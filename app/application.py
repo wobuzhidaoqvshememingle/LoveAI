@@ -707,10 +707,15 @@ class LoveAIApplication(QObject):
             logger.warning("SafetyFilter 初始化失败: %s", e)
 
         # 4. 18维好感度引擎
+        # R7-G7c-link：注入已挂载的 LLM 通道（与 EmotionAnalyzer 同款 .get("llm")），
+        # B8/B12/B14/B15 情绪投入维度才会真正加权；LLM 未就绪时 .get 返回 None，
+        # 引擎内部 fail-soft 降级为不计分，不阻塞、不抛栈。
         try:
             from services.affection_engine import AffectionEngine
-            self.services["affection"] = AffectionEngine(db)
-            logger.info("AffectionEngine 就绪")
+            self.services["affection"] = AffectionEngine(
+                db, llm_gateway=self.services.get("llm"))
+            logger.info("AffectionEngine 就绪（LLM通道=%s）",
+                        "on" if self.services.get("llm") else "off(fail-soft)")
         except Exception as e:
             logger.warning("AffectionEngine 初始化失败: %s", e)
 

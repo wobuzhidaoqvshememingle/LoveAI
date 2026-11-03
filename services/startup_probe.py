@@ -29,7 +29,10 @@ logger = logging.getLogger(__name__)
 PROBE_TIMEOUT_SEC = 2.0
 
 # 核心项：任何一项 fail → overall = fail
-_CORE_ITEMS = {"ollama", "l3_api_key", "sqlite_db"}
+# G7c：l3_api_key 移出核心集——L3 云端 key 是"可选增强"，未配时由
+#       free_model_router 免费路由兜底，不再把主链路整体判 fail。
+#       真正的核心主链路 = SQLite DB（数据落地）+ 本机 Ollama（L2 主后端）。
+_CORE_ITEMS = {"ollama", "sqlite_db"}
 
 # L3 云端 key 候选配置键（llm_gateway._l3_providers 同源）
 _L3_KEY_KEYS = (
@@ -82,15 +85,25 @@ def _check_ollama(config: dict, http_get: Callable) -> dict:
 
 
 def _check_l3_key(config: dict) -> dict:
-    """L3 云端 api_key 是否配置（只看配置，不发请求）。"""
+    """L3 云端 api_key 是否配置（只看配置，不发请求）。
+
+    G7c：未配 L3 key 时，若免费路由(free_model_router)已启用，则降级为
+    degraded（可选能力缺失，有兜底），不再判 fail；免费路由也关着才判 fail。
+    """
     configured = [k for k in _L3_KEY_KEYS if str(config.get(k, "")).strip()]
     if configured:
         return _item("l3_api_key", "ok",
                      f"已配置 {len(configured)} 个 key: {configured[0]}…",
                      "")
+    free_on = str(config.get("llm.free.enabled", "true")).lower() not in (
+        ("false", "0", "no", "off"))
+    if free_on:
+        return _item("l3_api_key", "degraded",
+                     "未配置 L3 云端 key，但免费路由(free_model_router)兜底已启用",
+                     "免费路由可用；如需更强/更稳的云端模型再配 L3 key")
     return _item("l3_api_key", "fail",
-                 "未配置任何 L3 云端 api_key（deepseek/doubao/generic 全空）",
-                 "填 L3 key，或用免费路由/本地模型顶")
+                 "未配置任何 L3 key 且免费路由关闭，云端 L3 不可用",
+                 "填 L3 key，或开启 llm.free 免费路由兜底")
 
 
 def _check_free_sources(config: dict, http_get: Callable) -> dict:
@@ -242,12 +255,15 @@ def probe_all_services(config: Optional[dict] = None,
                                "人工检查该项依赖"))
 
     fail_items = [it for it in items if it["status"] == "fail"]
+    degraded_items = [it["name"] for it in items if it["status"] == "degraded"]
     core_fails = [it["name"] for it in fail_items if it["name"] in _CORE_ITEMS]
+    # G7c：整体判定——
+    #   · 核心项(SQLite DB / 本机 Ollama)有任何 fail → overall=fail（主链路断）；
+    #   · 否则 → overall=ok(PASS)。可选能力缺失（语音 pyaudio / L3 key 有免费
+    #     兜底 / L1 onnx / playwright / 免费目录）只是 degraded，如实计数并写日志，
+    #     但不再把主链路整体拖成 degraded——依据：这些均有兜底、不阻断核心可用。
     if core_fails:
         overall = "fail"
-    elif any(it["status"] in ("degraded", "fail") for it in items):
-        # 非核心项有 fail / 或任何 degraded → 整体降级（不阻塞但要提示）
-        overall = "degraded"
     else:
         overall = "ok"
 
@@ -258,6 +274,7 @@ def probe_all_services(config: Optional[dict] = None,
         "degraded": sum(1 for it in items if it["status"] == "degraded"),
         "fail": len(fail_items),
         "core_fail_items": core_fails,
+        "optional_degraded_items": degraded_items,
     }
     report = {"items": items, "summary": summary}
     logger.info("启动探活 overall=%s（ok=%d degraded=%d fail=%d）",

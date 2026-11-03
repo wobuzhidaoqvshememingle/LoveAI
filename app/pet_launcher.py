@@ -191,6 +191,41 @@ def _list_pet_pids():
     return pids
 
 
+def _list_dev_electron_pids() -> list:
+    """G7c：dev/npm 模式下桌宠进程名是 ``electron.exe``（不是 LoveAIPet.exe）。
+
+    打包 exe 模式进程叫 LoveAIPet.exe；``npm start`` 拉起的是
+    ``node_modules/electron/dist/electron.exe electron/main.js``。
+    仅按 LoveAIPet.exe 扫会把"其实活着的 dev 桌宠"误判成 launch_failed。
+    这里用 CIM 查 electron.exe，且命令行必须命中本项目 main.js/目录，
+    避免误认别的 Electron 应用。
+    """
+    try:
+        ps = (
+            "Get-CimInstance Win32_Process -Filter \"Name='electron.exe'\" "
+            "| Where-Object { $_.CommandLine -match "
+            "'loveai-desktop-pet|electron[\\\\/]main\\.js' } "
+            "| Select-Object -ExpandProperty ProcessId"
+        )
+        # 用绝对路径 powershell.exe：venv 子进程 PATH 可能不含 System32，
+        # 裸 "powershell" 会 FileNotFoundError → 误判桌宠未存活。
+        ps_exe = os.path.join(
+            os.environ.get("SystemRoot", r"C:\Windows"),
+            "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+        if not os.path.isfile(ps_exe):
+            ps_exe = "powershell"
+        out = subprocess.check_output(
+            [ps_exe, "-NoProfile", "-Command", ps],
+            stderr=subprocess.DEVNULL,
+            timeout=6,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return [int(x) for x in out.decode().split() if x.strip().isdigit()]
+    except Exception as e:
+        logger.debug("查询 dev electron.exe PID 失败: %s", e)
+        return []
+
+
 # ------------------------------------------------------------------ #
 # 环境变量注入（共享配置路径 + 版本号）
 # ------------------------------------------------------------------ #
@@ -259,6 +294,12 @@ def _check_launch_alive(expect_proc_handle: bool) -> Optional[str]:
         pids = _list_pet_pids()
     except Exception:
         pids = []
+    if not pids:
+        # G7c：dev 模式桌宠是 electron.exe（命令行命中本项目 main.js）
+        try:
+            pids = _list_dev_electron_pids()
+        except Exception:
+            pids = []
     if not pids:
         return _mark_launch_dead()
     return None

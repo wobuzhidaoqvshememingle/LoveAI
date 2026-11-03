@@ -1,0 +1,9 @@
+overall= ok
+counts ok/degraded/fail= 5 2 0
+  ollama ok
+  l3_api_key degraded
+  free_router_sources ok
+  sqlite_db ok
+  l1_onnx_model ok
+  voice_deps degraded
+  playwright ok

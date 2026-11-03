@@ -1,0 +1,12 @@
+
+> loveai-desktop-pet@3.1.0 start
+> electron electron/main.js
+
+
+[settings-store] 无共享配置文件，使用本地设置
+[settings-store] 设置文件路径： C:\Users\87433\AppData\Roaming\loveai-desktop-pet\settings.json
+[ipc] 所有 IPC 处理器已注册
+[ipc] 数字人 IPC 已注册
+[dh] 启动，mode = local | gpu = none tier = none
+[dh] spawn 本地驱动: F:\LoveAI_Portable\LoveAI-v2\.venv-liveportrait\Scripts\python.exe F:\LoveAI_Portable\LoveAI-v2\desktop-pet-electron\digital-human\local\driver.py --photo F:\LoveAI_Portable\LoveAI-v2\desktop-pet-electron\digital-human\local\assets\master.png --port 9230
+[dh] GPU 检测结果: {"gpu":"none","vram_mb":0,"tier":"none","hint":"未检测到NVIDIA显卡，建议使用云端数字人或保持2D"}

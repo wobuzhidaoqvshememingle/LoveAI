@@ -1,0 +1,42 @@
+=== G7c post hashes ===
+POST app/pet_launcher.py: MATCH=True
+POST services/startup_probe.py: MATCH=True
+POST tests/test_startup_probe.py: MATCH=True
+POST services/affection_engine.py: BA89D2BA9F8DE0FDE2AC48CBF778782B8FAD0D7B5E99D95AA7A44055122AB459  preTrue sufTrue
+POST app/application.py: 1E13181455081E501D4FFBA3A46E183608176AE04D51C455591D23C4C94E575F  preTrue sufTrue
+POST desktop-pet-electron/package.json: CF61FB922F5EE5F9D79D6F8EA78A333EC4C8FE58A8F413B144F96ACFE6AF3C25  preTrue sufTrue
+
+=== .bak chain ===
+BAK services/affection_engine.py.bak_20261103_g7c: preTrue sufTrue  F293A316D2206D92…F3C78C
+BAK app/application.py.bak_20261103_g7c_link: preTrue sufTrue  6CE22F7DB9B6E983…1F2DF2
+  found bak: app\application.py.bak_20261103_g7c_link
+  found bak: app\pet_launcher.py.bak_20261103_g7c_devpetalive
+  found bak: desktop-pet-electron\package.json.bak_20261103_g7c_version310
+  found bak: services\affection_engine.py.bak_20261103_g7c
+  found bak: services\startup_probe.py.bak_20261103_g7c_l3freefallback
+  found bak: tests\test_startup_probe.py.bak_20261103_g7c_probecontract
+
+=== DB mode=ro ===
+integrity= ok
+chat_messages= 24489
+danju= 11608
+danju_total(expect ~67.8 after G7b recalc)= 67.8
+loyalty= 28
+
+=== frozen 11 prefix ===
+app/widgets/settings_dialog.py: False (3E5610D1)
+services/dual_track.py: True (5C1651DB)
+models/database.py: True (5BA75580)
+services/financial_analyzer.py: True (0AA4B213)
+services/persona_analyzer.py: True (39E22C5B)
+services/loveai_gpt/python/ocr_franken.py: True (F62E2B2F)
+services/data_pool.py: True (AA2739A2)
+app/widgets/wechat_preview_panel.py: True (181AB525)
+services/chat_retention.py: True (CEBAB776)
+gateway/app/providers/registry.py: True (1223F25E)
+services/scam_patterns.py: True (6E35D568)
+
+=== v4 trio mtime (no new touch) ===
+  services/affection_engine_v4.py: mtime=2026-11-03 10:24:01.831244
+  services/prompts: mtime=2026-11-03 10:22:11.985604
+  tests/test_affection_engine_v4.py: mtime=2026-11-03 10:25:18.418221

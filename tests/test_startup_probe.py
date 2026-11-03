@@ -87,16 +87,18 @@ class TestProbeStructure(unittest.TestCase):
             http_get=fake_http_get_factory(ollama_body=body))
         self.assertEqual(rep["summary"]["overall_status"], "ok")
 
-    def test_core_fail_overall_fail(self):
-        """L3 key 缺失（核心）→ overall=fail。"""
+    def test_l3_missing_is_optional_not_core_fail(self):
+        """G7c：L3 key 缺失但免费路由兜底启用 → 仅 degraded（非核心），overall 仍 ok。"""
         open(self.onnx_path, "wb").write(b"x")
         body = json.dumps({"models": [{"name": "m1"}]})
         cfg = self._base_config()
-        cfg.pop("llm.cloud.api_key")
+        cfg.pop("llm.cloud.api_key")  # 不配置任何 L3 key
         rep = sp.probe_all_services(
             cfg, http_get=fake_http_get_factory(ollama_body=body))
-        self.assertEqual(rep["summary"]["overall_status"], "fail")
-        self.assertIn("l3_api_key", rep["summary"]["core_fail_items"])
+        l3 = [it for it in rep["items"] if it["name"] == "l3_api_key"][0]
+        self.assertEqual(l3["status"], "degraded")
+        self.assertNotIn("l3_api_key", rep["summary"]["core_fail_items"])
+        self.assertEqual(rep["summary"]["overall_status"], "ok")
 
     def test_ollama_down_is_core_fail(self):
         open(self.onnx_path, "wb").write(b"x")
@@ -107,15 +109,16 @@ class TestProbeStructure(unittest.TestCase):
         ollama = [it for it in rep["items"] if it["name"] == "ollama"][0]
         self.assertEqual(ollama["status"], "fail")
 
-    def test_noncore_fail_overall_degraded(self):
-        """核心全 ok，但免费源不可达（非阻塞）→ overall=degraded。"""
+    def test_optional_degraded_does_not_flip_overall(self):
+        """G7c：核心全 ok，仅可选能力 degraded（免费源不可达）→ overall 仍 ok(PASS)。"""
         open(self.onnx_path, "wb").write(b"x")
         body = json.dumps({"models": [{"name": "m1"}]})
         rep = sp.probe_all_services(
             self._base_config(),
             http_get=fake_http_get_factory(ollama_body=body,
                                            openrouter_ok=False))
-        self.assertEqual(rep["summary"]["overall_status"], "degraded")
+        self.assertEqual(rep["summary"]["overall_status"], "ok")
+        self.assertEqual(rep["summary"]["fail"], 0)
         fr = [it for it in rep["items"]
               if it["name"] == "free_router_sources"][0]
         self.assertEqual(fr["status"], "degraded")
@@ -138,7 +141,13 @@ class TestSingleChecks(unittest.TestCase):
     """单项检查的降级路径。"""
 
     def test_l3_key_missing(self):
+        # G7c：默认免费路由启用，未配 L3 key → degraded（有兜底），不再 fail
         it = sp._check_l3_key({})
+        self.assertEqual(it["status"], "degraded")
+
+    def test_l3_key_missing_and_free_router_off(self):
+        # 免费路由也关着 → 才判 fail（主链路真的没云端可用）
+        it = sp._check_l3_key({"llm.free.enabled": "false"})
         self.assertEqual(it["status"], "fail")
 
     def test_l3_key_present(self):

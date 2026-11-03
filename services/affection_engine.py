@@ -385,8 +385,11 @@ class AffectionEngine:
                     "security": -10.0, "future_alignment": -10.0},
     }
 
-    def __init__(self, db: "Database") -> None:
+    def __init__(self, db: "Database", llm_gateway=None) -> None:
         self.db = db
+        # R7-G7c：可选 LLM 通道（注入式，fail-soft）。None 时 B8/B12/B14/B15
+        # 只记录 r7b_* 信号不计分（与 G7b 一致），不抛栈、不阻塞 recalc。
+        self.llm_gateway = llm_gateway
         # R3.3-78：当前对象路线（内存态），{person_id: "counter"|"guide"}。
         self._routes: dict[str, str] = {}
         # R3.3-78（第2轮修复）：loyalty 独立表由 dual_track 接管；引擎启动时幂等建表，
@@ -1145,6 +1148,16 @@ class AffectionEngine:
             scores["r7b_quadrant"] = b_signals.get("quadrant", "genuine")
             analysis["r7b_signals"] = b_signals
 
+            # R7-G7c：LLM 通道维度（B8/B12/B14/B15），fail-soft（无 gw 时 offsets 全 0）
+            llm_signals, llm_offsets = self._llm_dimensions(messages)
+            scores["intimacy"] = min(100, scores["intimacy"] + llm_offsets["intimacy"])
+            scores["trust"] = min(100, scores["trust"] + llm_offsets["trust"])
+            scores["emotional_value"] = min(100, scores["emotional_value"] + llm_offsets["emotional_value"])
+            scores["security"] = min(100, scores["security"] + llm_offsets["security"])
+            scores["chat_resonance"] = max(0, min(100, scores["chat_resonance"] + llm_offsets["chat_resonance"]))
+            scores.update({k: v for k, v in llm_signals.items()})
+            analysis["r7c_llm"] = llm_signals
+
         total_score = self._save_current(person_id, scores)
         stage = self.get_stage(total_score)
         # R3.3-81（第3轮 P3）：重算写分同步写审计事件（时间/变化量/原因=analysis）。
@@ -1405,6 +1418,106 @@ class AffectionEngine:
             "r7b_b12_exclusive": b12,  # LLM fallback，fail-soft
         })
         return signals, offsets
+
+    # R7-G7c：LLM 通道维度参数
+    R7C_LLM_SAMPLE_LIMIT: int = 120
+    R7C_LLM_CONF_MIN: float = 0.5
+
+    def _llm_dimensions(self, messages: list[dict]) -> tuple[dict, dict]:
+        """R7-G7c：LLM 通道判 B8吃醋/B12排他/B14嘴硬/B15细节记忆（fail-soft）。
+
+        Returns: (signals, offsets)。LLM 不可用/超时/非JSON/异常 →
+        signals 标 r7c_llm_status，offsets 全 0，绝不抛栈、不阻塞 recalc。
+        """
+        signals: dict = {}
+        offsets = {"intimacy": 0.0, "trust": 0.0, "emotional_value": 0.0,
+                   "security": 0.0, "chat_resonance": 0.0}
+        gw = getattr(self, "llm_gateway", None)
+        if gw is None:
+            signals["r7c_llm_status"] = "unavailable"
+            return signals, offsets
+        try:
+            recv = [m for m in messages if m.get("direction") == "received"]
+            if len(recv) < 20:
+                signals["r7c_llm_status"] = "insufficient"
+                return signals, offsets
+            sample = recv[-self.R7C_LLM_SAMPLE_LIMIT:]
+            convo = "\n".join(
+                (m.get("content") or "").strip()[:80]
+                for m in sample if (m.get("content") or "").strip()
+            )
+            if len(convo) < 50:
+                signals["r7c_llm_status"] = "insufficient"
+                return signals, offsets
+            system = (
+                "你是恋爱行为分析器。只输出 JSON，不要解释。"
+                "从给定聊天记录判断说话人对聊天对象的四个信号，每项 0-100 与置信度 0-1：\n"
+                '{"jealousy":吃醋/情绪波动,"exclusive":排他性(和异性划清界限),'
+                '"tsundere":嘴硬/反向形成(嘴上打压实际在意),'
+                '"memory":细节记忆follow-up(记得对方说过的事并主动提及)}\n'
+                '输出格式:{"jealousy":int,"jealousy_conf":float,"exclusive":int,"exclusive_conf":float,'
+                '"tsundere":int,"tsundere_conf":float,"memory":int,"memory_conf":float}'
+            )
+            raw = gw.chat(system, convo[-6000:], complexity="l3", temperature=0.2,
+                          max_tokens=300, allow_rule_fallback=False)
+            if not raw:
+                signals["r7c_llm_status"] = "empty"
+                return signals, offsets
+            data = self._parse_llm_json(raw)
+            if data is None:
+                signals["r7c_llm_status"] = "bad_json"
+                return signals, offsets
+
+            def _val(k):
+                try:
+                    return max(0.0, min(100.0, float(data.get(k, 0))))
+                except Exception:
+                    return 0.0
+
+            def _conf(k):
+                try:
+                    return max(0.0, min(1.0, float(data.get(k, 0))))
+                except Exception:
+                    return 0.0
+
+            signals["r7c_jealousy"] = _val("jealousy")
+            signals["r7c_exclusive"] = _val("exclusive")
+            signals["r7c_tsundere"] = _val("tsundere")
+            signals["r7c_memory"] = _val("memory")
+            signals["r7c_llm_status"] = "ok"
+
+            c = self.R7C_LLM_CONF_MIN
+            if _conf("jealousy") >= c and _val("jealousy") >= 40:
+                offsets["security"] += (_val("jealousy") / 100.0) * 3.0
+                offsets["intimacy"] += (_val("jealousy") / 100.0) * 2.0
+            if _conf("exclusive") >= c and _val("exclusive") >= 40:
+                offsets["trust"] += (_val("exclusive") / 100.0) * 4.0
+            # B14 嘴硬：素材要求不直接加分，仅记录 + 极轻微共鸣
+            if _conf("tsundere") >= c and _val("tsundere") >= 40:
+                offsets["chat_resonance"] += (_val("tsundere") / 100.0) * 1.0
+            if _conf("memory") >= c and _val("memory") >= 40:
+                offsets["trust"] += (_val("memory") / 100.0) * 3.0
+                offsets["emotional_value"] += (_val("memory") / 100.0) * 2.0
+            return signals, offsets
+        except Exception as e:  # noqa: BLE001
+            signals["r7c_llm_status"] = "error"
+            signals["r7c_llm_error"] = str(e)[:80]
+            return signals, offsets
+
+    @staticmethod
+    def _parse_llm_json(raw: str):
+        """fail-soft JSON 抽取：剥 ``` 围栏，取首个 {...}。失败返回 None。"""
+        try:
+            s = (raw or "").strip()
+            if s.startswith("```"):
+                parts = s.split("```")
+                s = parts[1] if len(parts) >= 2 else s.strip("`")
+            i, j = s.find("{"), s.rfind("}")
+            if i >= 0 and j > i:
+                return json.loads(s[i:j + 1])
+        except Exception:
+            return None
+        return None
 
     def _get_today_baseline(self, person_id, today, current_scores):
         row = self.db.fetch_one(
