@@ -1247,7 +1247,15 @@ class AffectionEngine:
         logger.info("好感度衰减 person=%s 沉默%d天", person_id, days_silent)
 
     def take_daily_snapshot(self, person_id: str) -> None:
-        scores = self.get_current(person_id)
+        raw = self.get_current(person_id)  # 18 维 + loyalty（无 health）
+        # R6：快照 scores_json 形状对齐 _save_current 落库口径 = 18 维 clamped + health，
+        # 无 loyalty（loyalty 走独立表）。此前直接 dumps(get_current()) 会把 loyalty 写进快照、
+        # 且丢 health，与 current_affection 行形状分叉。
+        scores = self._clamp_scores(raw)
+        health = raw.get(self.HEALTH_KEY)
+        if health is None:
+            health = self._read_stored_health(person_id)
+        scores[self.HEALTH_KEY] = round(max(0.0, min(100.0, float(health))), 2)
         total = self.get_total_with_bonus(person_id, scores)
         today = date.today().isoformat()
         self.db.execute(

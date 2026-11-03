@@ -1,0 +1,71 @@
+=== DB mode=ro ===
+integrity= ok
+table_count= 39
+chat_messages= 24489
+danju_msgs= 11608
+danju_total= 73.9
+deception_empty= 0
+loyalty= 28
+ae_recalc_id62= [{'id': 62, 'event_type': 'recalc', 'total_before': 68.0, 'total_after': 73.9}]
+ae_interaction_writeback_count= 0
+ae_event_type_dist= [{'event_type': 'bonus', 'n': 1}, {'event_type': 'decay', 'n': 55}, {'event_type': 'recalc', 'n': 1}]
+stage_log_rows= [{'id': 7, 'person_id': 'demo_linwan_001', 'stage_from': 4, 'stage_to': 5, 'score_at': 52.0}, {'id': 11, 'person_id': 'demo_linwan_001', 'stage_from': 5, 'stage_to': 6, 'score_at': 63.0}, {'id': 13, 'person_id': '0d3d74cd', 'stage_from': 6, 'stage_to': 7, 'score_at': 73.9}]
+stage_log_index= [{'seq': 0, 'name': 'idx_stage_log_person_stage', 'unique': 1, 'origin': 'c', 'partial': 0}]
+snapshot_danju= [{'person_id': '0d3d74cd', 'date': '2026-11-03', 'total_score': 73.9}]
+snapshot_danju_keys= ['chat_resonance', 'common_interest', 'emotional_stability', 'emotional_value', 'family', 'future_alignment', 'growth', 'health', 'humor', 'independence', 'intimacy', 'lifestyle', 'physical_attraction', 'respect', 'romance', 'security', 'spending', 'thoughtfulness', 'trust'] has_loyalty= False has_health= True n= 19
+fr_limit_le0= 0
+fr_id63_stress_col= 88 json= 88 match= True
+fr_id65_stress_col= 88 json= 88 match= True
+fr_summary_nonstring= 0
+fr_id6_summary= 0
+fr_id61_summary= 0
+fr_bad_4308df538e92_limit>0= True {'person_id': 'person_4308df538e92', 'l': 6765.0}
+fr_bad_wx_YONG692282836_limit>0= True {'person_id': 'wx_YONG692282836', 'l': 6765.0}
+fr_bad_wx_Lee512769_limit>0= True {'person_id': 'wx_Lee512769', 'l': 6765.0}
+fr_bad_wx_nimapi766492069_limit>0= True {'person_id': 'wx_nimapi766492069', 'l': 6765.0}
+danju_occ= 学生（专升本在读）
+danju_bday= 10月（具体日期未提及）
+danju_ubday= 10月5号
+
+=== R6 changed files ===
+CHG services/persona_analyzer.py: MATCH=True got=39E22C5BCF875A9843867C2EA103A8D36A8F94459AC4F7AB74010BF571D29594
+CHG services/affection_engine.py: MATCH=True got=F7BF33643379AAB1DB7E360F993056050CD0A55D309A66EF70D9FB071E784B76
+CHG services/game_system.py: MATCH=True got=4FB4B172F2A10ECB7E504792B96EACEC6C45279D73F03C9420D1831B97D0AF2A
+CHG services/loveai_gpt/python/ocr_franken.py: MATCH=True got=F62E2B2F2A488A4C08A8944540980F001C75BF011E941E45D8A0DAF1B82104AA
+CHG services/data_pool.py: MATCH=True got=AA2739A28394A92CDD3A210A6BA129303345E38247D9B40BC113EBA83192F4E8
+CHG app/widgets/wechat_preview_panel.py: MATCH=True got=181AB5259D541C174F7F3E67B85741676BFDF64E7B670BD2BF8E8AFF43FACEF5
+CHG services/chat_retention.py: MATCH=True got=CEBAB7766C9C8A372995DF2E68D4A4F8A2FA209D6A8B1193C1AC0DC127BC3F5F
+CHG gateway/app/providers/registry.py: MATCH=True got=1223F25E087A3B1D5E99C57B2FB3A2D9AB9D3ABA4F9ACDDFED47F2FA9F328AB9
+CHG services/scam_patterns.py: MATCH=True got=6E35D5680E343B021EC06300A58B74DAA643514792CFCF7D826B5E61EDE1ADEE
+CHG data/loveai.db: MATCH=True got=CA3BC3D7C3F8B161A95D32AFC1105FA28FC304DE3D97C606176C2B6D632B4917
+CHG config.json: MATCH=True got=5CF854F19EE111F65BF1BFE391B25FFBE39F53D3FD8872BCAF276DF81C36DD29
+
+=== R6 .bak pre-fix ===
+BAK services/persona_analyzer.py.bak_20261103_r6_persona: MATCH=True got=408F4DE0C62B15B373A2AB4FA56C78CDEF38DE9BF585077C88C2BE9764B2AB6B
+BAK services/affection_engine.py.bak_20261103_r6_snapshot: MATCH=True got=9A1EF1A4FE9809F8F119565D3F56E07B4BCE08FE6E198664725CC76BBFBEFD01
+BAK services/game_system.py.bak_20261103_r6_dualscoring: MATCH=True got=01C79B420DB4839E6374EE1D7FC1CFB6A94651F4C2C90382B04D7F5AC179FF20
+BAK services/loveai_gpt/python/ocr_franken.py.bak_20261103_r6_focr_env: MATCH=True got=8C972CE472AB6BB7DA491FA0BF823176DF7F3475718669FB6E45310D02108FC5
+BAK services/loveai_gpt/python/ocr_franken.py.bak_20261103_r6_focr: MATCH=True got=1E74CD672E5B23A5F229D66D3E993F361106D4B45DDBB3DE11FC0D5550C2B5D7
+BAK services/data_pool.py.bak_20261103_r6_datapool: MATCH=True got=281BF20A3374274B3E4A19565AF55A61149C25D06570D4A040D7978D6953C075
+BAK app/widgets/wechat_preview_panel.py.bak_20261103_r6_wxpreview: MATCH=True got=04936E4B014AF79590B8072C768359EEDDE3AB2567A7371DA67C9D2690E02369
+BAK services/chat_retention.py.bak_20261103_r6_retention: MATCH=True got=1D786B1F1980C7193BE111D4E89FD75486070EA88BDA7B6F49106FADE71001E6
+BAK gateway/app/providers/registry.py.bak_20261103_r6_registry: MATCH=True got=2D1EAED8567B39204C97572AFA6564C355E99CC6B4158666BAF56431FA0849C9
+BAK services/scam_patterns.py.bak_20261103_r6_scam: MATCH=True got=E6A740C63C6E0C1A43D943E0EECBBD6B5BC89EEC53A3553AF15BB516D31518FC
+BAK config.json.bak_20261103_r6_root: MATCH=True got=6E1454AE2CA3398A1C7164C15B48CF1FF695045FC1F8BB6D7995C30E0F976341
+BAK data/loveai.db.bak_20261103_r6_financial_residual: MATCH=True got=52DD2006721448C7E2B068FBF7DDB968B2AD051A3434A469FAC9F0C70B2AFFD0
+
+=== frozen regression prefix ===
+REG app/application.py: PREFIX_MATCH=True got=6CE22F7DB9B6E9833CD09EC9C5304DD689FABB6DCA5637E4694270F0401F2DF2
+REG app/widgets/settings_dialog.py: PREFIX_MATCH=True got=530F3D4C63CD0152A68208F323CDDF0517DD19440735A46C6883459D950820A3
+REG app/service_facade.py: PREFIX_MATCH=True got=453E6D00784668B5701514B33AECBAB27BAB794E9277450B8C196FA2AFAA0124
+REG services/dual_track.py: PREFIX_MATCH=True got=5C1651DB2B7F71AE42C0C9FDA05A2B519728FFCFE15C315404E299A499B7C480
+REG services/deception_detector.py: PREFIX_MATCH=True got=1747586CA31F9ED0FB4EA3D063DF521E6FDD2D4D1F49BA80D203DC708A286E9D
+REG models/database.py: PREFIX_MATCH=True got=5BA7558080CADDBE4597D726FE6BA1CA7A2E676616C8BBE48B1CCA0EDBC4C176
+REG services/chat_importer.py: PREFIX_MATCH=True got=F8B017B790B0DEE60E9A5E71BA4F50B95BE16882175C15142BE2B223911F6901
+REG services/financial_analyzer.py: PREFIX_MATCH=True got=0AA4B2137B0BF502E56B41853CAC6E0DA2088A40FDF9E3CB09E10218CEFFD94D
+
+=== config four-key consistency ===
+ROOT= {'app.first_run': False, 'onboarding_done': True, 'wechat.monitor_enabled': False, 'wechat.vision_monitor_enabled': False}
+DATA= {'app.first_run': False, 'onboarding_done': True, 'wechat.monitor_enabled': False, 'wechat.vision_monitor_enabled': False}
+four_keys_equal= True
+all_consistent= True

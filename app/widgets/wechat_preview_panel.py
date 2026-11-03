@@ -192,7 +192,11 @@ class WechatPreviewPanel(QWidget):
             for cand in (root / "data" / "config.json", root / "config.json"):
                 if cand.exists():
                     cfg = json.loads(cand.read_text(encoding="utf-8"))
-                    return bool(cfg.get("vision_monitor_enabled", False))
+                    # 与 app/application.py 对齐：统一读 wechat.vision_monitor_enabled
+                    # （默认 False，禁止直抓本机微信句柄）；旧版读顶层 vision_monitor_enabled
+                    # 在 config.json 中不存在，恒为 False，与强制 false 口径虽同值但路径不一致。
+                    wechat_cfg = cfg.get("wechat", {}) or {}
+                    return bool(wechat_cfg.get("vision_monitor_enabled", False))
         except Exception as e:
             logger.debug("读 vision_monitor_enabled 失败（按关闭处理）: %s", e)
         return False

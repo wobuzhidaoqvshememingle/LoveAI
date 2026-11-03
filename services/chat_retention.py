@@ -233,13 +233,16 @@ def run_chat_retention(
             for pid in targets:
                 # 该 person 下，保留最新 N 条；删剩余的旧行
                 # 用子查询选 id：按 created_at DESC 排序，跳过前 N，剩下的 id 拿出来分批删
+                # F-R6: ORDER BY 同样对 created_at 做 REPLACE('T',' ') 归一化（与 B 策略一致）。
+                # 否则同日 'T'(84)>' '(32) 会让带 T 分隔的消息在 ROW_NUMBER 里被错判为"更新"，
+                # 可能误删本应保留的空格分隔最新消息 / 误留本应删除的 T 分隔旧消息。
                 while True:
                     try:
                         cur = conn.execute(
                             "DELETE FROM chat_messages WHERE id IN ("
                             "  SELECT id FROM ("
                             "    SELECT id, ROW_NUMBER() OVER "
-                            "      (PARTITION BY person_id ORDER BY created_at DESC, id DESC) AS rn"
+                            "      (PARTITION BY person_id ORDER BY REPLACE(created_at, 'T', ' ') DESC, id DESC) AS rn"
                             "    FROM chat_messages WHERE person_id=?"
                             "  ) WHERE rn > ? LIMIT ?"
                             ")",

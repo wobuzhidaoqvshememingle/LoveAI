@@ -357,7 +357,7 @@ def detect_scam_stage(chat_history: list[str]) -> ScamReport:
         report.confidence = min(0.29, 0.1 * total_hits)
         report.data_insufficient = True
         report.advice = (
-            f"仅检测到 {total_hits} 个弱信号（阈值 {MIN_SIGNALS_FOR_CONFIDENT}），"
+            f"加权信号强度仅为 {total_hits}（阈值 {MIN_SIGNALS_FOR_CONFIDENT}），"
             f"数据不足，暂无法判定为 {top_pattern.value}，建议继续观察。"
         )
         return report
@@ -382,7 +382,7 @@ def detect_scam_stage(chat_history: list[str]) -> ScamReport:
             risk_flag = sd.get("risk_flag", "")
             break
     report.advice = (
-        f"对话中聚集了 {total_hits} 个疑似「{top_pattern.value}」信号，"
+        f"对话中「{top_pattern.value}」加权信号强度达 {total_hits}，"
         f"当前最像处于「{best_stage[0]}」阶段（{risk_flag}）。"
         f"这只是信号聚集提示，不代表对方一定有恶意；"
         f"建议：暂不转账、不下载对方指定的非官方 APP、"

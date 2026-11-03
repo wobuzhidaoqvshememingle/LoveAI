@@ -39,7 +39,7 @@ SCHEMA: Dict[str, Dict[str, Any]] = {
         "type": dict,
         "required_keys": ["risk_score", "risk_level", "warnings"],
         "range": {"risk_score": (0, 100)},
-        "enum": {"risk_level": ["低", "中", "高", "观察"]},
+        "enum": {"risk_level": ["低", "中", "高", "极高", "观察"]},
     },
 }
 

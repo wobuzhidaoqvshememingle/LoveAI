@@ -134,3 +134,35 @@
 - R1-R4 冻结回归：10 文件哈希未变（无回归）
 - 说明：affection_events 生产库 interaction_writeback 行=0（未来写路径，TDD 临时库复现+单测覆盖，下次真实 record_interaction 自然产生，非回归）；DB 改前值两记录不一致系两代理先后写不同表，最终 52DD2006 一致
 - 证据：work_logs\acceptance_evidence_20261103_r5.md；fix md：fix_20261103_r5_financial_data.md / importer_tests_focr.md / audit_chain.md / onboarding_registry.md
+
+## R6 轮（2026-11-03，自主勘察 4 项 + WorkBuddy 第 7 轮清单 8 条）已修
+
+| # | Bug | 优先级 | 状态 | 修复要点 |
+|---|-----|--------|------|----------|
+| 勘察P2-2 | build_persona_6layer 取前 200=最早 200（应最新） | P2 | ✅ 已修 | msgs 有 created_at 降序取最新 200、无时间戳 msgs[-200:] 兜底；occupation/birthday 由 chat_importer 全量提取不受窗口影响；重跑 JSON total=11608 三字段非空、notes=近期对话 |
+| 勘察P3-2 | persona L1 notes 二进制过滤不完整（只匹配 b' 单引号） | P3 | ✅ 已修 | 正则扩展 b' 与 b" 双引号形式 + \x repr；提取侧缓解不删聊天行 |
+| 勘察-快照 | take_daily_snapshot 快照形状漂移（dump get_current()=18+loyalty 无 health vs 落库 18+health） | 低-中 | ✅ 已修 | 快照前 _clamp_scores 丢 loyalty + 补 health（与 _save_current 同序）；蛋卷既有快照已是正确形状 |
+| 勘察-低 | ocr_franken DEFAULT_FOCR_MODEL_DIR 硬编码 parents[3] 未走冻结感知 | 低 | ✅ 已修 | 改 _resolve_app_root()/tools/franken_ocr/models（与 focr 候选同根，开发/冻结态一致） |
+| W7-1 | game_system 与 affection_engine 双写 current_affection（随机增量泄漏进权威 scores_json） | P2 | ✅ 已修 | 写域隔离：_writeback_affection_delta 改为 load_from_db() 重载内存到权威 DB 值；随机 bump（affinity +random1-3/intimacy+random2-5）只留内存侧；current_affection 只由 affection_engine.update_from_message 确定性写分；R5 interaction_writeback 审计行随之移除（该路径不再写 DB）；5 次 record_interaction 后 total 不变 |
+| W7-2 | ocr_franken env 优先级被 PATH 抢占（R5 四层解析半修） | P2 | ✅ 已修 | _find_focr 顺序改 env OCR_FOCR_EXE → which("focr") → 候选表；三场景验证 env 胜 PATH |
+| W7-3 | 双 config.json first_run/onboarding_done 矛盾（根 config.json first_run=true → is_first_run 从根启动= True 重复引导） | P2 | ✅ 已修 | 根 config.json（gitignored 模板）同步四键：first_run=true→false、补 onboarding_done=true、wechat.monitor_enabled→false、补 vision_monitor_enabled=false；两侧一致 is_first_run=False；登记建议 config_service 默认路径统一 data/config.json |
+| W7-4 | financial_reports id=63/65 report_json 内嵌 stress_index 88.53 与列 88 不一致（R5 迁移残留） | P2 | ✅ 已修 | JSON stress_index 对齐列值 88（列 int 为 _save_report 口径）；4 行短事务迁移 |
+| W7-5 | registry 同类矛盾：free_llm_com/ovhcloud_anon/nvidia_build 仍默认启用但 verified_bad | P3 | ✅ 已修 | 同 ssh 口径收口：enabled_by_default→False、priority 2/3/13→81/82/83；实测 404/DNS 失败/需鉴权证据；zero_config top3 仍 llm7/pollinations/ollama；27 gateway 测试绿 |
+| W7-6 | 根 config.json wechat.monitor_enabled 仍 true（R3.3-70 决策要求 false） | P2 | ✅ 已修 | 随 W7-3 同步 false；核实根+data 两侧两开关均 false/false |
+| W7-7 | financial_reports summary 类型不统一（id=6/61 整数 0 vs 73 行字符串） | P3 | ✅ 已修 | JSON summary 统一字符串 "0" |
+| W7-8 | scam_patterns total_hits 实为加权和却按「信号数」措辞 | P3 | ✅ 已修（文案） | advice 措辞改「加权信号强度仅为/达 N」；阈值比较与 confidence 公式未动 |
+| 勘察P1-2 | data_pool risk_level 枚举缺「极高」（schema 4 档 vs 实际 5 档） | P1 | ✅ 已修 | 枚举补「极高」（低/中/高/极高/观察）；DAL 校验不再误报；下游 6 消费点 grep 无漏判 |
+| 勘察P2-1 | vision_monitor_enabled 配置路径不一致（preview_panel 读顶层 vs application 读 wechat 子键） | P2 | ✅ 已修 | wechat_preview_panel.py（非冻结区）改读 wechat.vision_monitor_enabled；两读取点同键 false 一致；开关值未动 |
+| 勘察P2-3 | retention 默认 keep=500 会删蛋卷 96%（验收基线风险） | P2 | ✅ 已修（勘察确认） | 调用链勘察：唯一自动路径=application QTimer worker 已由 enabled（缺省 False）短路，config 该段为空→定时器不挂；CLI/测试/干跑脚本均非自动删除；确认无绕过配置漏传链 |
+| 勘察P3-1 | retention A 策略日期归一化缺失（B 有 REPLACE('T',' ') A 无） | P3 | ✅ 已修 | A 策略 ROW_NUMBER ORDER BY 补 REPLACE('T',' ')；副本库同日边界验证修复前误留 id=1 修复后保留 id=2 |
+| A3 | 外部并发会话核实 | — | 📋 已登记 | R6 复核 20 文件全部 mtime ≤ R5 提交 06:47:08，无新异常；维持记录不修 |
+
+## R6 验证轮结论（2026-11-03）
+- pytest 全量 **2550 passed / 2 skipped / 0 failed**（883s，与 R5 基线持平）
+- DB 只读抽查全 PASS：integrity=ok、39 表、24,489、蛋卷 11,608、total=73.9、deception 空=0、loyalty 28、stage_log 3 行+唯一索引、snapshot 蛋卷 19 键=18+health 无 loyalty、financial limit≤0=0 + stress_index 列=JSON + summary 全字符串
+- SHA256：11 个改后文件（persona/affection_engine/game_system/ocr_franken/data_pool/wechat_preview_panel/chat_retention/registry/scam_patterns/loveai.db=CA3BC3D7/根 config）+ 12 个 .bak 全串 MATCH
+- 双写隔离闭环：affection_events interaction_writeback=0（路径已移除，源码 _writeback_affection_delta 仅 load_from_db）——R5 说明随之闭环
+- 双侧 config 四键一致（root==data：first_run=false/onboarding_done=true/monitor_enabled=false/vision_monitor_enabled=false）
+- 功能抽查 5 项 PASS（persona 最新 200 窗口/focr env 优先/registry 三条 disabled+top3/双写隔离/retention 归一化源码确认）
+- R1-R5 冻结回归：8 文件前缀零漂移（无回归）
+- 证据：work_logs\acceptance_evidence_20261103_r6.md；fix md：fix_20261103_r6_persona.md / snapshot_shape.md / dual_scoring.md / focr_env.md / focr_modeldir.md / config_contract.md / root_config_scam.md / financial_residual.md / registry_rest.md

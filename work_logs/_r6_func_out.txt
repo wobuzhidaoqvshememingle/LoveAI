@@ -1,0 +1,10 @@
+=== persona window ===
+notes_first80= NEWESTMARKER_QQQ NEWESTMARKER_QQQ NEWESTMARKER_QQQ
+NEWEST in notes= True
+OLDEST in notes= False
+evidence_chars= 2749
+WINDOW_OK= True
+
+=== focr env priority ===
+env+PATH -> env wins: True got= C:\Users\87433\AppData\Local\Temp\fake_focr_r6.exe
+env removed -> PATH fallback: True got= C:\PATH_HAS\focr.exe

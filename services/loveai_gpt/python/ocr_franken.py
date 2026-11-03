@@ -69,7 +69,9 @@ WEIGHTS_HINT = ("int8 权重约 4.16GB，需与 focr.exe 同目录或按 franken
                 "README 配置（FOCR_MODEL_PATH 指向含 unlimited-ocr.v0.7.0.int8.focrq 的目录）")
 
 # 本机实测权重路径（第四批任务1 下载，hf-mirror 三分片重组）
-DEFAULT_FOCR_MODEL_DIR = Path(__file__).resolve().parents[3] / "tools" / "franken_ocr" / "models"
+# 口径与 focr 候选统一：走 _resolve_app_root()（冻结感知），避免 parents[3] 与
+# runtime_paths 根目录在 PyInstaller 冻结态不一致。
+DEFAULT_FOCR_MODEL_DIR = _resolve_app_root() / "tools" / "franken_ocr" / "models"
 
 
 class FrankenOCR:
@@ -118,7 +120,10 @@ class FrankenOCR:
         return None
 
     def _find_focr(self) -> str | None:
-        """PATH 或候选目录查找 focr.exe"""
+        """查找 focr.exe：env OCR_FOCR_EXE 最高优先，其次 PATH focr，最后候选表。"""
+        env = os.environ.get("OCR_FOCR_EXE")
+        if env and Path(env).exists():
+            return env
         found = shutil.which("focr") or shutil.which("focr.exe")
         if found:
             return found

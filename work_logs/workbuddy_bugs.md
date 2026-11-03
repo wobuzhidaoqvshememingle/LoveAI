@@ -378,3 +378,87 @@
 - R4 修复核实：6+2 项**全部落地验证 PASS**（DB 20 项 + 代码回归逐文件）；pytest 子集 243 passed / 0 failed
 - 最值得修：**financial_reports 存量脏数据（P1）**——R4 修了新写入但 4 个 person 最新行 limit=0 仍恒判 dangerous；修法明确（迁移清理或读时重校验）
 - 登记待人工/跟进（不重复报）：W5-4 +6.0 跳变（已登记，62.1→68.1 补充证据）、config first_run 回写（已登记，settings_dialog 30 次全量写盘确认）、二进制垃圾 1,755 红线、OpenRouter key、workflow JSON 脚本
+
+---
+
+## [第7轮] 2026-11-03 07:00
+
+> 基线 = R5 完成（commit 1e263ae + tag fix_20261103_r5，工作树干净；pytest 全量 2550 passed/2 skipped/0 failed）。R5 已闭环第 6 轮 8 条。本轮核实 R5 修复结果 + 回归审查 + 找新 bug + 外部并发 mtime 复核。
+
+### 测试结果
+
+- pytest 子集 `-k "memory or chat_assist or wechat or deception or compass or preference"` = **243 passed / 0 failed**（22.1s）
+- 补充 `test_financial_analyzer.py + test_chat_importer_occupation.py` = **19 passed / 0 failed**（2.7s，R5 新增/修改测试全绿）
+- 无失败 traceback
+
+### R5 修复回归审查（逐文件）
+
+| 改动 | 回归审查结果 |
+|---|---|
+| financial_analyzer 存量迁移（37 行+report_json 同步） | ✅ 列与 report_json 在 consumption_level/limit 上 0 mismatch；枚举 low32/mid41/mid_high2 无中文/unknown；4 原坏 person limit=6765（=5500×1.5×0.82 精确吻合）/ratio(500)=0.074；get_latest_report(:428 update) 与 _save_report(:763) 同源同步——**但 stress_index 列 vs JSON 有 2 处残留不一致，见新 bug #3（P2）** |
+| game_system interaction_writeback 审计 | ✅ 事务位置正确（BEGIN IMMEDIATE :249 → UPDATE :270 → INSERT :278 → commit :297，同事务；异常 rollback+raise 无半写）；列对齐 affection_engine._log_event——**但暴露既有双写问题，见新 bug #1（P2）** |
+| affection_engine INSERT OR IGNORE + 唯一索引 | ✅ CREATE UNIQUE INDEX IF NOT EXISTS 幂等重复跑不报错；库 3 行无重复（蛋卷 6→7@73.9 + demo 4→5/5→6） |
+| onboarding/main_window first_run 收口 | ✅ 收口真实有效：main_window 经同一存活 ConfigService 读(:321)/写(:338-339)；settings_dialog set_all 是 merge 不替换，onboarding_done 不被回写；onboarding.py is_first_run 现仅单测注入缝 |
+| affection_snapshots 接真实 person | ✅ take_daily_snapshot 接 apply_daily_decay:1243-1246（DELETE+INSERT 当日幂等）；蛋卷快照 id=29（2026-11-03/73.9）在档 |
+| ocr_franken 四层路径 | ⚠️ 半修：app_root 冻结感知正确、随包路径与 DEFAULT_FOCR_MODEL_DIR 一致——**但解析优先级反转，见新 bug #2（P2）** |
+| registry huggingface_ssh 收口 | ✅ enabled_by_default=False/priority=80；zero_config top3 仍 llm7/pollinations/ollama 未被破坏；main.py:136 只注册 verified_ok（huggingface_ssh 本就不进路由表）——**同类矛盾未收口，见新 bug #5（P3）** |
+| 新测试质量 | ✅ test_financial_analyzer:120-147 真断言 invalid 全回退 None + " HIGH "→"high" 归一；occupation 5 例独立 test 函数覆盖到位 |
+
+### 第 6 轮清单修复状态核实
+
+| 项 | 状态 |
+|---|---|
+| W6-1 financial 存量迁移（枚举全标准+limit 重算+report_json 同步） | ✅ 已修（stress_index 残留见新 bug #3） |
+| W6-2 单测补齐（financial invalid + occupation 5 例） | ✅ 已修（19 passed） |
+| W6-3 huggingface_ssh 注册表收口 | ✅ 已修（同类矛盾见新 bug #5） |
+| W5-4 interaction_writeback 审计行 | ✅ 代码已修（生产库行=0=前向路径，重启后真实交互自然产生） |
+| W6-4 stage_log UNIQUE 索引 | ✅ 已修（3 行+唯一索引在位） |
+| W6-5 Onboarding 双写统一+first_run 根因 | ✅ 已修（收口有效）——**但根 config.json 侧 first_run=true 未被覆盖，见新 bug #4（P2）** |
+| W6-6 affection_snapshots 接真实 person | ✅ 已修（蛋卷快照在档） |
+| W6-7 ocr_franken 四层路径 | ⚠️ 半修（env 优先级被 PATH 抢占，见新 bug #2） |
+| W6-8 R3.3-46 文档标注 | ✅ 已修（仅文档） |
+| A3 外部并发 mtime 复核 | ✅ 冻结区 20 文件全部 ≤ R5 提交 06:47:08，无 AFTER_R5；shm/wal 晚于提交系只读打开 WAL 触碰（-wal=0 字节），非外部并发 |
+
+### 新 bug（第 7 轮新增）
+
+- **[P2] game_system 与 affection_engine 双写 current_affection，随机增量泄漏进权威 scores_json** | `app/service_facade.py:1203` + `:1209`；`services/game_system.py:270-296` | 同一轮 analyze_chat 中 service_facade 先 `_update_affection_from_analysis`（→affection_engine.update_from_message 对 current_affection 绝对重算 INSERT OR REPLACE），紧接着 game_system.record_interaction 又 `UPDATE total_score=旧值+random(1~3)` 并 `scores_json.intimacy/trust += di/dt`。两套打分模型写同一行：game_system 随机增量会泄漏进 affection_engine 的权威 scores_json 维度。复现：任意一轮 analyze_chat 后查 current_affection.scores_json，intimacy/trust 比推理层应得值多随机 2~5。非 R5 引入（F-R2-2 既有），R5 加的 interaction_writeback 审计行使其重启后显性化。修复：两路径合并打分或隔离写域（game_system 只写内存侧分，持久化归 affection_engine）。
+
+- **[P2] ocr_franken env 优先级被 PATH 抢占（R5 四层解析半修）** | `services/loveai_gpt/python/ocr_franken.py:120-128` | `_find_focr()` 第一行 `shutil.which("focr")` 命中即 return，早于 DEFAULT_FOCR_CANDIDATES 循环（env OCR_FOCR_EXE 在循环首位 :55-57）。docstring :48-53 承诺"env 最高优先"，实际顺序为 PATH → env → 随包 → F:/G:。复现：设 OCR_FOCR_EXE=D:\custom\focr.exe 且 PATH 内有旧版 focr → 用 PATH 旧版而非 env 指定版。修复：先查 env 再 which。
+
+- **[P2] 双 config.json 的 first_run/onboarding_done 矛盾（R5 只修了 data/config.json 侧）** | `config.json:5`（根，first_run=true 无 onboarding_done）vs `data/config.json:5,147`（first_run=false + onboarding_done=true）；`services/config_service.py:16` 默认 `config_path="config.json"`（相对路径，从项目根启动加载根 config.json） | is_first_run()（config_service.py:122-123）从根目录启动返回 True → 已完成新手引导的用户再次进入 onboarding。复现：从项目根 `python -c "from services.config_service import ConfigService; print(ConfigService().is_first_run())"` → True（应 False）。修复：统一单一 config 源或根 config.json 同步 first_run=false。
+
+- **[P2] financial_reports report_json 与列 stress_index 不一致（R5 迁移残留）** | `data/loveai.db` financial_reports id=63/65 | 列 stress_index=88（取整），report_json 内嵌 "stress_index": 88.53（浮点原值）——R5 迁移把列取整但未同步 JSON 键。消费侧若读 report_json 拿 88.53、读列拿 88，两口径不一致。复现：`SELECT id, stress_index, report_json FROM financial_reports WHERE id IN (63,65)`。修复：同步重建这两行 report_json 的 stress_index 键。
+
+- **[P3] registry 同类矛盾未收口：free_llm_com/ovhcloud_anon/nvidia_build 仍 enabled_by_default=True 但 verified_bad** | `gateway/app/providers/registry.py:167,181,337` | 与 R5 修的 huggingface_ssh 同类（enabled_by_default=True 但 _PROBE_RESULTS :1387-1390 标 404/DNS/404）；main.py:136 只自动注册 verified_ok 故不实际路由，但 dashboard 展示/手动开启时误导。修复：同 huggingface_ssh 收口。
+
+- **[P3] 根 config.json 的 wechat.monitor_enabled 仍为 true（R3.3-70 决策要求 false）** | `config.json` wechat 段 | data/config.json 已 false 且 config_service.py:60 兜底默认已改 false，但根 config.json 文件里 "monitor_enabled": true 未同步。若从根目录启动加载根 config.json，微信监听闸仍打开。修复：同步根 config.json。
+
+- **[P3] financial_reports summary 字段类型不一致** | `data/loveai.db` financial_reports id=6/61 | 73 行 summary 为字符串，2 行（prod_demo/wx_Lee512769）report_json 内 "summary": 0（整数）。类型不统一可能触发下游 JSON schema 校验或字符串拼接报错。修复：统一为字符串。
+
+- **[P3] scam_patterns total_hits 实为加权和却按"信号数"措辞** | `services/scam_patterns.py:353,360,385` | `total_hits=int(round(top_raw))` 而 top_raw=Σ(n*weight)（:322）非原始信号条数；advice 写"聚集了 N 个信号"会高估；阈值 MIN_SIGNALS=3 作用于加权和（2 个 1.5 权重信号即达 3）。设计偏差非崩溃。修复：措辞改"信号强度"或阈值用原始计数。
+
+### 需求对照差异（第 7 轮）
+
+- **R3.3-86~90 不存在**：docs/功能需求文档.md 最后一条为 R3.3-85（L4252），其后无条目，对照区间为空。
+- **R3.3-61~76 逐条核对无新差异**：61（话术 264 条/12 场景在冻结区 script_library.py）✅ / 62（output_normalizer+quality_check）✅ / 63 ✅ / 64 ✅ / 65（87 条 provider 注册表）✅ / 66（OpenRouter eligible=2<3 已知登记）✅ / 67（仅 Cherry Studio 已知登记）✅ / 68（未开发如实登记）✅ / 69（暂缓）✅ / 71 ✅ / 72（部分落地如实登记）✅ / 73（桌宠视觉部分完成已登记）✅ / 74（技术债已登记）✅ / 75（OBJECTIVE_KEYS 六维无 loyalty 已确认，与 R3.3-78 待拍板一致）✅ / 76（桌宠打包已登记）✅。所有遗留均已在文档状态行如实登记，无未登记差异。
+
+### 非 bug 说明（附证据）
+
+- **DB 核实 R5 修复整体 PASS**：integrity=ok、表数 39、chat_messages 24,489（蛋卷 11,608 received 4,190/sent 7,418 不动）、deception 5,574 空=0、loyalty 28↔current_affection 28、scores_json 19 键无 loyalty、蛋卷 total=73.9/stage 7、stage_log 3 行+唯一索引、snapshot 蛋卷 2026-11-03/73.9/19 键、interaction_writeback=0（前向路径）、persons 323 is_active 唯一、蛋卷三字段非空+soul_path 相对路径。
+- **deception_events 蛋卷 5,430 行（97.4%）非异常**：微信历史导入回填数月前对话，检测器对回填消息逐批跑批产生事件，时间戳跟随消息原始时间（最早 2026-04-14），event_type 分布（late_night 4,594/interest_reaction 561/thirdparty_badmouthing 419）为正常产出。
+- **sqlite_sequence 落差**（affection_events seq=62 vs 57 等）：历史删除所致，无异常。
+- **冻结区 mtime 复核**：knowledge\ 代表文件 ≤2026-10-04、wechat_*.py 最新 services\loveai_gpt\python\wechat_db_export.py=04:25:54、boost_glide_planner.py=2026-10-30，全部 ≤ R5 提交 06:47:08，无 AFTER_R5；loveai.db=06:20:06 符合先改库后提交时序。
+- **loveai.db-shm/wal 晚于 R5 提交非外部并发**：-wal=0 字节无页写入，-shm 为只读 mode=ro 打开 WAL 库自动触碰共享内存索引所致。
+- **config 备份齐全**：loveai.db.bak_20261103_r5_financial_data(06:18) / bak_20261103_r5_snapshots(05:24) / bak_20261103_r4_startup_probe(05:24)。
+- **GUI WARNING 均为外部渠道**（llm7 model_unavailable 400、pollinations 402 FREE_LIMIT 45s/IP），free_model_router 正确熔断 fallback，非代码 bug。
+- **vision_collector move_offscreen**（:165 移 (-32000,0)/:181 复位 (0,0)）：文档化离屏抓屏权衡，覆盖原窗口坐标属设计取舍。
+- **persona_extraction_full.json 健康**：1,921B、UTF-8 零垃圾、三字段有值、layers 0~5 有内容、family_context（双亲/离婚中/弟姐哥）、total=11,608 与 DB 吻合；persona_profile.json 78,463B / SOUL.md 3,132B / personality.json 2,095B 在位。
+- **scam_patterns next()**（:368-370）：stage_stats 与 SCAM_CHAINS 同源不会 StopIteration。
+
+## 汇总（第 7 轮）
+
+- 本轮新增：**P2×4 + P3×4 = 8 条**（无 P0/P1）
+- R5 修复核实：8+1 项**整体 PASS**（DB 全项 + 代码回归逐文件；ocr_franken 半修、financial stress_index 残留、根 config.json 未覆盖 3 个角落见新 bug）
+- pytest 子集 243 + 补充 19 = 全绿 0 failed；R5 验证轮全量 2550 passed/2 skipped/0 failed
+- 最值得修：**双写 current_affection（P2）**——service_facade 里 affection_engine 权威重算与 game_system 随机增量写同一行，scores_json 维度被污染，且 R5 审计行重启后显性化；**根 config.json first_run=true（P2）**——R5 只修了 data/config.json 侧，从根启动 is_first_run() 仍 True 会重复 onboarding
+- 登记待人工/跟进（不重复报）：二进制垃圾 1,755 红线、workflow JSON 脚本、OpenRouter key、R3.3-78、微信两开关（data/config.json 侧已 false，根 config.json 侧见新 bug #6）、E2E 只读、冻结区只登记、外部并发 mtime（本轮复核无新异常）

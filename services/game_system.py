@@ -230,80 +230,23 @@ class GameSystem:
             logger.debug("game_system.record_interaction 回写 DB 好感度失败（仅内存生效）：%s", e)
 
     def _writeback_affection_delta(self, da: float, di: float, dt: float) -> None:
-        """把 record_interaction 的内存增量按 person_id 增量回写 current_affection。
+        """R6 双写隔离：record_interaction 的随机增量不再写 current_affection。
 
-        增量语义：DB.total_score += da；scores_json.intimacy / trust 分别 += di / dt（钳制 0-100）。
-        注意：current_affection 表无独立 intimacy/trust 列，二者存于 scores_json 内。
-        短事务（BEGIN IMMEDIATE）+ busy_timeout，避免 GUI 占用库时锁冲突。
-        任何失败静默降级（仅内存生效），绝不影响主对话流程。
+        历史问题（F-R2-2 既有）：本方法把随机增量（affinity +random(1~3)、
+        intimacy/trust +random(2~5)）UPDATE 进 current_affection.total_score / scores_json，
+        与 service_facade._update_affection_from_analysis（affection_engine.update_from_message
+        权威重算）写同一行 → 随机成分泄漏进权威分。
+
+        修复：写域隔离——
+        - current_affection 权威行只由 affection_engine.update_from_message 写（确定性）。
+        - game_system 内存侧（affinity/intimacy/trust）保留随机 bump 作游戏手感展示。
+        - 本方法不再写 DB，改为把内存重载到权威 DB 值（load_from_db），保证内存=权威库口径。
+        任何失败静默降级，绝不影响主对话流程。
         """
-        if not da and not di and not dt:
-            return
-        pid = self.person_id
-        if not pid:
-            return
-        path = _resolve_db_path()
-        conn = sqlite3.connect(path, timeout=5.0)
         try:
-            conn.execute("PRAGMA busy_timeout = 5000")
-            conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute(
-                "SELECT total_score, scores_json FROM current_affection WHERE person_id = :pid",
-                {"pid": pid},
-            ).fetchone()
-            if not row:
-                conn.rollback()
-                return
-            new_total = max(0.0, min(100.0, float(row[0] or 0) + float(da)))
-            try:
-                scores = json.loads(row[1] or "{}")
-                if not isinstance(scores, dict):
-                    scores = {}
-            except (json.JSONDecodeError, TypeError):
-                scores = {}
-            if di:
-                scores["intimacy"] = max(
-                    0.0, min(100.0, float(scores.get("intimacy", 0) or 0) + float(di)))
-            if dt:
-                scores["trust"] = max(
-                    0.0, min(100.0, float(scores.get("trust", 0) or 0) + float(dt)))
-            conn.execute(
-                "UPDATE current_affection SET total_score = :t, scores_json = :sj, "
-                "updated_at = datetime('now') WHERE person_id = :pid",
-                {"t": new_total, "sj": json.dumps(scores, ensure_ascii=False), "pid": pid},
-            )
-            # W5-4（P1）：回写同步写一条 affection_events 审计行（同一事务，随 commit 落库），
-            # 消除"62.1→68.1 回写无事件"的审计断链。字段对齐 affection_engine._log_event。
-            _old_total = float(row[0] or 0)
-            conn.execute(
-                "INSERT INTO affection_events "
-                "(person_id, changed_at, dim, delta, reason, total_before, total_after, "
-                " stage_before, stage_after, event_type) "
-                "VALUES (:pid, datetime('now'), '__total__', :delta, :reason, "
-                " :tb, :ta, :sb, :sa, 'interaction_writeback')",
-                {
-                    "pid": pid,
-                    "delta": round(float(da), 2),
-                    "reason": (
-                        f"互动回写 affinity{float(da):+.1f}"
-                        f"/intimacy{float(di):+.1f}/trust{float(dt):+.1f}"
-                    )[:300],
-                    "tb": round(_old_total, 1),
-                    "ta": round(float(new_total), 1),
-                    "sb": max(0, min(9, int(_old_total // 10))),
-                    "sa": max(0, min(9, int(float(new_total) // 10))),
-                },
-            )
-            conn.commit()
-            logger.debug(
-                "game_system 回写好感度：pid=%s da=%s di=%s dt=%s total=%.1f",
-                pid, da, di, dt, new_total,
-            )
-        except Exception:
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
+            self.load_from_db()
+        except Exception as e:  # noqa: BLE001
+            logger.debug("game_system 重载权威好感度失败（仅内存生效）：%s", e)
 
     def load_from_db(self, db_path: str | None = None) -> bool:
         """从 DB 加载当前激活人物的真实好感度（P1 桥接修复）。

@@ -164,8 +164,10 @@ FREE_PROVIDER_CATALOG: list[dict] = [
         "free_tier_note": "无注册 30 RPM，注册后更高；社区项目端点可能变",
         "is_zero_config": True,
         "needs_verify": True,
-        "enabled_by_default": True,
-        "priority": 2,
+        # R6(W6-3) 口径收口：实测 verified_bad（2026-10-10 chat 404/403，端点已变更），
+        # 不可达不得默认启用；priority 由 2 沉底到 81（原与 llm7 同档 2，会抢占可达端点）。
+        "enabled_by_default": False,
+        "priority": 81,
         "cost_tier": "free",
     },
     {
@@ -178,8 +180,10 @@ FREE_PROVIDER_CATALOG: list[dict] = [
         "free_tier_note": "匿名层 2 RPM，注册后提升",
         "is_zero_config": True,
         "needs_verify": False,
-        "enabled_by_default": True,
-        "priority": 3,
+        # R6(W6-3) 口径收口：实测 verified_bad（2026-10-10 DNS 解析失败，旧端点失效；
+        # 新端点 ovhcloud_kepler 实测 403 需鉴权），不可达不得默认启用；priority 由 3 沉底到 82。
+        "enabled_by_default": False,
+        "priority": 82,
         "cost_tier": "free",
     },
     {
@@ -334,8 +338,10 @@ FREE_PROVIDER_CATALOG: list[dict] = [
         "free_tier_note": "聚合多个国产开源大模型，免费额度大方；端点需用户确认",
         "is_zero_config": True,
         "needs_verify": True,
-        "enabled_by_default": True,
-        "priority": 13,
+        # R6(W6-3) 口径收口：实测 verified_bad（2026-10-10 404，build.nvidia.com 需 API Key），
+        # 不可达不得默认启用；priority 由 13 沉底到 83。
+        "enabled_by_default": False,
+        "priority": 83,
         "cost_tier": "free",
     },
     {
