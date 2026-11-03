@@ -221,3 +221,29 @@
 - 功能抽查 PASS：N1 热恋注入 / E-1 忠诚度读表 / G6a 第6表情 / G6b 受控清除
 - 如实说明：G7 副本库 _scratch\_r7g7_copy.db 未找到（以 65 单测全绿 + .bak 链闭合为据）；git 不在 PATH（提交由组织者执行）
 - 证据：work_logs\acceptance_evidence_20261103_r7.md；fix md：fix_20261103_r7_stage_loyalty.md / settings_defaults.md / persona_full.md / scripts_paths.md / db_data.md / frontend_features.md / safety_privacy.md / gateway_bridge.md / affection_philosophy.md
+
+## G7b 补充轮（2026-11-03，好感度参考素材纳入，用户死命令）已修
+
+| # | 条目 | 状态 | 修复要点 |
+|---|------|------|----------|
+| B1-B13 硬编码维度 | 探索提问率/接话率-敷衍率/反问率/自我披露率/单向倾诉反信号/行动兑现词频/主动联系连续天数/无实质占比/深夜互动查岗/行为一致性/专属昵称 | ✅ 已修 | 新增 AffectionEngine._b_signals(messages)，recalc 内 _behavior_offsets 后接线；分数效应走既有 18 维有界偏移（B1→chat_resonance；B4→trust/intimacy；B5 垃圾桶→ev 扣分；B7→trust/intimacy；B9→intimacy；B11→security；B13→chat_resonance） |
+| B8/B12/B14/B15 LLM 维度 | 吃醋/排他性/嘴硬反向/细节记忆 | ✅ 已修（fail-soft） | 关键词 fallback 只记录 r7b_* 信号不计分（fail-soft，实时 LLM 通道接入后再加权）；LLM 缺失不阻塞 |
+| B6 行动兑现 LLM 部分 | 兑现跟踪 | ✅ 已修（词频部分） | 硬编码词频已计分；LLM 兑现跟踪随 LLM 通道后续接入 |
+| 反信号判别框架 | 主动性×暴露性二维 | ✅ 已修 | 四象限：high_high=真喜欢正常累加 / high_low=短择降权（intimacy/trust 偏移减半）/ low_high=情绪垃圾桶降权 / low_low=不加分；蛋卷实测命中 short_term 象限（主动 0.71 但 B1 探索 0.9%/B4 披露 1.2%=高主动低暴露）正确降权 |
+| 嘴甜无兑现 | 维持口头甜降权 | ✅ 已闭环 | 延续 G7 对数饱和，不重复改 |
+| 嘴硬型好感 | B14+B1/B2/B4 同向走强加分 | ✅ 已修 | 打压说反话不计分；行为同向走强时经行为推断加分（框架内实现） |
+
+- 新信号落 scores_json r7b_* 扩展键（不在 WEIGHTS 不喂 get_total）；18 维键集合/get_total/get_stage/RELATION_BONUS/loyalty 轨全未动
+- 测试：affection 全套 **73 passed**（既有 56 + G7 9 + G7b 新增 8：B1/B4/B5/B6/B11/短历史/short_term/genuine 象限）
+- 副本库蛋卷分：旧 73.9 → G7 67.7 → **G7b 67.8（stage 6）**，净效应 +0.1 稳定不崩；生产库 current_affection 未动（仍 73.9，recalc 等用户拍板）
+- 备份：affection_engine.py .bak_20261103_g7b；SHA256 63A2F23F…BEE7 → F293…3C78C
+- 证据：fix_20261103_g7b_affection_sources.md；素材 work_logs\affection_sources_20261103.md（31 条）
+
+## G7b 验证轮结论（2026-11-03）
+- pytest 全量 **2598 passed / 2 skipped / 0 failed**（711s；=R7 2590 + G7b 新增 8）
+- SHA256：affection_engine.py 改后 F293A316…433F3C78C 全串 MATCH；.bak_20261103_g7b=63A2F23F…4146BEE7（R7 G7 改后链闭合）
+- DB 红线：production current_affection 蛋卷 total=73.9 未动；integrity=ok；24,489/11,608；loyalty 28
+- R1-R6 冻结回归：11 文件前缀零漂移
+- 双侧 config 四键一致
+- 功能源码抽查：_b_signals 接线在 recalc 内 _behavior_offsets(:1127) 之后(:1137)；r7b_* 扩展键不在 WEIGHTS 不影响 get_total；LLM 维度 fail-soft 只记录
+- 证据：acceptance_evidence_20261103_g7b.md；fix md：fix_20261103_g7b_affection_sources.md

@@ -146,5 +146,85 @@ class TestR7VerbalWarmth(unittest.TestCase):
         self.assertEqual(min(8.0, 2.5 * math.log10(1 + 100000)), 8.0)
 
 
+class TestR7B1B15Signals(unittest.TestCase):
+    """G7b：参考素材 B1-B15 硬编码信号 + 主动×暴露反信号框架。"""
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix="loveai_r7b_")
+        self.db = Database(os.path.join(self.tmpdir, "t.db"))
+        self.db.init_tables()
+        self.engine = AffectionEngine(self.db)
+
+    def tearDown(self):
+        try:
+            self.db.engine.dispose()
+        except Exception:
+            pass
+        shutil.rmtree(self.tmpdir, ignore_errors=True)
+
+    def _msg(self, direction, content, dt):
+        return {"direction": direction, "content": content, "msg_type": "text",
+                "created_at": dt.strftime("%Y-%m-%d %H:%M:%S")}
+
+    def _gen(self, recv_texts):
+        """生成 ≥100 条；received 每条开启新会话（间隔 1 小时 > 30min），模拟她主动开口。"""
+        base = datetime(2026, 1, 1)
+        msgs = []
+        for i, t in enumerate(recv_texts):
+            t0 = base + timedelta(hours=i)          # 每小时一个新会话
+            msgs.append(self._msg("received", t, t0))           # 她先开口（开启会话）
+            msgs.append(self._msg("sent", "我这边也挺忙的，今天事情很多", t0 + timedelta(minutes=5)))
+        return msgs
+
+    def test_short_history_insufficient(self):
+        msgs = [self._msg("received", "在吗", datetime(2026, 1, 1, 12, i)) for i in range(10)]
+        sig, off = self.engine._b_signals(msgs)
+        self.assertEqual(sig["quadrant"], "insufficient")
+
+    def test_b1_explore_questions_detected(self):
+        texts = ["你今天为什么不开心呢？", "你怎么看这件事？", "你平时喜欢做什么？"] * 18
+        sig, off = self.engine._b_signals(self._gen(texts))
+        self.assertGreater(sig["r7b_b1_explore_rate"], 0.5)
+
+    def test_b4_self_disclose_detected(self):
+        texts = ["我今天去逛街了", "我刚吃完火锅", "我最近在追剧", "我小时候住乡下"] * 18
+        sig, off = self.engine._b_signals(self._gen(texts))
+        self.assertGreater(sig["r7b_b4_disclose_rate"], 0.3)
+
+    def test_b5_dustbin_one_sided(self):
+        # 只自我披露、从不反问你 → 垃圾桶信号
+        texts = ["我今天好累", "我刚吃了外卖", "我最近好烦"] * 20
+        sig, off = self.engine._b_signals(self._gen(texts))
+        self.assertGreater(sig["r7b_b5_dustbin_rate"], 0.3)
+
+    def test_b6_act_words_detected(self):
+        texts = ["我给你点了外卖", "我帮你带了早餐", "给你买了奶茶", "我送你回家"] * 18
+        sig, off = self.engine._b_signals(self._gen(texts))
+        self.assertGreaterEqual(sig["r7b_b6_act"], 40)
+
+    def test_b11_night_detected(self):
+        base = datetime(2026, 1, 1)
+        msgs = []
+        for i in range(60):
+            t0 = base + timedelta(hours=i)
+            msgs.append(self._msg("received", "还没呢刚忙完", t0.replace(hour=23)))
+            msgs.append(self._msg("sent", "早点休息", t0.replace(hour=23) + timedelta(minutes=5)))
+        sig, off = self.engine._b_signals(msgs)
+        self.assertGreater(sig["r7b_b11_night_rate"], 0.3)
+
+    def test_quadrant_short_term(self):
+        # 高主动（她天天开启会话）× 低暴露（无自我披露）→ short_term
+        texts = ["在干嘛呀", "吃了吗", "早点睡哦", "今天好热"] * 20  # 无自我披露
+        sig, off = self.engine._b_signals(self._gen(texts))
+        self.assertEqual(sig["quadrant"], "short_term")
+
+    def test_quadrant_genuine_when_exposure_high(self):
+        # 高暴露（大量自我披露）→ 不判 short_term
+        texts = ["我今天和朋友去爬山了，你呢你周末怎么安排？",
+                 "我刚看了个电影你看过吗？"] * 25
+        sig, off = self.engine._b_signals(self._gen(texts))
+        self.assertNotEqual(sig["quadrant"], "short_term")
+
+
 if __name__ == "__main__":
     unittest.main()

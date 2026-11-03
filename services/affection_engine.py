@@ -1133,6 +1133,18 @@ class AffectionEngine:
             analysis["r7_behavior"] = behavior
             analysis["r7_verbal_warmth"] = round(verbal_warmth, 2)
 
+            # R7-G7b：B1-B15 参考素材维度 + 主动×暴露反信号框架
+            b_signals, b_offsets = self._b_signals(messages)
+            scores["intimacy"] = min(100, scores["intimacy"] + b_offsets["intimacy"])
+            scores["trust"] = min(100, scores["trust"] + b_offsets["trust"])
+            scores["emotional_value"] = min(100, scores["emotional_value"] + b_offsets["emotional_value"])
+            scores["security"] = min(100, scores["security"] + b_offsets["security"])
+            scores["chat_resonance"] = max(0, min(100, scores["chat_resonance"] + b_offsets["chat_resonance"]))
+            # r7b_* 信号落 scores_json 扩展键（不在 WEIGHTS，不影响 get_total）
+            scores.update({k: v for k, v in b_signals.items() if k != "quadrant"})
+            scores["r7b_quadrant"] = b_signals.get("quadrant", "genuine")
+            analysis["r7b_signals"] = b_signals
+
         total_score = self._save_current(person_id, scores)
         stage = self.get_stage(total_score)
         # R3.3-81（第3轮 P3）：重算写分同步写审计事件（时间/变化量/原因=analysis）。
@@ -1239,6 +1251,160 @@ class AffectionEngine:
             out["intimacy"] -= min(6.0, (0.7 - balance) * 15)
 
         return out
+
+    # ------------------------------------------------------------------ #
+    # R7-G7b：参考素材维度 B1-B15（普通人分享搜集轮）
+    #   硬编码 B1-B13 从消息时间线直接算；LLM 维度 B8/B12/B14/B15 先做关键词
+    #   fallback 信号记录（fail-soft：LLM 缺失/失败时该维度只记录不计分，不阻塞）。
+    #   信号落 scores_json 的 r7b_* 扩展键（不在 WEIGHTS 内，不影响 get_total 加权）；
+    #   分数效应只通过返回的 offsets 走既有 18 维偏移。
+    # ------------------------------------------------------------------ #
+    _B_QUESTION_MARK = ("?", "？", "吗", "呢", "怎么", "为什么", "啥", "嘛", "几")
+    _B_DISCLOSE = ("我今天", "我刚", "我最近", "我小时候", "我昨天", "我现在", "我刚才")
+    _B_ACT = ("给你点了", "我帮你", "给你买", "买了", "送你", "接你", "给你做", "陪你去", "帮你买")
+    _B_NICK = ("亲爱的", "笨蛋", "猪头", "乖乖", "猪猪", "臭宝")
+    _B_LOW_SUBSTANCE = ("在吗", "吃了吗", "吃饭了吗", "在干嘛", "干嘛呢", "忙吗")
+    _B_CHECK = ("几点回", "跟谁在一起", "你在哪", "在哪呢", "几点回家", "和谁在一起")
+    # LLM 维度关键词 fallback（只记录信号，不直接加分）
+    _B_JEALOUSY = ("你和别人", "你跟她", "你跟他", "异性", "吃醋", "嫉妒", "她是谁")
+    _B_EXCLUSIVE = ("不理别人", "划清界限", "不跟异性", "跟谁都不聊", "只跟你")
+
+    def _b_signals(self, messages: list[dict]) -> tuple[dict, dict]:
+        """R7-G7b：算 B1-B13 硬编码行为信号 + 反信号框架。
+
+        Returns:
+            (signals, offsets)
+            signals: r7b_* 观测信号（落 scores_json，不喂 get_total）
+            offsets: 走既有 18 维的加分/减分偏移
+        """
+        signals: dict = {}
+        offsets = {"intimacy": 0.0, "trust": 0.0, "emotional_value": 0.0,
+                   "security": 0.0, "chat_resonance": 0.0}
+        total = len(messages)
+        if total < self.R7_MIN_HISTORY:
+            signals["quadrant"] = "insufficient"
+            return signals, offsets
+
+        recv = [m for m in messages if m.get("direction") == "received"]
+        n = max(1, len(recv))
+
+        def _has(t, kws):
+            return any(k in t for k in kws)
+
+        # B1 探索提问率（指向"你"的疑问句占比）
+        b1 = sum(1 for m in recv
+                 if "你" in (m.get("content") or "") and _has(m.get("content") or "", self._B_QUESTION_MARK))
+        b1_rate = b1 / n
+        # B3 反问/抛新话题率（疑问句占比）
+        b3 = sum(1 for m in recv if _has(m.get("content") or "", self._B_QUESTION_MARK))
+        b3_rate = b3 / n
+        # B2 敷衍短冷 vs 认真接话
+        b2_cold = sum(1 for m in recv
+                      if len((m.get("content") or "").strip()) <= 3
+                      and (m.get("content") or "").strip() in ("嗯", "哦", "哦哦", "呵呵", "。。。", "好"))
+        b2_sub = sum(1 for m in recv if len(m.get("content") or "") > 15)
+        sub_rate = b2_sub / n
+        # B4 自我披露率（暴露性）
+        b4 = sum(1 for m in recv if _has(m.get("content") or "", self._B_DISCLOSE))
+        b4_rate = b4 / n
+        # B5 单向倾诉（自我披露且不反问你 = 情绪垃圾桶）
+        b5 = sum(1 for m in recv
+                 if _has(m.get("content") or "", self._B_DISCLOSE)
+                 and not ("你" in (m.get("content") or "")
+                          and _has(m.get("content") or "", self._B_QUESTION_MARK)))
+        b5_rate = b5 / n
+        # B6 行动词频
+        b6 = sum(1 for m in recv if _has(m.get("content") or "", self._B_ACT))
+        # B9 专属昵称
+        b9 = sum(1 for m in recv if _has(m.get("content") or "", self._B_NICK))
+        # B10 无实质内容
+        b10 = sum(1 for m in recv if _has(m.get("content") or "", self._B_LOW_SUBSTANCE))
+        # B11 深夜互动 + 查岗
+        b11_night = 0
+        for m in recv:
+            dt = self._parse_dt(m.get("created_at") or "")
+            if dt is not None and (dt.hour >= 23 or dt.hour < 6):
+                b11_night += 1
+        night_rate = b11_night / n
+        b11_check = sum(1 for m in recv if _has(m.get("content") or "", self._B_CHECK))
+        # B7 主动联系活跃天数（received 开启的会话按天去重）
+        active_days = set()
+        last_dt = None
+        gap = timedelta(minutes=self.R7_SESSION_GAP_MIN)
+        for m in messages:
+            dt = self._parse_dt(m.get("created_at") or "")
+            if dt is None:
+                continue
+            new_session = True
+            if last_dt is not None:
+                d = dt - last_dt
+                if timedelta(0) <= d < gap:
+                    new_session = False
+            if new_session and m.get("direction") == "received":
+                active_days.add(dt.date().isoformat())
+            last_dt = dt
+        span_days = max(1, len({m.get("created_at", "")[:10] for m in messages}))
+        active_day_ratio = len(active_days) / span_days
+        # B13 行为一致性（前段 vs 后段：疑问率/接话率是否持续升温）
+        half = len(recv) // 2
+        r1, r2 = recv[:half], recv[half:]
+        q1 = (sum(1 for m in r1 if _has(m.get("content") or "", self._B_QUESTION_MARK)) / max(1, len(r1)))
+        q2 = (sum(1 for m in r2 if _has(m.get("content") or "", self._B_QUESTION_MARK)) / max(1, len(r2)))
+        s1 = (sum(1 for m in r1 if len(m.get("content") or "") > 15) / max(1, len(r1)))
+        s2 = (sum(1 for m in r2 if len(m.get("content") or "") > 15) / max(1, len(r2)))
+        # LLM 维度关键词 fallback 信号记录（fail-soft，不计分）
+        b8 = sum(1 for m in recv if _has(m.get("content") or "", self._B_JEALOUSY))
+        b12 = sum(1 for m in recv if _has(m.get("content") or "", self._B_EXCLUSIVE))
+
+        # --- 分数效应（走既有 18 维偏移，全部有界）---
+        offsets["chat_resonance"] += max(-2.0, min(5.0, (b1_rate - 0.02) * 100))      # B1
+        offsets["chat_resonance"] += max(-2.0, min(4.0, (b3_rate - 0.10) * 30))       # B3
+        offsets["chat_resonance"] += max(-3.0, min(4.0, (sub_rate - 0.15) * 20))      # B2 认真接话
+        offsets["trust"] += max(-2.0, min(5.0, (b4_rate - 0.03) * 60))                # B4 自我披露→trust
+        offsets["intimacy"] += max(-1.0, min(2.5, (b4_rate - 0.03) * 30))             # B4→intimacy
+        offsets["emotional_value"] -= min(4.0, max(0.0, (b5_rate - 0.02)) * 40)       # B5 垃圾桶
+        offsets["trust"] += max(0.0, min(5.0, (active_day_ratio - 0.3) * 10))          # B7 持续主动
+        offsets["intimacy"] += max(0.0, min(2.5, (active_day_ratio - 0.3) * 5))
+        offsets["intimacy"] += min(3.0, b9 / 40.0)                                     # B9 专属昵称
+        offsets["security"] += max(-1.0, min(3.0, (night_rate - 0.10) * 8))            # B11 深夜粘人
+        offsets["chat_resonance"] += max(-3.0, min(3.0, (q2 - q1 + s2 - s1) * 20))     # B13 升温
+
+        # --- 反信号框架：主动 × 暴露 二维 ---
+        # proactive_ratio 用 G7 的会话主动率近似（received 开启占比）
+        n_sess = len(active_days)  # 近似；精确率在 _behavior_offsets 内
+        # 直接用 B7 active_day_ratio 作为主动代理，B4_rate 作为暴露代理
+        proactive = active_day_ratio
+        exposure = b4_rate
+        if proactive >= 0.30 and exposure < 0.03:
+            # 高主动 × 低暴露 = 短择/养备胎：口头撩拨≠投入，亲密/信任偏移减半
+            offsets["intimacy"] *= 0.5
+            offsets["trust"] *= 0.5
+            signals["quadrant"] = "short_term"
+        elif proactive < 0.30 and exposure >= 0.03:
+            # 低主动 × 高暴露 = 情绪垃圾桶：单向倾诉≠好感，情绪价值偏移减半
+            offsets["emotional_value"] *= 0.5
+            signals["quadrant"] = "dustbin"
+        else:
+            signals["quadrant"] = "genuine"
+
+        signals.update({
+            "r7b_b1_explore_rate": round(b1_rate, 3),
+            "r7b_b3_askback_rate": round(b3_rate, 3),
+            "r7b_b2_perfunctory": b2_cold,
+            "r7b_b2_substantive_rate": round(sub_rate, 3),
+            "r7b_b4_disclose_rate": round(b4_rate, 3),
+            "r7b_b5_dustbin_rate": round(b5_rate, 3),
+            "r7b_b6_act": b6,
+            "r7b_b7_active_day_ratio": round(active_day_ratio, 3),
+            "r7b_b9_nickname": b9,
+            "r7b_b10_low_substance": b10,
+            "r7b_b11_night_rate": round(night_rate, 3),
+            "r7b_b11_checkin": b11_check,
+            "r7b_b13_q_trend": round(q2 - q1, 3),
+            "r7b_b8_jealousy": b8,   # LLM fallback，fail-soft
+            "r7b_b12_exclusive": b12,  # LLM fallback，fail-soft
+        })
+        return signals, offsets
 
     def _get_today_baseline(self, person_id, today, current_scores):
         row = self.db.fetch_one(

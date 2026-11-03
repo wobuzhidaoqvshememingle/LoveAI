@@ -1,0 +1,27 @@
+=== G7b affection_engine hash ===
+engine post= F293A316D2206D92A401053183A8316159579C6A84665A518DEA553433F3C78C
+prefix F293: True  suffix 3C78C: True
+bak_g7b= 63A2F23F6D5E0A48BE27584515898371C45C8BE72F5E21088FD9486A4146BEE7  prefix63A2: True  suffixBEE7: True
+
+=== DB mode=ro ===
+integrity= ok
+chat_messages= 24489
+danju= 11608
+danju_total= 73.9
+loyalty= 28
+
+=== frozen R1-R6 (11) ===
+app/application.py: True (6CE22F7D)
+services/dual_track.py: True (5C1651DB)
+models/database.py: True (5BA75580)
+services/financial_analyzer.py: True (0AA4B213)
+services/persona_analyzer.py: True (39E22C5B)
+services/loveai_gpt/python/ocr_franken.py: True (F62E2B2F)
+services/data_pool.py: True (AA2739A2)
+app/widgets/wechat_preview_panel.py: True (181AB525)
+services/chat_retention.py: True (CEBAB776)
+gateway/app/providers/registry.py: True (1223F25E)
+services/scam_patterns.py: True (6E35D568)
+
+=== config four-key ===
+ROOT= [False, True, False, False] DATA= [False, True, False, False] equal= True
