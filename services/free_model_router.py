@@ -848,7 +848,8 @@ class FreeModelRouter:
         return ids
 
     def _fetch_nvidia(self) -> list[str]:
-        key = self._cfg("llm.free.nvidia_key")
+        # G7e：目录拉取用的 key 也走 _resolve_key_ref 三形态（env:/@file），与候选池同范式
+        key = self._resolve_key_ref(self._cfg("llm.free.nvidia_key", ""))
         if key:
             body = self._http(NVIDIA_MODELS_URL, timeout=self._timeout(),
                               headers={"Authorization": f"Bearer {key}",
@@ -1150,7 +1151,10 @@ class FreeModelRouter:
                                      or_key, m))
 
         # 2) NVIDIA NIM（需 key；支持多Key池，逗号分隔；模型来自 动态/config/静态）
+        # G7e：与 openrouter 同范式，key 也走 _resolve_key_ref 三形态解析
+        #   （env:ENV / @<本地文件> / 裸字面量），不留裸字面量、config 不落明文真 key。
         nv_keys_raw = self._cfg("llm.free.nvidia_key", "")
+        nv_keys_raw = self._resolve_key_ref(nv_keys_raw)
         nv_keys = [k.strip() for k in nv_keys_raw.split(",") if k.strip()]
         for nv_key in nv_keys:
             for m in self._models_for("nvidia",

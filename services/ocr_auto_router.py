@@ -22,7 +22,7 @@ from services.runtime_paths import models_local_dir
 
 logger = logging.getLogger(__name__)
 
-OCRCrossPageMode = Literal["auto", "sr_swa", "rule_based"]
+OCRCrossPageMode = Literal["auto", "sr_swa", "rule_based", "node_aware"]
 
 #: VLM 显存阈值（MB）。4-bit 量化小 VLM 至少要 ~3.5GB。
 _VRAM_THRESHOLD_MB = 3500
@@ -169,6 +169,18 @@ def ocr_cross_page_factory(mode: OCRCrossPageMode = "auto"):
         except Exception as e:  # noqa: BLE001
             # SR-SWA 初始化失败（numpy 缺失 / 注意力模块异常等）→ 降级
             logger.warning("ocr_auto_router: SR-SWA 初始化失败: %s，降级 rule_based", e)
+            return _RuleBasedMerger()
+
+    if mode == "node_aware":
+        # G7e-10 接线：节点感知跨页融合（services/ocr_node_aware_merger.py）。
+        # 不按页数硬切，按 detect_page_break 的"事情节点"分组；节点内再走 SR-SWA
+        # 或规则融合，节点间插 NODE_BREAK 强分隔。原先该模块零生产引用，现经本工厂可达。
+        try:
+            from services.ocr_node_aware_merger import NodeAwareCrossPageMerger
+            sr_swa_enabled = (detect_vlm_capability() == "sr_swa")
+            return NodeAwareCrossPageMerger(sr_swa_enabled=sr_swa_enabled)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("ocr_auto_router: node_aware 初始化失败: %s，降级 rule_based", e)
             return _RuleBasedMerger()
 
     # 默认 / rule_based

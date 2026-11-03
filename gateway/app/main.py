@@ -25,6 +25,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
 from app.config import GatewayConfig, load_config, ProviderConfig
+from app.core.catalog import ModelCatalog
 from app.core.engine import Engine
 from app.db import Database
 from app.providers.registry import build_provider, FREE_PROVIDER_CATALOG, catalog_to_provider_config
@@ -42,63 +43,11 @@ DASHBOARD_HTML = BASE_DIR / "web" / "dashboard.html"
 # --------------------------------------------------------------------------- #
 # Catalog 自动采集后台任务 (每 24h 拉一次各 provider 的 /models)
 # --------------------------------------------------------------------------- #
-async def refresh_catalog_once(cfg: GatewayConfig, db: Database, engine: Engine) -> None:
-    """遍历已注册 provider, 尝试 GET {base_url}/models, 结果写回 models_catalog 表。"""
-    now = __import__("time").time()
-    for prov_name, prov in engine.all_providers().items():
-        pcfg = getattr(prov, "config", None)
-        if pcfg is None or not getattr(pcfg, "base_url", ""):
-            continue
-        key = pcfg.resolved_api_key() if hasattr(pcfg, "resolved_api_key") else ""
-        url = pcfg.base_url.rstrip("/") + "/models"
-        try:
-            headers = {"Authorization": f"Bearer {key}"} if key else {}
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                r = await client.get(url, headers=headers)
-            if r.status_code != 200:
-                continue
-            data = r.json()
-            items = data.get("data", data if isinstance(data, list) else [])
-            with db.cursor() as cur:
-                for it in items:
-                    mid = it.get("id") or it.get("name")
-                    if not mid:
-                        continue
-                    cur.execute(
-                        """INSERT INTO models_catalog
-                           (provider, model_name, context_window, cost_per_1k_in,
-                            cost_per_1k_out, rpm_limit, tpm_limit, is_free,
-                            raw_meta, updated_at)
-                           VALUES (?,?,?,?,?,?,?,?,?,?)
-                           ON CONFLICT(provider, model_name) DO UPDATE SET
-                             updated_at=excluded.updated_at,
-                             raw_meta=excluded.raw_meta""",
-                        (
-                            prov_name, mid,
-                            it.get("context_window"),
-                            float(it.get("pricing", {}).get("prompt", 0) or 0),
-                            float(it.get("pricing", {}).get("completion", 0) or 0),
-                            None, None,
-                            1 if "free" in mid.lower() else 0,
-                            __import__("json").dumps(it, ensure_ascii=False),
-                            now,
-                        ),
-                    )
-            logger.info("[catalog] refreshed %s: %d models", prov_name, len(items))
-        except Exception as e:  # noqa: BLE001
-            logger.warning("[catalog] %s failed: %s", prov_name, e)
-
-
-async def catalog_refresh_loop(cfg: GatewayConfig, db: Database, engine: Engine) -> None:
-    """每 24h 跑一次 catalog 采集。"""
-    # 启动后先跑一次 (非阻塞, 5s 后)
-    await asyncio.sleep(5.0)
-    while True:
-        try:
-            await refresh_catalog_once(cfg, db, engine)
-        except Exception as e:  # noqa: BLE001
-            logger.warning("[catalog] refresh error: %s", e)
-        await asyncio.sleep(24 * 3600)
+# G7e-10 统一：原先本文件内联了一份 refresh_catalog_once/catalog_refresh_loop，
+# 与 app/core/catalog.py 的 ModelCatalog 是同一功能的两处实现（冲突代码）。
+# 现已统一回 ModelCatalog 模块实现（它 ON CONFLICT 更新全列：context/cost/rpm/tpm/is_free
+# 按真实 cost 计算，比旧内联版只更新 updated_at+raw_meta、is_free 靠名字猜更准）。
+# 此处不再保留内联重复，直接在 lifespan 里 ModelCatalog(cfg, db).start()。
 
 
 # --------------------------------------------------------------------------- #
@@ -171,17 +120,16 @@ async def lifespan(app: FastAPI):
     app.state.db = db
     app.state.engine = engine
 
-    # 后台 catalog 采集
-    catalog_task = asyncio.create_task(catalog_refresh_loop(cfg, db, engine))
+    # 后台 catalog 采集（G7e-10：统一走 app/core/catalog.py 的 ModelCatalog，
+    # 不再用本文件内联的重复实现）。auto/cherry provider 已 append 进 cfg.providers，
+    # ModelCatalog.refresh_all 遍历 cfg.providers 即可覆盖。
+    catalog = ModelCatalog(cfg, db)
+    catalog.start()
     logger.info("[startup] gateway ready on %s:%d", cfg.host, cfg.port)
     try:
         yield
     finally:
-        catalog_task.cancel()
-        try:
-            await catalog_task
-        except (asyncio.CancelledError, Exception):
-            pass
+        await catalog.stop()
 
 
 # --------------------------------------------------------------------------- #

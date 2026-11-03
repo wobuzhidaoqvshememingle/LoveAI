@@ -1,0 +1,1 @@
+overall= ok ok/degraded/fail= 5 2 0

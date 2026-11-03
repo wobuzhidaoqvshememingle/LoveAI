@@ -307,3 +307,29 @@
 ## G7d 最终验证轮结论（2026-11-03）
 
 ## G7d 验证轮结论（2026-11-03）
+
+- 最终全量验收（独立验证轮）：**pytest 2629 passed/2 skipped/0 failed**（100% 跑完，433s）；12 哈希前缀全命中；DB 红线 mode=ro 全稳（24,489/11,608/67.8、nontext=139=80+60asr、orphan=0）；冻结零漂移（wechat_*.py×17 无新 mtime）；探活 overall=ok；git 无 D 项
+- commit `8d23af2` + tag `fix_20261103_g7d`（42 files +3234/−54）；工作树仅剩外部会话 3 文件未跟踪（_wiring_partA/B、workbuddy_wiring_audit）
+- 证据：acceptance_evidence_20261103_g7d_final.md
+
+## G7e 轮结论（2026-11-03，12 条派工全做）
+
+**新口径（用户最高优先纠正）**："我们没有死代码，只有冲突代码和没有接线的代码。大部分是探讨后的方案没被使用。"→ 没接线的代码=接；冲突代码=统一（保留模块实现、绕开方改调模块）；deprecated 收紧（仅历史实验残留且用户没要过，且写明理由）；WorkBuddy"死代码 48 个"全部重新归类。
+
+| # | 条目 | 状态 | 处置要点（证据见各 fix md） |
+|---|------|------|----------|
+| 1 | P0 key_router 接线 | ✅ 已修 | 核实：主引擎不 import 网关 KeyAutoDetector（gateway/app/core/key_router.py），主引擎 key 路由=free_model_router._resolve_key_ref；openrouter 已走（:1142）；**nvidia 两处漏接裸字面量→切 _resolve_key_ref**（候选池 :1157、_fetch_nvidia :852）；端到端 @file=1111/env:=2222/字面量=3333/坏@file='' 全对；63 passed；SHA E8C83A3F→BC15C5C1 |
+| 1b | hf_ssh_channel 撤标复查 | ✅ 撤标 | 新口径复查：R3.3-42/65+需求日志 L8 P1（SSH chat.hf.co 免Key）是用户方案；exit=255 根因=Permission denied (publickey)（SSHD 应答、22 连通，免费≠免凭据）；**撤 @deprecated 改"未接线·待凭据"**（需 SSH publickey+paramiko+config 开关）；SHA FF008DDA→54A60A93 |
+| 2 | 孤岛2 merge_emotion_hint 接线 | ✅ 已修 | emotion_analyzer.analyze 新增 chat_message_id 参数→调 nontext.merge_emotion_hint(id)，注解（引用/语音转写/OCR 文字）拼入待分析文本+结果 dict 加 nontext_hint；v4 compute_hardcoded_metrics 加 nontext_annotation_summary 进 LLM prompt；蛋卷真消息 id=21377（红包）has_annotation=True/emotion_hint=偏正向/score=0.65；103 passed；SHA 86CC→BE26（emotion_analyzer）、51E8→F376（v4） |
+| 3 | 孤岛3 图片 OCR 重建媒体索引 | ⏳ 卡外部（真阻塞） | 彻查实锤：解密库 media_0.db 无 ImageInfo（仅 TimeStamp/Name2Id/VoiceInfo）；图片像素仅在 E:\xwechat_files attach *.dat（344,829）；**V2 加密（AES-128-ECB，头 07 08 56 32 08 07）**；穷尽本地路径全失败（单字节 XOR 暴力 256/已知固定 key/缓存 DB key 5 个全偏移→0 命中）；真阻塞=每账号内存提取的 16B 图片 AES key，需 chatlog 专用扫描器跑 255MB 转储（源码 robots 禁抓）——**卡外部如实登记**，留位脚本 _g7e_aes.py/_g7e_brutekey.py（拿 key 即批量 OCR→写 nontext_annotations→画像） |
+| 4 | 二进制垃圾登记关闭 | ✅ 已登记 | 与拍板1 冲突项（LIKE b'%' 1,632 条删除决策）→ **"已拍板全留·关闭"**（1,755 非文本全留=独立信号维度），登记 g7e_binary_garbage_closed.md |
+| 5 | 生产 recalc 判定 | ✅ 差异表 | 副本重算=67.9 vs 生产 67.8，净差 +0.1（chat_resonance −0.353/intimacy +1.019，唯一来自拍板1）；其余改动（N4/v4/ASR join/孤岛接线）均不改 v3 recalc；**待拍板：不强制重跑（噪声内+攒批），本轮未动生产**；survey_20261103_g7e_recalc_diff.md |
+| 6 | 验收基准线入库 | ✅ 已入库 | workbuddy_wiring_audit_20261103.md（用户指定要翻的报告）密钥扫描 CLEAN 后纳入 git 跟踪 |
+| 7 | 卡外部登记 | ✅ 保持 | 数字人×2（GPU+SadTalker/Wav2Lip）/wechat_login_window_monitor/tts_emotion 真 mp3/SD 生图 + **新增：图片 V2 AES key（需 chatlog 扫描器）、免费 AI 搜索（browser 挂起，见 12）** |
+| 8 | 最高优先·v4 引擎真接线 | ✅ 已修 | application.py:726-727 实例化 AffectionEngineV4（db+llm_gateway 注入）、:738 compute_affection_v4（v4 优先、异常/LLM 不可用自动回落 v3 不崩）；rg 真实输出 application.py:726/727/738；蛋卷真消息 mode=hardcode_only、baseline psych=39.24/behavior=98.02、recent500 psych=55.15/behavior=80.60、trend=rising（真实数字非默认）；103 passed；SHA 1E13→C319 |
+| 9 | nontext 真 join 画像/好感度链 | ✅ 已修 | persona_analyzer:4622 _join_nontext_annotations 已在 :213 真实调用（G7d 已接，非裸 SQL 绕过）；v4 硬编码 nontext 项真实非 0（her_cost=1/my_cost=5/voice=1/quote=1）；nontext_annotation_summary 进 LLM prompt |
+| 10 | 新冒孤岛过筛（报告实列 7 个） | ✅ 已过 | v4 已接（报告过期，application.py:725）；cold_start→**接**（facade 3 方法，14/14）；ocr_node_aware_merger→**接**（ocr_auto_router factory 加 node_aware 分支）；uia_desktop_bridge→卡消费方（pywinauto 0.6.9 已装非外部，wechat_service 走 Application 原语，保留工具层）；catalog.py→**冲突统一**（删 main.py 内联弱版改调 ModelCatalog）；key_router→**冲突统一**（admin/keys 内联删除改走 KeyAutoDetector.detect，key_router 补 master_key_env 透传+DiscoveredKey.matched_by）；dsh_free→**接**（registry BUILDERS 加映射，不再 fallback 丢隐私门）；48 个"死代码"全部重新归类=0 真 deprecated（第七节 46 行明细表） |
+| 11 | daily_retrain_workflow.json 死流程 | ✅ 已修 | 实测：crawl_love_content.py/clean_and_append.py 全工程不存在（非层级错）、train 真入口=services\loveai_gpt\train.py；标 deprecated（_g7e_status+原因+active:false，step1/2 如实跳过日志、step3 改指真实入口 python -m services.loveai_gpt.train） |
+| 12 | 联网检索自学闭环（翻开关/自驱/沉淀/离线复盘） | ✅ 四件落地 | ①翻开关诚实实跑：真实 query「恋爱中男生主动报备行程说明什么」→本地 KB=0/keyword=0（知识缺口属实）、playwright 在但 BrowserAIHub.search() 对风控站点挂起→**免费 AI 搜索卡外部如实登记不伪造**（used_web=False 降级）②自驱触发：analysis_orchestrator orchestrate() 5.12 步（:796 _web_knowledge_step）纯规则（疑问词+本地记忆优先，可配阈值）；'…说明什么'→True/'哈哈好的'→False ③沉淀回路：按 MemoryService 落 long_term_memory（fact/lesson/conclusion 分离+importance 半衰期 τ=30/120），source=web_search/importance=0.5/content 嵌原 query（LIKE 召回自闭合：再问同问题 local_hit=True 跳过联网）④离线自我复盘：services/self_review_loop.py（SelfReviewLoop.run+maybe_run_daily 凌晨3点、聊天中不跑）；user_corrections 表全工程未找到+低 confidence 无统一标记→**登记缺失未接**；重复聚类已接；种子验证：重复3次→归类「归因/心理类答不准」→补足计划→真实执行一条（used_web=True sunk=1）→落库 self_review_gap→落盘 self_review_20261103.md；SHA 9EAF8821→A2F2C506（orchestrator）、self_review_loop 新建 E70216D8 |
+- 铁律：冻结区零漂移（boost 解冻唯一例外）；不 add .bak/data/config；密钥扫描 CLEAN 后提交
+- 证据：fix_20261103_g7e_key_router.md / _merge_hint.md / _image_ocr.md / _v4_engine.md / _orphans_screen.md / _web_search.md / g7e_binary_garbage_closed.md / survey_20261103_g7e_recalc_diff.md / self_review_20261103.md

@@ -1,4 +1,7 @@
 {
+  "_g7e_status": "deprecated",
+  "_g7e_audit_20261103": "G7e-10 死流程处置：原三条命令指向 F:\\LoveAI_Portable\\LoveAI-v2\\python\\*.py 与 c\\train.exe，全工程递归搜索证实 crawl_love_content.py / clean_and_append.py 根本不存在（连 services\\loveai_gpt\\python\\ 下也没有等价物），train.exe 也不存在；仅训练真实存在为 services\\loveai_gpt\\train.py（python -m services.loveai_gpt.train）与编译版 services\\loveai_gpt\\c\\loveai_train.exe。上游'抓取语料→清洗追加'脚本从未在仓库实现，故整条 n8n 流程无法端到端跑通。按用户规则不留'看着像流程其实是死的'配置：置 deprecated，active 维持 false；step1/step2 改为如实写跳过日志（不再引用不存在路径），step3 改指真实训练入口。待抓取/清洗脚本真正补齐后再摘除 deprecated。",
+  "_deprecated_reason": "上游数据采集脚本（crawl_love_content.py / clean_and_append.py）从未在仓库实现，pipeline 无法跑通；active 保持 false。",
   "name": "daily_retrain_pipeline",
   "nodes": [
     {
@@ -23,7 +26,7 @@
     },
     {
       "parameters": {
-        "command": "python \"F:\\LoveAI_Portable\\LoveAI-v2\\python\\crawl_love_content.py\"",
+        "command": "powershell -NoProfile -Command \"$ts=Get-Date -Format 'yyyy-MM-dd HH:mm:ss'; Add-Content -Path 'F:\\LoveAI_Portable\\LoveAI-v2\\logs\\daily_retrain.log' -Value ('['+$ts+'] step1 SKIPPED: crawl_love_content.py 未在仓库实现(G7e-10 deprecated), 不执行抓取') -Encoding utf8\"",
         "executeOnce": true
       },
       "id": "step1_crawl",
@@ -33,11 +36,12 @@
       "position": [
         260,
         0
-      ]
+      ],
+      "_note": "原引用 F:\\LoveAI_Portable\\LoveAI-v2\\python\\crawl_love_content.py，该文件全工程不存在。改为如实写跳过日志。"
     },
     {
       "parameters": {
-        "command": "python \"F:\\LoveAI_Portable\\LoveAI-v2\\python\\clean_and_append.py\"",
+        "command": "powershell -NoProfile -Command \"$ts=Get-Date -Format 'yyyy-MM-dd HH:mm:ss'; Add-Content -Path 'F:\\LoveAI_Portable\\LoveAI-v2\\logs\\daily_retrain.log' -Value ('['+$ts+'] step2 SKIPPED: clean_and_append.py 未在仓库实现(G7e-10 deprecated), 不执行清洗') -Encoding utf8\"",
         "executeOnce": true
       },
       "id": "step2_clean",
@@ -47,11 +51,12 @@
       "position": [
         520,
         0
-      ]
+      ],
+      "_note": "原引用 F:\\LoveAI_Portable\\LoveAI-v2\\python\\clean_and_append.py，该文件全工程不存在。改为如实写跳过日志。"
     },
     {
       "parameters": {
-        "command": "\"F:\\LoveAI_Portable\\LoveAI-v2\\c\\train.exe\"",
+        "command": "python -m services.loveai_gpt.train",
         "executeOnce": true
       },
       "id": "step3_train",
@@ -61,7 +66,8 @@
       "position": [
         780,
         0
-      ]
+      ],
+      "_note": "原引用 F:\\LoveAI_Portable\\LoveAI-v2\\c\\train.exe（不存在）。真实训练入口=services\\loveai_gpt\\train.py，需在工程根 F:\\LoveAI_Portable\\LoveAI-v2 下以 `python -m services.loveai_gpt.train` 运行（编译版见 services\\loveai_gpt\\c\\loveai_train.exe）。注意：该步依赖 torch 且会落 model.pt，仅在语料脚本补齐后才有意义。"
     },
     {
       "parameters": {

@@ -793,7 +793,122 @@ class AnalysisOrchestrator:
             result["modules_called"]["tts_emotion"] = "failed"
             logger.debug("tts_emotion 接线失败（已降级，不阻断）: %s", e)
 
+        # 5.12 web 知识缺口自驱闭环（G7e-12）：对方消息若是事实型疑问（什么/为什么/
+        #     如何/是否/多少…，规则触发、不硬编码话题清单），先查本地长期记忆；
+        #     本地有命中 → 跳过联网（复用沉淀）；本地无命中且开关开 → 走 WebSearchService
+        #     三路检索补上下文，并把联网结果按 source=web_search 落记忆库（事实/推断分离、
+        #     importance 中 0.5），下次同类问题先查本地不再重搜。全程 fail-soft，不阻断。
+        try:
+            result["web_knowledge"] = self._web_knowledge_step(
+                person_id=person_id, chat_text=chat_text or "")
+            result["modules_called"]["web_knowledge_loop"] = "ok"
+        except Exception as e:  # noqa: BLE001
+            result["modules_called"]["web_knowledge_loop"] = "failed"
+            logger.debug("web 知识缺口闭环失败（已降级，不阻断）: %s", e)
+
         return result
+
+    # ------------------------------------------------------------------ #
+    # G7e-12：联网检索自学闭环（知识缺口自评 → 本地优先 → 联网补全 → 沉淀）
+    # ------------------------------------------------------------------ #
+    #: 事实型疑问词（规则触发，阈值/开关可配；不硬编码话题清单）
+    _FACTUAL_Q_WORDS = (
+        "什么", "为什么", "为何", "如何", "怎么", "怎样", "是否", "是不是",
+        "多少", "吗", "啥", "咋", "为啥", "哪些", "有没有", "能不能",
+    )
+
+    def _is_factual_question(self, text: str) -> bool:
+        """纯规则：文本含事实型疑问词即判为知识缺口候选（不写死话题）。"""
+        t = (text or "").strip()
+        if len(t) < 4:
+            return False
+        return any(w in t for w in self._FACTUAL_Q_WORDS)
+
+    def _web_cfg(self, key: str, default):
+        try:
+            if self._config is not None:
+                getter = getattr(self._config, "get", None)
+                if callable(getter):
+                    v = getter(key, None)
+                    if v is not None:
+                        return v
+        except Exception:  # noqa: BLE001
+            pass
+        return default
+
+    def _web_knowledge_step(self, person_id: str, chat_text: str) -> dict:
+        """自驱闭环：本地记忆优先，缺口才联网，结果落记忆库。"""
+        info: dict = {
+            "factual_question": False, "local_hit": False,
+            "triggered": False, "used_web": False, "sunk": 0,
+            "sources": [], "reason": "",
+        }
+        if not self._is_factual_question(chat_text):
+            info["reason"] = "not_factual_question"
+            return info
+        info["factual_question"] = True
+
+        enabled = bool(self._web_cfg("llm.free.web_search.enabled",
+                          self._web_cfg("web.autofill.enabled", False)))
+        threshold = int(self._web_cfg("web.autofill.threshold", 2))
+
+        # ① 本地长期记忆优先：有命中则跳过联网（复用沉淀，不重搜）
+        mem = None
+        if self._db is not None and person_id:
+            try:
+                from services.memory_service import MemoryService
+                mem = MemoryService(db=self._db, config=self._config)
+                local_hits = mem.search_memories(person_id, chat_text, top_k=3) or []
+                if local_hits:
+                    info["local_hit"] = True
+                    info["reason"] = "local_memory_hit_skip_web"
+                    info["sources"] = [
+                        str(h.get("content", ""))[:80] for h in local_hits[:2]]
+                    return info
+            except Exception as e:  # noqa: BLE001
+                logger.debug("本地记忆查询失败（降级继续联网判断）: %s", e)
+                mem = None
+
+        # ② 本地无缺口命中 → 开关开才联网补全（免费AI搜索卡外部时 used_web=False，不伪造）
+        if not enabled:
+            info["reason"] = "web_search_disabled"
+            return info
+        info["triggered"] = True
+        try:
+            from services.web_search_service import WebSearchService
+            svc = WebSearchService(config={
+                "web.autofill.enabled": True,
+                "web.autofill.threshold": threshold,
+            })
+            outcome = svc.retrieve_or_autofill(chat_text)
+        except Exception as e:  # noqa: BLE001
+            info["reason"] = f"web_search_error:{type(e).__name__}"
+            return info
+
+        info["used_web"] = bool(outcome.used_web)
+        info["sources"] = list(outcome.sources)
+
+        # ③ 沉淀：联网拿到的事实按 source=web_search 落记忆库（importance 中 0.5）
+        sunk = 0
+        if mem is not None and person_id:
+            for r in outcome.results:
+                if r.retrieved_via != "web_ai":
+                    continue  # 只沉淀联网事实，本地KB/关键词不重复落
+                try:
+                    content = (f"[web搜索] Q={chat_text} | {r.title}："
+                               f"{(r.content or '')[:200]}")
+                    mem.add_memory(
+                        person_id=person_id, memory_type="fact",
+                        category="web_knowledge",
+                        content=content,
+                        source="web_search", importance=0.5)
+                    sunk += 1
+                except Exception:  # noqa: BLE001
+                    continue
+        info["sunk"] = sunk
+        if not outcome.used_web and sunk == 0:
+            info["reason"] = "web_degraded_no_result_卡外部"
+        return info
 
     # ------------------------------------------------------------------ #
     # 1. 场景识别

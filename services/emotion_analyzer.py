@@ -51,6 +51,8 @@ class EmotionAnalyzer:
                           阶段一可传 None，仅使用规则匹配。
         """
         self.llm = llm_gateway
+        # R7-G7e：nontext_annotations 情绪提示通道（懒加载，fail-soft）。
+        self.nontext = None
 
         # 关键词词典：按情感标签分组（注意部分词跨标签，需结合词频与优先级判定）
         self.keyword_dict: dict[str, list[str]] = {
@@ -80,13 +82,15 @@ class EmotionAnalyzer:
     # ------------------------------------------------------------------ #
     # 主分析入口
     # ------------------------------------------------------------------ #
-    def analyze(self, text: str, use_llm: bool = False) -> dict:
+    def analyze(self, text: str, use_llm: bool = False, chat_message_id=None) -> dict:
         """
         分析单条消息的情感。
 
         Args:
             text: 消息文本。
             use_llm: 是否启用 LLM 增强分析（阶段一仅预留接口）。
+            chat_message_id: 可选；若该消息在 nontext_annotations 有注解
+                （表情/OCR 图中文字/语音转写），merge_emotion_hint 结果并入分析。
 
         Returns:
             dict: 分析结果，包含
@@ -99,6 +103,22 @@ class EmotionAnalyzer:
             text = ""
         cleaned = text.strip()
         message_length = len(cleaned)
+
+        # R7-G7e：非文本情绪提示并入（表情=情绪信号、OCR 图中文字=内容信号、语音转写）。
+        nontext_hint: dict = {}
+        if chat_message_id is not None:
+            try:
+                if self.nontext is None:
+                    from services.nontext_analysis import get_nontext_analysis
+                    self.nontext = get_nontext_analysis()
+                nontext_hint = self.nontext.merge_emotion_hint(chat_message_id) or {}
+                if nontext_hint.get("has_annotation"):
+                    extra = (nontext_hint.get("text_content") or "")
+                    if extra:
+                        cleaned = f"{cleaned} {extra}".strip()
+            except Exception as e:  # noqa: BLE001
+                logger.debug("merge_emotion_hint 并入失败（忽略）: %s", e)
+                nontext_hint = {}
 
         # 空消息直接返回中性默认值
         if not cleaned:
@@ -162,6 +182,7 @@ class EmotionAnalyzer:
             "is_question": is_question,
             "message_length": message_length,
             "response_speed_hint": speed_hint,
+            "nontext_hint": nontext_hint,
         }
 
         # 9. 生理周期影响检测（叠加层：只加标记，不改主标签/强度/置信度）

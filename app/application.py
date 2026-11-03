@@ -719,6 +719,35 @@ class LoveAIApplication(QObject):
         except Exception as e:
             logger.warning("AffectionEngine 初始化失败: %s", e)
 
+        # R7-G7e-8：v4 真接线——主链实例化 AffectionEngineV4（带 LLM 通道）。
+        # v3 保留为 fallback：v4 LLM 不可用/异常时自动回落 v3 get_current，不崩。
+        try:
+            from services.affection_engine_v4 import AffectionEngineV4
+            self.services["affection_v4"] = AffectionEngineV4(
+                db, llm_gateway=self.services.get("llm"))
+            logger.info("AffectionEngineV4 就绪（v3 为 fallback）")
+        except Exception as e:
+            logger.warning("AffectionEngineV4 初始化失败（回落 v3）: %s", e)
+
+    def compute_affection_v4(self, person_id: str) -> dict:
+        """R7-G7e-8：好感度计算走 v4（心理好感 psych_affection + 行为投入 behavior_investment）。
+
+        v4 LLM 不可用/异常时自动回落 v3 get_current（fallback 链路清晰，不崩）。
+        """
+        v4 = self.services.get("affection_v4")
+        if v4 is not None:
+            try:
+                res = v4.analyze(person_id)
+                res["engine"] = "v4"
+                return res
+            except Exception as e:  # noqa: BLE001
+                logger.warning("v4 analyze 失败，回落 v3: %s", e)
+        # fallback：v3
+        v3 = self.services.get("affection")
+        scores = v3.get_current(person_id) if v3 else {}
+        return {"engine": "v3_fallback", "psych_affection": None,
+                "behavior_investment": v3.get_total(scores) if v3 else None}
+
         # 5. 微信监听服务（pywechat127 或降级模式）
         # R3.3-70 决策：微信相关功能全部暂缓。此处按 config 开关严格守闸——
         # 默认 monitor_enabled=False，关闭时不创建服务、不连接微信、不起监听线程。

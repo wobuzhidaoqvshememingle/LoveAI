@@ -1,16 +1,32 @@
 """
-.. deprecated:: 2026-11-03 (G7d)
-    本模块已 **deprecated（弃用保留，勿在生产调用）**。
-    依据：
-      * 需求文档自记：「⛔实测不可达（2026-10-10 chat.hf.co/benchmark-hf.co exit=255）」；
-      * ``services/free_channel_catalog.py:167-174`` 已将本通道标 disabled 占位；
-      * R5/R6 registry 收口时 ``huggingface_ssh`` 已设
-        ``enabled_by_default=False``、priority 沉底，不参与自动路由。
-    保留本文件仅作历史证据（勿删），未来若用户自备可登录跳板再行启用；
-    生产代码不得 import 本模块。
-
-LoveAI v2 - R3.3-42 HuggingFace 公开 SSH 聊天通道（占位/已探测不可用）
+LoveAI v2 - R3.3-42 HuggingFace 公开 SSH 聊天通道（用户需求通道，当前未接线·待凭据）
 ====================================================================
+
+状态说明（G7e 复查口径纠正 2026-11-03）
+--------------------------------------
+本模块 **不是死代码/历史实验残留**，是用户在需求文档里明确要的零配置免费通道
+（见 ``docs/交接与需求/LoveAI需求日志_融会贯通版.md`` L8「SSH chat.hf.co 免 Key 通道 P1」、
+R3.3-42 / R3.3-65「23 个零配置免费 provider 含 ssh chat.hf.co 免费 Qwen3.8-27B 零 Key」）。
+它当前是「**探讨后的方案没被接线**」——卡在外部凭据，不是被废弃。
+
+撤标理由（相对 G7d 误标的 @deprecated）：
+  * 用户口径：「我们没有死代码，只有冲突代码和没有接线的代码」；本模块属后者。
+  * 根因经 2026-10-17 复盘修正（``docs/免费AI通道全景清单-20261017.md`` §三）：
+    exit=255 **不是**「无端点/DNS 不通」，而是 SSHD 正常应答后要求凭据：
+    ``Permission denied (publickey,keyboard-interactive)``；
+    ``Test-NetConnection chat.hf.co:22 -> TcpTestSucceeded=True``（端点存在、有应答）。
+    即：**免费 ≠ 免凭据**，匿名登录被拒，故当前 disabled。
+  * 因此保留 disabled 占位（fail-soft：未启用即 raise，不静默假答）是正确设计，
+    不是「弃用」。
+
+接线方案（待用户提供凭据后落地）：
+  1. 用户持有可登录 chat.hf.co（或自备堡垒机）的 SSH publickey 凭据；
+  2. ``pip install paramiko``；
+  3. ``config.json`` 设 ``llm.free.hf_ssh.enabled=true`` 并填
+     ``host/port/user/key_path/remote_model``；
+  4. 把本模块 :meth:`HFSSHChannel.chat` 里「真启用分支」的 paramiko exec 骨架
+     （当前为占位 raise）补成真实远端推理调用，并在 ``llm_gateway`` 降级链挂入。
+在此之前本通道保持 disabled，不参与自动路由，不污染降级链。
 
 设计目标
 --------
@@ -18,30 +34,29 @@ LoveAI v2 - R3.3-42 HuggingFace 公开 SSH 聊天通道（占位/已探测不可
 免 API Key 借宿公共沙箱里的 ``transformers`` / ``huggingface_hub`` 跑推理，
 作为零配置兜底的第六通道。
 
-实测结论（2026-10-10，Windows PowerShell 本机）
----------------------------------------------
-::
+实测结论（2026-10-10 首测 / 2026-10-17 复盘 / 2026-10-28 复核）
+-------------------------------------------------------------
+首测（2026-10-10 Windows PowerShell 本机）::
 
-    ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=no -o BatchMode=yes \\
-        whatever@chat.hf.co exit          # exit=255，连接被拒/DNS 不通
-    ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=no -o BatchMode=yes \\
-        whatever@benchmark-hf.co exit     # exit=255，同上
+    ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=no -o BatchMode=yes \
+        whatever@chat.hf.co exit          # exit=255
+    ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=no -o BatchMode=yes \
+        whatever@benchmark-hf.co exit     # exit=255
 
-结论：**当前网络下这两个域名根本没有开放的 SSH 聊天入口**（HuggingFace 官方
-未公开提供 ssh 到 chat 的服务；``huggingface.co`` 主站 HTTP 也在 6s 内超时）。
-
-2026-10-28 核实：ssh chat.hf.co 实测 exit 255，通道不可用，保持占位禁用。
+2026-10-17 复盘纠正根因：exit=255 的 stderr 是
+``87433@chat.hf.co: Permission denied (publickey,keyboard-interactive)``，
+``chat.hf.co:22`` TCP 连通、SSHD 有应答——**端点活着，只是拒绝匿名/无凭据登录**。
+2026-10-28 复核：仍需凭据，保持 disabled 占位。
 
 因此本模块按需求写成 **disabled 占位实现**：
     * 类 :class:`HFSSHChannel` 对外保留 ``chat()`` 接口；
-    * ``chat()`` 在 disabled 状态下直接 :class:`RuntimeError`，不静默假答；
+    * ``chat()`` 在 disabled 状态下直接 :class:`HFSSHChannelDisabled`，不静默假答；
     * 在 ``llm_gateway`` 的降级链里把该层标为 ``disabled``，不参与自动轮询；
-    * 若未来用户自己搭好跳板/配置了 SSH config，把
-      :data:`HFSSHChannel.ENABLED` 置 True 并填好 ``host/user/key_path`` 即可启用。
+    * 若未来用户提供 publickey 凭据并装好 paramiko，填好 host/user/key_path 即可启用。
 
 什么时候这个通道会真正启用？
 ----------------------------
-1. 用户自己在 ``~/.ssh/config`` 里配置了能登录的跳板（例如公司内网堡垒机 -> HF 容器）；
+1. 用户提供可登录 chat.hf.co 的 SSH publickey 凭据（或自备堡垒机 -> HF 容器）；
 2. 跳板上跑着一个能执行 ``python -c "from transformers import ...; ..."`` 的沙箱；
 3. 已安装 ``paramiko``（``pip install paramiko``）；
 4. 在 ``config.json`` 里把 ``llm.free.hf_ssh.enabled`` 置 ``true``，并填：

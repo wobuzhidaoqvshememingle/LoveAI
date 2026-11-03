@@ -1,0 +1,12 @@
+copied prod -> F:\LoveAI_Portable\LoveAI-v2\work_logs\_scratch\_g7e_copy.db size= 11759616
+PRODUCTION current total= 67.8
+recalc returned keys= ['scores', 'total_score', 'stage', 'analysis']
+recalc result= {"scores": {"physical_attraction": 50.0, "chat_resonance": 0, "humor": 51.0, "thoughtfulness": 50.0, "trust": 100, "respect": 44.97499999999999, "common_interest": 50.0, "emotional_value": 89.75032118116127, "future_alignment": 75.37999999999995, "family": 50.0, "spending": 50.0, "lifestyle": 50.0, "independence": 50.0, "security": 51.389104198326855, "growth": 50.0, "romance": 57.143981961294415, "emotional_stability": 50.0, "intimacy": 93.00698490935541, "r7b_b1_explore_rate": 0.011, "r7b_b3_askback_rate": 0.062, "r7b_b2_perfunctory": 213, "r7b_b2_substantive_rate": 0.014, "r7b_b4_disclose_rate": 0.01, "r7b_b5_dustbin_rate": 0.01, "r7b_b6_act": 20, "r7b_b7_active_day_ratio": 0.713, "r7b_b9_nickname": 0, "r7b_b10_low_substance": 3, "r7b_b11_night_rate": 0.15, "r7b_b11_checkin": 0, "r7b_b1
+
+COPY after recalc total= 67.9
+DIFF (new - prod)= 0.1
+
+=== per-dimension scores diff (prod -> copy recalc) ===
+  chat_resonance: 0.3531433766807441 -> 0.0  (d=-0.353)
+  intimacy: 91.9881317911651 -> 93.00698490935541  (d=1.019)
+(unchanged dims omitted)

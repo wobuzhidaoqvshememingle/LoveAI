@@ -29,6 +29,7 @@ from app.providers.ssh_chat import SSHChatProvider
 from app.providers.web_to_api import HuggingChatWebProvider, WebToApiProvider
 from app.providers.cherry_studio import CherryStudioProvider
 from app.providers.colibri import ColibriProvider  # 第三批：本地 MoE（Colibri 推理引擎）
+from app.providers.dsh_free import DshFreeProvider  # G7e-10：DSH 本地免费池（默认关+隐私门）
 
 
 # --------------------------------------------------------------------------- #
@@ -99,6 +100,11 @@ BUILDERS: dict[str, Type[BaseProvider]] = {
     "desktop_cherry": CherryStudioProvider,
     # 本地 MoE 推理（Colibri 引擎，第三批落库；内存≥16GB+开关+服务探活才可用）
     "colibri": ColibriProvider,
+    # DSH 本地免费池（127.0.0.1:18899；默认 disabled + 恋爱/隐私分级门，
+    # 需 config.extra.enabled=true 或 DSH_FREE_ENABLED=1 才放行。G7e-10：原未登记进
+    # BUILDERS，build_provider(type="dsh_free") 会 fallback 成 OpenAICompatibleProvider、
+    # 丢掉隐私门；现显式路由到 DshFreeProvider。）
+    "dsh_free": DshFreeProvider,
 }
 for _alias in _OAI_COMPAT_ALIASES:
     BUILDERS[_alias] = OpenAICompatibleProvider

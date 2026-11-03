@@ -12,23 +12,16 @@
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import time
 from typing import Any, Optional
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from app.core.engine import Engine
 from app.db import Database
-from app.providers.key_detect import (
-    GENERIC_OPENAI_COMPATIBLE_CANDIDATES,
-    build_provider_config,
-    detect_by_prefix,
-    looks_like_generic_sk,
-)
+from app.providers.key_detect import build_provider_config
 from app.providers.registry import build_provider
 from app.providers.cherry_loader import match_cherry_for_key
 from app.security import encrypt
@@ -156,6 +149,17 @@ async def add_key(
     if not raw:
         raise HTTPException(status_code=400, detail="api_key 不能为空")
 
+    # G7e-11 统一：自动探测 key 的 detect+probe+密文落库 统一走
+    # app/core/key_router.KeyAutoDetector（原先本路由内联重写了 detect_by_prefix +
+    # _probe_generic_candidates + _probe_model_list + 内联 INSERT discovered_keys，
+    # 与 KeyAutoDetector 是同一功能两处实现；现删除内联，改调模块实现）。
+    from app.core.key_router import KeyAutoDetector
+    detector = KeyAutoDetector(
+        engine.cfg, db,
+        master_key_env=engine.cfg.security.master_key_env,
+    )
+    dk = await detector.detect(raw)
+
     provider_type = "openai_compatible"
     provider_name = ""
     base_url = ""
@@ -163,44 +167,30 @@ async def add_key(
     matched_by = "unknown"
     probed_models: list[str] = []
 
-    # 1) 前缀精确匹配
-    fp = detect_by_prefix(raw)
-    if fp is not None:
-        provider_type = fp.provider_type
-        provider_name = fp.provider_name
-        base_url = fp.default_base_url
-        note = fp.note
-        matched_by = "prefix"
-        probed_models = await _probe_model_list(base_url, raw)
-    elif looks_like_generic_sk(raw):
-        # 2) 模糊 sk- 并发探测
-        probed = await _probe_generic_candidates(raw)
-        if probed is not None:
-            provider_name, base_url = probed
-            matched_by = "probe"
-            note = "通过 /models 探测命中"
-            probed_models = await _probe_model_list(base_url, raw)
-        else:
-            note = "无法自动识别, 请手动在 config.yaml 配置 base_url"
-            matched_by = "unresolved"
+    if dk is not None:
+        # 识别成功：KeyAutoDetector 已探测并密文落库，此处不再重复 INSERT
+        provider_type = dk.provider_type
+        provider_name = dk.provider_name
+        base_url = dk.base_url
+        probed_models = dk.models
+        matched_by = dk.matched_by  # "prefix" | "probe"
+        note = "前缀命中" if matched_by == "prefix" else "通过 /models 探测命中"
     else:
-        note = "Key 格式无法识别"
-        matched_by = "unknown"
-
-    # 3) 密文落库 (无论是否识别成功都存一份)
-    cipher = encrypt(raw, data_dir=engine.cfg.data_dir,
-                     master_key_env=engine.cfg.security.master_key_env)
-    now = time.time()
-    with db.cursor() as cur:
-        cur.execute(
-            """INSERT OR REPLACE INTO discovered_keys
-               (api_key_cipher, provider_type, provider_name, base_url,
-                models, detected_at, last_health_ok)
-               VALUES (?,?,?,?,?,?,?)""",
-            (cipher, provider_type, provider_name or "unknown", base_url,
-             json.dumps(probed_models, ensure_ascii=False), now,
-             1 if matched_by in ("prefix", "probe") else 0),
-        )
+        # 未识别成功：保持原行为——也密文落库一份（不进运行时路由）
+        cipher = encrypt(raw, data_dir=engine.cfg.data_dir,
+                         master_key_env=engine.cfg.security.master_key_env)
+        now = time.time()
+        with db.cursor() as cur:
+            cur.execute(
+                """INSERT OR REPLACE INTO discovered_keys
+                   (api_key_cipher, provider_type, provider_name, base_url,
+                    models, detected_at, last_tested_at, last_health_ok)
+                   VALUES (?,?,?,?,?,?,?,?)""",
+                (cipher, provider_type, provider_name or "unknown", base_url,
+                 json.dumps(probed_models, ensure_ascii=False), now, now, 0),
+            )
+        note = "Key 无法自动识别, 请手动在 config.yaml 配置 base_url"
+        matched_by = "unresolved"
 
     # 4) 动态注册到运行时路由表
     registered_name = ""
@@ -264,50 +254,6 @@ async def add_key(
                  if routing_status.startswith(("registered", "updated", "enabled"))
                  else "Key 已保存, 但未能自动路由, 请检查 base_url。"),
     }
-
-
-async def _probe_generic_candidates(api_key: str) -> Optional[tuple[str, str]]:
-    """并发试候选 base_url 的 GET /models, 第一个 200 即返回 (name, base_url)。"""
-    async with httpx.AsyncClient(timeout=6.0) as client:
-        async def _try(name: str, url: str):
-            try:
-                r = await client.get(
-                    f"{url.rstrip('/')}/models",
-                    headers={"Authorization": f"Bearer {api_key}"},
-                )
-                if r.status_code == 200:
-                    return (name, url)
-            except Exception:
-                return None
-            return None
-
-        tasks = [_try(n, u) for n, u in GENERIC_OPENAI_COMPATIBLE_CANDIDATES]
-        for coro in asyncio.as_completed(tasks):
-            res = await coro
-            if res is not None:
-                return res
-    return None
-
-
-async def _probe_model_list(base_url: str, api_key: str) -> list[str]:
-    """GET {base_url}/models, 返回模型 id 列表 (失败返回空)。"""
-    url = base_url.rstrip("/") + "/models"
-    try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            r = await client.get(url, headers={"Authorization": f"Bearer {api_key}"})
-            if r.status_code != 200:
-                return []
-            data = r.json()
-    except Exception:
-        return []
-    items = data.get("data") if isinstance(data, dict) else (data if isinstance(data, list) else [])
-    out: list[str] = []
-    for it in items or []:
-        if isinstance(it, dict):
-            mid = it.get("id") or it.get("name")
-            if mid:
-                out.append(str(mid))
-    return out[:50]  # 最多存 50 个, 够路由用
 
 
 @router.get("/catalog")

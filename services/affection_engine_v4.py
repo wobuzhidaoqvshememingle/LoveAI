@@ -324,6 +324,21 @@ def compute_hardcoded_metrics(messages: list[dict]) -> dict:
     # 通话（语音）行为投入 + 引用回复对话质量
     m["voice_call_count"] = sum(1 for p in their_msgs if p["ann_category"] == "语音")
     m["quote_reply_count"] = sum(1 for p in their_msgs if p["ann_category"] == "引用回复")
+    # R7-G7e：非文本情绪/内容信号摘要（表情=情绪信号、OCR 图中文字=内容信号），
+    # 随 metrics 进 LLM prompt JSON，不再是孤岛。
+    _cat_counter: dict[str, int] = {}
+    _emo_hints: list[str] = []
+    for p in their_msgs:
+        cat = p.get("ann_category") or ""
+        if cat:
+            _cat_counter[cat] = _cat_counter.get(cat, 0) + 1
+            txt = (p.get("ann_text") or "").strip()
+            if txt and len(_emo_hints) < 8:
+                _emo_hints.append(txt[:60])
+    m["nontext_annotation_summary"] = (
+        "非文本注解分布 " + json.dumps(_cat_counter, ensure_ascii=False)
+        + "；内容样本 " + " | ".join(_emo_hints)
+    )
 
     # ---- night_active_ratio：23:00-06:00 消息占比 ----
     night = 0

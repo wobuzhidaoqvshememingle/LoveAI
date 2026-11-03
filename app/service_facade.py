@@ -6138,6 +6138,41 @@ class ServiceFacade:
             logger.exception("complete_onboarding 失败")
             return {"ok": False, "error": str(e)}
 
+    # ---- G7e-10 接线：冷启动 5 关键问题（services.cold_start，R7-G6a / 7.4）---- #
+    def cold_start_questions(self) -> dict:
+        """返回冷启动必问的 5 个关键问题（关系阶段/目标/人格/风险基线/回复节奏）。
+
+        纯标准库、离线可算；UI 可据此渲染 onboarding 问答。
+        """
+        try:
+            from services.cold_start import list_cold_start_questions
+            return {"ok": True, "data": {"questions": list_cold_start_questions()}}
+        except Exception as e:
+            logger.exception("cold_start_questions 失败")
+            return {"ok": False, "error": str(e)}
+
+    def cold_start_status(self, answered: dict | None = None) -> dict:
+        """冷启动就绪度：已答 <5 → training（训练中角标）；>=5 → ready。
+
+        Args:
+            answered: {question_key: 答案}。
+        """
+        try:
+            from services.cold_start import cold_start_readiness
+            return {"ok": True, "data": cold_start_readiness(answered or {})}
+        except Exception as e:
+            logger.exception("cold_start_status 失败")
+            return {"ok": False, "error": str(e)}
+
+    def next_cold_start_question(self, answered: dict | None = None) -> dict:
+        """按顺序返回下一个待答问题；5 题答完返回 next=None。"""
+        try:
+            from services.cold_start import next_cold_start_question
+            return {"ok": True, "data": {"next": next_cold_start_question(answered or {})}}
+        except Exception as e:
+            logger.exception("next_cold_start_question 失败")
+            return {"ok": False, "error": str(e)}
+
     def export_data(self) -> dict:
         """导出全部数据到备份目录（24.1.10：委托已可用的 BackupService.export_data）。"""
         try:

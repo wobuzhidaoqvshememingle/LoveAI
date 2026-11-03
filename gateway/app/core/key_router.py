@@ -39,6 +39,7 @@ class DiscoveredKey:
     base_url: str
     models: List[str]
     raw_key: str
+    matched_by: str = "detected"  # "prefix" | "probe"（供调用方区分命中方式）
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -46,13 +47,18 @@ class DiscoveredKey:
             "provider_name": self.provider_name,
             "base_url": self.base_url,
             "models": self.models,
+            "matched_by": self.matched_by,
         }
 
 
 class KeyAutoDetector:
-    def __init__(self, cfg: GatewayConfig, db: Database) -> None:
+    def __init__(self, cfg: GatewayConfig, db: Database,
+                 master_key_env: str = "GATEWAY_MASTER_KEY") -> None:
         self.cfg = cfg
         self.db = db
+        # G7e-11：与 routes/admin.py 贴 Key 流程保持一致的主密钥环境变量名，
+        # 否则自定义 master_key_env 时会用错主密钥解不开旧密文。
+        self.master_key_env = master_key_env
 
     # ------------------------------------------------------------------ #
     # 主入口
@@ -71,6 +77,7 @@ class KeyAutoDetector:
                 base_url=fp.default_base_url,
                 models=[],
                 raw_key=raw_key,
+                matched_by="prefix",
             )
             # 可选: 拉一次 models 列表
             discovered.models = await self._probe_models(discovered.base_url, raw_key)
@@ -119,6 +126,7 @@ class KeyAutoDetector:
             base_url=base_url,
             models=models,
             raw_key=raw_key,
+            matched_by="probe",
         )
 
     async def _probe_models(self, base_url: str, raw_key: str) -> Optional[List[str]]:
@@ -156,7 +164,8 @@ class KeyAutoDetector:
     # ------------------------------------------------------------------ #
     def _persist(self, dk: DiscoveredKey) -> None:
         try:
-            cipher = encrypt(dk.raw_key, data_dir=self.cfg.data_dir)
+            cipher = encrypt(dk.raw_key, data_dir=self.cfg.data_dir,
+                             master_key_env=self.master_key_env)
         except Exception as e:
             logger.warning("encrypt key failed: %s", e)
             return
