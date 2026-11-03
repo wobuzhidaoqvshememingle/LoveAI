@@ -25,6 +25,7 @@ from app.core.circuit_breaker import CircuitBreakerRegistry
 from app.core.compression import MessageCompressor
 from app.core.router import Router
 from app.core.usage import UsageTracker
+from app.core.key_router import KeyPoolRotator
 from app.providers.base import ProviderError
 
 logger = logging.getLogger(__name__)
@@ -57,6 +58,13 @@ class Engine:
         self.usage = UsageTracker(db, cfg)
         self.compressor = MessageCompressor(cfg.compression)
         self._providers: Dict[str, Any] = {}
+        # G7f P1-7：免费 key 轮换池——从各 provider 配置收 key（逗号分隔多 key 拆开），
+        # 运行时 next_key() 取 key、mark_failure() 切下一把。空配置退化恒为单 key/空池。
+        _pool_keys: List[str] = []
+        for p in getattr(cfg, "providers", []) or []:
+            k = getattr(p, "api_key", "") or ""
+            _pool_keys.extend([x for x in k.split(",") if x.strip()])
+        self.key_pool = KeyPoolRotator(_pool_keys)
 
     # ------------------------------------------------------------------ #
     # provider 注册

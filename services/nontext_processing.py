@@ -758,6 +758,66 @@ def run(batch_log: Optional[str] = None, limit: Optional[int] = None,
     return stats
 
 
+def enrich_new(person_id: str = PERSON_ID, limit: int = 20) -> dict:
+    """实时富化：只跑尚未在 nontext_annotations 里的非文本新消息（新到语音/图片等）。
+
+    幂等：已标注的消息跳过（NOT IN 子查询）。失败自动降级不抛异常，
+    供主链路（analysis_orchestrator）在新消息到达时 best-effort 调用。
+    返回 {processed, voice_asr, errors}。
+    """
+    conn = sqlite3.connect(LOVAI_DB)
+    init_table(conn)
+    stats = {"processed": 0, "voice_asr": 0, "errors": 0}
+    try:
+        rows = conn.execute(
+            """SELECT id, msg_type, content, created_at FROM chat_messages
+               WHERE person_id=? AND msg_type!='1'
+                 AND id NOT IN (SELECT chat_message_id FROM nontext_annotations)
+               ORDER BY id DESC LIMIT ?""",
+            (person_id, limit),
+        ).fetchall()
+    except Exception as e:
+        logger.warning("enrich_new 查询失败: %s", e)
+        conn.close()
+        return stats
+    for cid, mtype, content, created_at in rows:
+        try:
+            xml = decompress_content(content)
+            fields = parse_record(str(mtype), xml)
+            if str(mtype) == "34":
+                try:
+                    sec = None
+                    vlen = ""
+                    root = _xml_root(xml)
+                    if root is not None:
+                        vm = root.find("voicemsg")
+                        if vm is not None:
+                            vlen = vm.get("voicelength", "")
+                    if vlen.isdigit():
+                        sec = int(vlen) / 1000.0
+                    enr = _enrich_voice(person_id, created_at or "", sec)
+                    if enr and enr.get("text"):
+                        fields["text_content"] = enr["text"]
+                        fields["parse_status"] = "parsed"
+                        fields["source"] = "asr"
+                        fields["confidence"] = 0.75
+                        if enr.get("tone"):
+                            fields["emotion_hint"] = f"语音语气:{enr['tone']}"
+                        fields["label"] = ((fields.get("label") or "语音")
+                                           + f" [{enr['tone']}]")
+                        stats["voice_asr"] += 1
+                except Exception as ve:
+                    logger.warning("enrich_new 语音 id=%s 降级: %s", cid, ve)
+            upsert_annotation(conn, cid, fields)
+            stats["processed"] += 1
+        except Exception as e:
+            stats["errors"] += 1
+            logger.warning("enrich_new id=%s 失败: %s", cid, e)
+    conn.commit()
+    conn.close()
+    return stats
+
+
 if __name__ == "__main__":
     import json, sys
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")

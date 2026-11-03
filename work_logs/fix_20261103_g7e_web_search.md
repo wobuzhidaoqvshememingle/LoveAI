@@ -149,3 +149,6 @@ fetched= 0 sunk= 0 blocked= True
 - `services/self_learning_loop.py`（新建）：`5DA0C614EDA24C959DB48671D0B72850B5F4A06CF43F63FD8FDE850A9CAD0C0B`
 - `services/self_review_loop.py`（挂学习步骤后）：`0839789B59B24B59EC55C4C681C79D246AE9519E351DC98B76E9CCD8869CC18A`
 - `py_compile` 通过。
+
+## 登记补充（G7f-5）：user_corrections 数据源
+- user_corrections 表全工程未找到、AI 低 confidence 字段无统一标记——**无需新建表**：已用「用户重复追问同一问题聚类」作为离线复盘触发信号替代（G7e-12 第④环已接），登记为已用替代方案解决。

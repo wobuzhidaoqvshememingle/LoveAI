@@ -260,12 +260,13 @@ def default_keyword_retriever(query: str) -> List[SearchResult]:
 
 
 def default_free_ai_searcher(query: str) -> List[dict]:
-    """默认免费 AI 联网搜索：函数体内延迟 import services.browser_ai_hub.BrowserAIHub，
-    调其 search(query) -> list[{title,url,content,source}]。
-    - 模块尚不存在（并行开发中）/ playwright 未装 / 运行异常 → 直接 raise，由
-      WebSearchService 主链路捕获并优雅降级（web_used=False、记 reasons）；
-    - 绝不吞掉后假装搜到东西（数字诚实）。
+    """默认免费 AI 联网搜索：优先 G7f 国内可达源 cn.bing.com（requests 直连、无 key）；
+    失败再退 BrowserAIHub（playwright）。两路全挂抛异常，由主链路优雅降级，绝不伪造。
     """
+    try:
+        return bing_cn_search(query)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("bing_cn 直连失败，退 BrowserAIHub: %s", e)
     from services.browser_ai_hub import BrowserAIHub  # 延迟 import，顶层不依赖
     hub = BrowserAIHub()
     raw = hub.search(query) or []
@@ -278,6 +279,35 @@ def default_free_ai_searcher(query: str) -> List[dict]:
                 "content": str(item.get("content") or item.get("text") or ""),
                 "source": str(item.get("source") or "免费AI搜索"),
             })
+    return out
+
+
+def bing_cn_search(query: str, timeout: float = 10.0, max_results: int = 8) -> List[dict]:
+    """G7f-3 国内可达搜索源：cn.bing.com/search，requests 直连、无 key。
+
+    返回 [{title,url,content,source}]；网络异常/解析不到结果抛异常（由上层降级）。
+    只做 HTML 结果页解析（li.b_algo），不调用付费 API。
+    """
+    import requests
+    from urllib.parse import quote
+    html_clean = lambda s: re.sub(r"<[^>]+>", "", s or "").replace("&ensp;", " ").strip()
+    url = "https://cn.bing.com/search?q=" + quote(query)
+    r = requests.get(url, timeout=timeout,
+                     headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+    r.raise_for_status()
+    blocks = re.findall(r'<li class="b_algo".*?</li>', r.text, re.S)
+    out: List[dict] = []
+    for b in blocks[:max_results]:
+        t = re.search(r'<h2>.*?<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>', b, re.S)
+        s = re.search(r'<p[^>]*>(.*?)</p>', b, re.S)
+        title = html_clean(t.group(2)) if t else ""
+        link = t.group(1) if t else ""
+        snippet = html_clean(s.group(1)) if s else ""
+        if title:
+            out.append({"title": title, "url": link, "content": snippet,
+                        "source": "bing_cn"})
+    if not out:
+        raise RuntimeError("bing_cn: 未解析到结果")
     return out
 
 
@@ -484,3 +514,56 @@ class WebSearchService:
             "degraded": False,
             "reasons": reasons,
         }
+
+    # ------------------------------------------------------------------ #
+    # G7e-13 A3 问题解决补足闭环：外部调用失败不许直接报"做不到"——
+    #     至少试 3 种通道（原词 / 换搜索词 / 本地降级），逐一尝试并落原因；
+    #     三通道全失败才输出「三通道均未通」，绝不伪造资料。
+    # ------------------------------------------------------------------ #
+    def search_with_fallback(self, query: str) -> Dict[str, Any]:
+        channels = []
+        # 通道①：原词直连默认搜索器
+        try:
+            raw = self._web(query) or []
+            if raw:
+                channels.append({"channel": "original_query", "ok": True,
+                                 "n": len(raw)})
+                return {"ok": True, "via": "original_query",
+                        "results": _to_results(raw, RETRIEVED_VIA_WEB, "免费AI搜索"),
+                        "channels": channels}
+            channels.append({"channel": "original_query", "ok": False,
+                             "reason": "空结果"})
+        except Exception as e:  # noqa: BLE001
+            channels.append({"channel": "original_query", "ok": False,
+                             "reason": f"{type(e).__name__}:{str(e)[:60]}"})
+
+        # 通道②：换搜索词（去疑问词/缩成关键词短语）再试
+        alt = re.sub(r"(什么|为什么|为何|如何|怎么|怎样|是否|是不是|多少|吗|啥|哪些)",
+                     "", query).strip()[:30] or query
+        try:
+            raw2 = self._web(alt) or []
+            if raw2:
+                channels.append({"channel": "rewrite_keyword", "ok": True,
+                                 "n": len(raw2), "alt": alt})
+                return {"ok": True, "via": "rewrite_keyword",
+                        "results": _to_results(raw2, RETRIEVED_VIA_WEB, "免费AI搜索"),
+                        "channels": channels}
+            channels.append({"channel": "rewrite_keyword", "ok": False,
+                             "reason": "空结果", "alt": alt})
+        except Exception as e:  # noqa: BLE001
+            channels.append({"channel": "rewrite_keyword", "ok": False,
+                             "reason": f"{type(e).__name__}:{str(e)[:60]}", "alt": alt})
+
+        # 通道③：降级方案——本地 KB + 关键词检索（无联网）兜底
+        kb = self._safe_call(self._kb, query, RETRIEVED_VIA_KB, "本地知识库", [])
+        kw = self._safe_call(self._kw, query, RETRIEVED_VIA_KEYWORD, "关键词检索", [])
+        local = dedup_results(kb + kw)
+        channels.append({"channel": "local_degrade", "ok": bool(local),
+                         "n": len(local)})
+        if local:
+            return {"ok": True, "via": "local_degrade", "results": local,
+                    "channels": channels}
+
+        return {"ok": False, "via": None, "results": [],
+                "channels": channels,
+                "message": "三通道均未通（原词/换词/本地降级），外网与本地均无可用资料，不伪造"}

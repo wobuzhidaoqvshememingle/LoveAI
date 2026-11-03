@@ -257,6 +257,112 @@ class AffectionEngine:
         },
     ]
 
+    # ------------------------------------------------------------------ #
+    # R7-G7f-6 双层模型：阶段=里程碑骨架（人工锚定），温度=阶段内好感度
+    # 第一层：阶段状态机（跃迁=人工标注/重大事件驱动，严禁日常 recalc 退档）
+    # 第二层：温度在每个阶段内独立解读（同一分数不同阶段含义不同）
+    # 旧分数→阶段映射保留为「无人工锚定时推断 fallback」，不删。
+    # ------------------------------------------------------------------ #
+    # 完整生命周期状态（含负向/回流），persons.relationship_status 可直接置任意状态；
+    # 代码不写死"只升不降"，迁移永远事件驱动（人工锚定/重大事件），非温度波动驱动。
+    STAGE_STATE_MACHINE: list[str] = [
+        "陌生人", "认识", "朋友", "暧昧", "恋爱中", "订婚", "已婚", "老夫老妻",
+        "已离婚", "分手后", "重逢中",
+    ]
+    # persons.relationship_status（人工标注完整状态）→ 状态机阶段名
+    MANUAL_STATUS_TO_STAGE: dict[str, str] = {
+        "陌生人": "陌生人", "认识": "认识", "朋友": "朋友",
+        "暧昧": "暧昧", "恋爱中": "恋爱中", "订婚": "订婚",
+        "已婚": "已婚", "老夫老妻": "老夫老妻",
+        "已离婚": "已离婚", "分手后": "分手后", "重逢中": "重逢中",
+        "单身": "暧昧",  # 兼容旧值
+    }
+    # 合法迁移边（双向）：日常波动不改阶段；以下迁移仅由重大事件/人工锚定触发。
+    # 正向
+    LEGAL_STAGE_TRANSITIONS: dict[str, set] = {
+        "陌生人": {"认识"},
+        "认识": {"陌生人", "朋友"},
+        "朋友": {"认识", "暧昧"},
+        "暧昧": {"朋友", "恋爱中"},
+        "恋爱中": {"暧昧", "订婚", "分手后"},
+        "订婚": {"恋爱中", "已婚"},
+        "已婚": {"订婚", "老夫老妻", "已离婚"},
+        "老夫老妻": {"已婚", "已离婚"},
+        "已离婚": {"分手后", "重逢中"},
+        "分手后": {"重逢中", "朋友"},
+        "重逢中": {"朋友", "暧昧"},  # 多年断联后重逢→重新认识→重新暧昧→再婚
+    }
+    @classmethod
+    def can_transit_stage(cls, src: str, dst: str) -> bool:
+        """事件驱动的合法迁移判定；人工锚定可直接置任意状态（不经此校验）。"""
+        if src == dst:
+            return True
+        return dst in cls.LEGAL_STAGE_TRANSITIONS.get(src, set())
+    # 每阶段温度口径：baseline=该阶段正常温度；cold 以下=冷淡需经营；hot 以上=热络
+    STAGE_TEMPERATURE_CALIBER: dict[str, dict[str, Any]] = {
+        "暧昧": {"baseline": 50.0, "cold": 40.0, "hot": 70.0,
+                 "cold_tip": "试探期", "normal_tip": "升温期", "hot_tip": "高默契"},
+        "恋爱中": {"baseline": 60.0, "cold": 45.0, "hot": 78.0,
+                 "cold_tip": "需经营", "normal_tip": "稳定恋爱期", "hot_tip": "热恋经营良好"},
+        "已婚": {"baseline": 60.0, "cold": 50.0, "hot": 75.0,
+                 "cold_tip": "关系需要经营", "normal_tip": "平稳日常期", "hot_tip": "经营良好"},
+        "老夫老妻": {"baseline": 62.0, "cold": 52.0, "hot": 78.0,
+                   "cold_tip": "需重拾仪式感", "normal_tip": "默契相伴期", "hot_tip": "相濡以沫"},
+        "已离婚": {"baseline": 45.0, "cold": 30.0, "hot": 60.0,
+                  "cold_tip": "清算期", "normal_tip": "平复期", "hot_tip": "重建中"},
+        "分手后": {"baseline": 45.0, "cold": 30.0, "hot": 60.0,
+                  "cold_tip": "断联期", "normal_tip": "平复期", "hot_tip": "释然期"},
+        "重逢中": {"baseline": 50.0, "cold": 35.0, "hot": 68.0,
+                  "cold_tip": "试探期", "normal_tip": "重新认识期", "hot_tip": "重新靠近"},
+    }
+
+    @classmethod
+    def _temperature_tier(cls, stage: str, temperature: float) -> dict[str, Any]:
+        """按阶段口径把温度 0-100 解读为 冷淡/平稳/热络 三档。"""
+        cal = cls.STAGE_TEMPERATURE_CALIBER.get(stage)
+        if not cal:
+            return {"tier": "未知", "tip": "", "baseline": None}
+        if temperature < cal["cold"]:
+            tier = "冷淡"
+        elif temperature >= cal["hot"]:
+            tier = "热络"
+        else:
+            tier = "平稳"
+        tip = {"冷淡": cal["cold_tip"], "平稳": cal["normal_tip"], "热络": cal["hot_tip"]}[tier]
+        return {"tier": tier, "tip": tip, "baseline": cal["baseline"]}
+
+    def get_display(self, person_id: str, temperature: float) -> dict[str, Any]:
+        """双层模型展示入口：大标签=阶段（优先人工锚定），小标签=阶段内温度。
+
+        温度=current_affection.total_score（recalc 只刷它）；阶段=persons.relationship_status
+        人工锚定，无锚定时回退旧 INTERVALS 分数推断。结婚了不因温度波动退档。
+        """
+        status = None
+        try:
+            row = self.db.fetch_one(
+                "SELECT relationship_status FROM persons WHERE id=:id",
+                {"id": person_id})
+            if row:
+                status = (row.get("relationship_status") or "").strip() or None
+        except Exception:
+            status = None
+        if status and status in self.MANUAL_STATUS_TO_STAGE:
+            stage_name = self.MANUAL_STATUS_TO_STAGE[status]
+            anchor = "manual"
+        else:
+            iv = self.INTERVALS[min(self.get_stage(temperature), len(self.INTERVALS) - 1)]
+            stage_name = iv["name"]
+            anchor = "score_fallback"
+        tier = self._temperature_tier(stage_name, temperature)
+        return {
+            "stage": stage_name,
+            "anchor": anchor,
+            "temperature": round(temperature, 1),
+            "temperature_tier": tier["tier"],
+            "temperature_tip": tier["tip"],
+            "manual_status": status,
+        }
+
     # 攻略成功判定阈值（v3.0 核心：成功 ≠ 100 分）
     SUCCESS_MIN_SCORE: float = 80.0       # 总分门槛
     SUCCESS_STABLE_DAYS: int = 14         # 连续稳定天数
@@ -1153,6 +1259,29 @@ class AffectionEngine:
                         direction_factor = 1.0 if direction == "received" else 0.3
                         scores[dim] = max(0, min(100, scores[dim] + delta * self._keyword_category_factor(kw) * direction_factor))
             prev_direction = direction
+
+        # G7f：语音 ASR 文本喂维度（thoughtfulness/emotional_value/intimacy）。
+        # 语音消息 msg_type=34 在 chat_messages.content 里是 XML 空文本，ASR 文本
+        # 存在 nontext_annotations(source='asr')。这里把 ASR 文本当 received 消息
+        # 跑同一套关键词规则，让语音里的"想你/爱你/注意身体"等信号真进维度分。
+        try:
+            asr_rows = self.db.fetch_all(
+                """SELECT a.text_content FROM nontext_annotations a
+                   JOIN chat_messages m ON m.id=a.chat_message_id
+                   WHERE m.person_id=:pid AND a.source='asr'
+                     AND a.text_content IS NOT NULL AND a.text_content<>''""",
+                {"pid": person_id},
+            )
+            analysis["asr_voice_count"] = len(asr_rows)
+            for row in asr_rows:
+                asr_text = row["text_content"] or ""
+                for kw, dims in self._KEYWORD_RULES.items():
+                    if kw in asr_text:
+                        for dim, delta in dims.items():
+                            scores[dim] = max(0, min(100,
+                                scores[dim] + delta * self._keyword_category_factor(kw) * 1.0))
+        except Exception as _e:  # noqa: BLE001
+            analysis["asr_voice_error"] = str(_e)
 
         total = len(messages)
         if total > 0:

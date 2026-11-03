@@ -506,6 +506,74 @@ class AffectionEngineV4:
         )
 
     # ------------------------------------------------------------------ #
+    # R7-G7f-7：v4 完整报告落库（affection_v4_report），历史趋势可查
+    # ------------------------------------------------------------------ #
+    def ensure_report_table(self) -> None:
+        """建 affection_v4_report（幂等）：存双口径完整 v4_result + 27 指标 + 19 维 scores。"""
+        try:
+            self.db.execute(
+                """CREATE TABLE IF NOT EXISTS affection_v4_report (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    person_id TEXT NOT NULL,
+                    computed_at TEXT DEFAULT (datetime('now')),
+                    mode TEXT,
+                    trend TEXT,
+                    delta REAL,
+                    confidence REAL,
+                    baseline_psych REAL,
+                    baseline_behav REAL,
+                    recent_psych REAL,
+                    recent_behav REAL,
+                    attachment_type TEXT,
+                    seriousness TEXT,
+                    priority TEXT,
+                    one_line_summary TEXT,
+                    protection_risks_json TEXT,
+                    top_positive_json TEXT,
+                    top_negative_json TEXT,
+                    scores_json TEXT,
+                    baseline_metrics_json TEXT,
+                    recent500_metrics_json TEXT,
+                    full_json TEXT
+                )""")
+        except Exception as e:  # noqa: BLE001
+            logger.warning("ensure_report_table 失败: %s", e)
+
+    def persist_report(self, person_id: str, v4_result: dict, scores: dict) -> Optional[int]:
+        """把一轮 v4 analyze 完整结果落一份快照（含 27 指标双口径）。返回行 id 或 None。"""
+        self.ensure_report_table()
+        base = v4_result.get("baseline", {}) or {}
+        recent = v4_result.get("recent500", {}) or {}
+        comp = v4_result.get("comparison", {}) or {}
+        try:
+            cur = self.db.execute(
+                """INSERT INTO affection_v4_report
+                   (person_id, mode, trend, delta, confidence,
+                    baseline_psych, baseline_behav, recent_psych, recent_behav,
+                    attachment_type, seriousness, priority, one_line_summary,
+                    protection_risks_json, top_positive_json, top_negative_json,
+                    scores_json, baseline_metrics_json, recent500_metrics_json, full_json)
+                   VALUES (:pid,:mode,:trend,:delta,:conf,:bpsy,:bbeh,:rpsy,:rbeh,
+                           :att,:ser,:pri,:ols,:prot,:pos,:neg,:sc,:bm,:rm,:full)""",
+                {"pid": person_id, "mode": v4_result.get("mode"), "trend": comp.get("trend"),
+                 "delta": comp.get("delta"), "conf": v4_result.get("confidence"),
+                 "bpsy": base.get("psych_affection"), "bbeh": base.get("behavior_investment"),
+                 "rpsy": recent.get("psych_affection"), "rbeh": recent.get("behavior_investment"),
+                 "att": base.get("attachment_type"), "ser": base.get("seriousness"),
+                 "pri": base.get("priority"), "ols": base.get("one_line_summary"),
+                 "prot": json.dumps(base.get("protection_risks") or [], ensure_ascii=False),
+                 "pos": json.dumps(base.get("top_positive_signals") or [], ensure_ascii=False),
+                 "neg": json.dumps(base.get("top_negative_signals") or [], ensure_ascii=False),
+                 "sc": json.dumps(scores, ensure_ascii=False),
+                 "bm": json.dumps(v4_result.get("baseline_metrics") or {}, ensure_ascii=False),
+                 "rm": json.dumps(v4_result.get("recent500_metrics") or {}, ensure_ascii=False),
+                 "full": json.dumps(v4_result, ensure_ascii=False)})
+            return cur.lastrowid
+        except Exception as e:  # noqa: BLE001
+            logger.warning("persist_report 失败 person=%s: %s", person_id, e)
+            return None
+
+    # ------------------------------------------------------------------ #
     # DB 读取
     # ------------------------------------------------------------------ #
     def _fetch_messages(self, person_id: str) -> list[dict]:
@@ -739,6 +807,10 @@ class AffectionEngineV4:
             "confidence": round(
                 (baseline_out["confidence"] + recent_out["confidence"]) / 2, 2
             ),
+            # R7-G7f-7：挂载双口径原始 27+ 硬编码指标，供 to_legacy 真分配到 19 维
+            # 及落库排查"这个分数怎么算出来的"。
+            "baseline_metrics": baseline_metrics,
+            "recent500_metrics": recent_metrics,
         }
 
     # ------------------------------------------------------------------ #
@@ -746,27 +818,99 @@ class AffectionEngineV4:
     # ------------------------------------------------------------------ #
     @staticmethod
     def to_legacy_scores_dict(v4_result: dict) -> dict:
-        """把 v4 analyze() 结果映射成 v3 的 scores_json 字典形状，
-        UI 环 / 旧调用方直接可读。
+        """把 v4 analyze() 结果映射成 v3 的 scores_json 字典形状。
+
+        R7-G7f-7 重写：从「7 core 全=psych、11 invest 全=(psych+behav)/2」豆腐渣
+        改为按 27+ 硬编码指标语义真分配到 19 维，每维由 2-3 个真实指标驱动，
+        维值之间不再雷同。指标来源 = v4_result['baseline_metrics']。
         """
         base = (v4_result or {}).get("baseline", {}) or {}
+        m = (v4_result or {}).get("baseline_metrics", {}) or {}
         psych = _clamp(float(base.get("psych_affection", 50)))
         behav = _clamp(float(base.get("behavior_investment", 50)))
         health = _clamp(float(base.get("health", 50)))
 
-        core_dims = (
-            "trust", "intimacy", "emotional_value", "future_alignment",
-            "chat_resonance", "thoughtfulness", "security",
-        )
-        invest_dims = (
-            "physical_attraction", "humor", "romance", "common_interest",
-            "growth", "family", "spending", "lifestyle", "independence",
-            "respect", "emotional_stability",
-        )
+        def g(k, d=0.0):
+            try:
+                return float(m.get(k, d))
+            except (TypeError, ValueError):
+                return d
+
+        def blend(anchor, *parts):
+            """anchor=该维基线；parts=(权重, 0-100 信号)，合成 0-100。
+
+            R7-G7f-7 校准：以中性 60 为锚（与 v3 温度尺度对齐），避免 v4 psych 偏低
+            （硬编码正负比口径）把全部维度拖到个位数、导致 v3 get_total 暴跌。
+            信号以有界偏离 ±20 作用于锚，维度间仍因指标不同而分化。
+            """
+            base = 60.0
+            s = base
+            for w, v in parts:
+                dev = max(-20.0, min(20.0, (v - anchor)))
+                s += w * dev
+            return _clamp(s)
+
+        # 0-100 归一辅助
+        def r100(x):  # ratio 0-1 -> 0-100
+            return _clamp(x * 100)
+        def cap(n, scale):  # 计数 -> 有界加分
+            return min(100.0, n * scale)
+
+        # ---- 各维真分配（指标→维度，每维 2-3 源）----
         out: dict[str, float] = {}
-        for d in core_dims:
-            out[d] = round(psych, 1)
-        for d in invest_dims:
-            out[d] = round((psych + behav) / 2.0, 1)
+        # trust 信任：主动报备率 + 细节记忆回指 + 冲突修复
+        out["trust"] = round(blend(psych, (1.0, r100(g("active_report_ratio"))),
+                                  (0.8, 50 + cap(g("memory_callback_count"), 4))), 1)
+        # intimacy 亲密：消息长度 + 自我暴露密度 + 表情频率
+        out["intimacy"] = round(blend(psych, (0.8, 50 + min(30, g("msg_length_avg_chars") * 1.5)),
+                                      (0.6, 50 + cap(g("self_disclosure_proxy"), 20)),
+                                      (0.4, 50 + cap(g("emoji_freq"), 100))), 1)
+        # emotional_value 情绪价值：正负消息比 + 提问比例 + 即时回复
+        out["emotional_value"] = round(blend(psych, (1.0, r100(g("pos_msg_ratio"))),
+                                            (0.5, 40 + r100(g("question_ratio")) * 0.6),
+                                            (0.4, 40 + r100(g("instant_reply_ratio")) * 0.5)), 1)
+        # future_alignment 未来对齐：未来提及次数
+        out["future_alignment"] = round(blend(behav, (0.8, 40 + cap(g("future_ref_count"), 5))), 1)
+        # chat_resonance 聊天共鸣：即时回复率 + 话题延续 + 引用回复（原 0，真喂信号）
+        out["chat_resonance"] = round(blend(psych, (1.0, 30 + r100(g("instant_reply_ratio")) * 0.5),
+                                            (0.8, 30 + r100(g("topic_continuation_ratio")) * 0.5),
+                                            (0.4, 40 + cap(g("quote_reply_count"), 8))), 1)
+        # thoughtfulness 体贴：细节记忆 + 成本付出/关心提及
+        out["thoughtfulness"] = round(blend(behav, (1.0, 45 + cap(g("memory_callback_count"), 4)),
+                                            (0.8, 45 + cap(g("cost_care_mention"), 6))), 1)
+        # security 安全感：边界不侵犯(反) + 主动报备
+        out["security"] = round(blend(psych, (1.0, 90 - g("boundary_violation_count") * 12),
+                                     (0.5, 50 + r100(g("active_report_ratio")) * 0.4)), 1)
+        # physical_attraction 外在吸引：图片/语音非文本占比代理
+        out["physical_attraction"] = round(blend(behav, (0.8, 40 + r100(g("image_voice_ratio")) * 0.6)), 1)
+        # humor 幽默：表情频率 + 正向消息比
+        out["humor"] = round(blend(psych, (0.8, 50 + cap(g("emoji_freq"), 120)),
+                                   (0.6, r100(g("pos_msg_ratio")))), 1)
+        # romance 浪漫：未来提及 + 语音通话 + 深夜活跃
+        out["romance"] = round(blend(behav, (0.7, 45 + cap(g("future_ref_count"), 4)),
+                                     (0.6, 45 + cap(g("voice_call_count"), 8)),
+                                     (0.4, 45 + r100(g("night_active_ratio")) * 0.4)), 1)
+        # common_interest 共同兴趣：话题延续 + 共同梗复用 + 引用回复
+        out["common_interest"] = round(blend(psych, (1.0, 40 + r100(g("topic_continuation_ratio")) * 0.5),
+                                            (0.7, 45 + cap(g("shared_phrase_reuse"), 5)),
+                                            (0.4, 45 + cap(g("quote_reply_count"), 6))), 1)
+        # growth 成长：自我暴露/未来提及代理（无独立成长指标，用行为投入锚定+未来提及）
+        out["growth"] = round(blend(behav, (0.6, 45 + cap(g("future_ref_count"), 3))), 1)
+        # family 家庭：future_ref 家庭规划代理（无独立家庭关键词指标，如实以未来提及代理）
+        out["family"] = round(blend(behav, (0.5, 40 + cap(g("future_ref_count"), 3))), 1)
+        # spending 消费：付出回报比 + 单向索取反信号
+        out["spending"] = round(blend(behav, (1.0, 50 + g("cost_reciprocation_ratio") * 30),
+                                      (1.2, 90 - g("unidirectional_cost_flag") * 40)), 1)
+        # lifestyle 生活方式：深夜活跃 + 话题延续代理
+        out["lifestyle"] = round(blend(behav, (0.6, 45 + r100(g("night_active_ratio")) * 0.3),
+                                      (0.4, 45 + r100(g("topic_continuation_ratio")) * 0.2)), 1)
+        # independence 独立：聊天占比平衡（非单向倾诉）
+        out["independence"] = round(blend(psych, (0.8, 100 - abs(g("talk_share") - 0.5) * 120)), 1)
+        # respect 尊重：抱怨率(反) + 边界侵犯(反)
+        out["respect"] = round(blend(psych, (1.0, 90 - g("complaint_ratio") * 80),
+                                     (0.8, 90 - g("boundary_violation_count") * 10)), 1)
+        # emotional_stability 情绪稳定：抱怨率(反) + 负向消息比(反)
+        out["emotional_stability"] = round(blend(psych, (1.0, 90 - g("complaint_ratio") * 70),
+                                                (0.8, 90 - g("neg_msg_ratio") * 60)), 1)
         out["health"] = round(health, 1)
         return out

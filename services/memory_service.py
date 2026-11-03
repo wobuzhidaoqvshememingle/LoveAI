@@ -168,6 +168,17 @@ class MemoryService:
             except Exception:
                 # 列已存在时 SQLite 抛 OperationalError，吞掉即可
                 pass
+            # G7e-13 A1 三级记忆溯源链：source_ref 列存 L1 消息ID 或搜索结果URL。
+            # 无出处的写入降级标 'unattributed'（见 add_memory）。
+            try:
+                self.db.execute(
+                    f"ALTER TABLE {self.memory_table} "
+                    f"ADD COLUMN source_ref TEXT DEFAULT 'unattributed'"
+                )
+                logger.info("long_term_memory 已新增 source_ref 列（溯源链）")
+            except Exception:
+                # 列已存在时 SQLite 抛 OperationalError，吞掉即可
+                pass
             # world_info 按 person_id+key(category) 取用，建复合索引
             try:
                 self.db.execute(
@@ -400,6 +411,7 @@ class MemoryService:
         category: str = "other",
         source: str = "manual",
         importance: float = 0.5,
+        source_ref: str = "",
     ) -> dict:
         """添加一条记忆。
 
@@ -410,6 +422,8 @@ class MemoryService:
             category: 记忆分类，默认 other。
             source: 来源 chat / analysis / consult / manual / ai_extract。
             importance: 重要性 0-1，默认 0.5。
+            source_ref: G7e-13 A1 溯源——L1 消息ID 或搜索结果URL；
+                无出处时降级标 'unattributed'（不拒绝写入，但展示时可识别弱溯源）。
 
         Returns:
             dict: {"id": 新记录ID, "added": True}；失败时 {"id": None, "added": False}。
@@ -454,14 +468,16 @@ class MemoryService:
             logger.warning("affect_definer 判定失败，按 neutral 入库", exc_info=True)
 
         now = self._now()
+        # G7e-13 A1：无出处降级标 unattributed（不拒绝写入）
+        _ref = (source_ref or "").strip() or "unattributed"
         sql = (
             f"INSERT INTO {self.memory_table} "
             f"(person_id, memory_type, category, content, source, importance, "
             f" access_count, created_at, updated_at, last_accessed, is_active, status, "
-            f" affect_tag, affect_intensity, affect_reason) "
+            f" affect_tag, affect_intensity, affect_reason, source_ref) "
             f"VALUES (:pid, :mtype, :cat, :content, :source, :imp, "
             f"  0, :now, :now, :now, :isact, :status, "
-            f" :atag, :aint, :areason)"
+            f" :atag, :aint, :areason, :ref)"
         )
         try:
             result = self.db.execute(
@@ -479,6 +495,7 @@ class MemoryService:
                     "atag": atag,
                     "aint": aint,
                     "areason": areason,
+                    "ref": _ref,
                 },
             )
             new_id = getattr(result, "lastrowid", None)
@@ -558,6 +575,31 @@ class MemoryService:
             source="manual",
             importance=importance,
         )
+
+    # ------------------------------------------------------------------ #
+    # G7e-13 A1 溯源链：L1 原始证据优先规则
+    # ------------------------------------------------------------------ #
+    @staticmethod
+    def provenance_rank(source_ref: str) -> int:
+        """溯源强度排序（冲突时高者优先）：
+          2 = L1 原始消息证据（chat_messages 消息ID，形如 msg:<id>）；
+          1 = 外部 URL 证据（web 搜索结果链接）；
+          0 = 无出处 unattributed（推断/规则提炼，最弱）。
+        L2/L3（画像推断/规则结论）与 L1（原始消息）冲突时，以 L1 原始证据为准。
+        """
+        ref = (source_ref or "").strip()
+        if ref == "unattributed" or not ref:
+            return 0
+        if ref.startswith("msg:"):
+            return 2
+        if ref.startswith("http://") or ref.startswith("https://") or ref.startswith("url:"):
+            return 1
+        return 1  # 其他显式出处按 URL 级对待
+
+    @classmethod
+    def l1_wins(cls, a_ref: str, b_ref: str) -> str:
+        """两条冲突记忆的 source_ref 比较，返回溯源更强者（L1 原始证据优先）。"""
+        return a_ref if cls.provenance_rank(a_ref) >= cls.provenance_rank(b_ref) else b_ref
 
     # ------------------------------------------------------------------ #
     # 检索

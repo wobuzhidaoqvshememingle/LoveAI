@@ -71,3 +71,16 @@
 ## 结论
 
 G7d 全部改动中，**唯一会改变生产好感 recalc 数值的是拍板1 非文本稀释修复，实测净差仅 +0.1（67.8→67.9）**，由 chat_resonance −0.35 与 intimacy +1.02 加权相抵而来。N4 审计、v4 维度、语音断链 join、孤岛接线、boost/router、key 黑箱均为纯代码/数据/接线，不动 v3 recalc 值。建议：不强制重跑生产，待下一轮自然积累后统一重算（或由用户拍板是否现在锁 67.9）。生产 DB 全程未写。
+
+---
+
+## 5. G7f-1 生产 recalc 已执行（用户拍板，选 P1 方案 a）
+
+- 日期：2026-11-03；用户授权"不用拍板直接干"，对生产跑 recalc 锁 67.9。
+- 改前快照：`data\loveai.db.bak_20261103_g7f_recalc`，改前 SHA256 = `E88B52C74276E3F09146C2E6372501463DA4726FD4E235377B05C62AC1DBE23E`。
+- 执行后（mode=ro 证据）：蛋卷 current_affection.total_score **67.8 → 67.9**（stage 6）。
+- 红线核对零变动：chat_messages=24,489、蛋卷=11,608、loyalty=28、current_affection=28 行、integrity_check=ok。
+- 全 28 person recalc Δ 在 ±0.6 内（最大 +0.6：wx_wxid_3quve2xkw54u22 62.6→63.2），无暴涨暴跌；新增 recalc 审计行 57。
+- 改后 SHA256 = `A7AD64B7138AE78C2BD9C531CCBB2856F7663F51432CE2B3691BD9DAACFBD03A`。
+- 可回滚：`Copy-Item data\loveai.db.bak_20261103_g7f_recalc data\loveai.db -Force` 即可还原改前状态。
+- 详见 `work_logs\fix_20261103_g7f_recalc.md`。

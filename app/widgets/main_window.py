@@ -8,6 +8,7 @@ LoveAI-v2 主窗口（PySide6 原生 QWidget 重写版）
 import os
 import json
 import logging
+import threading
 
 from PySide6.QtCore import Qt, QTimer, QSize, QThread, Signal
 from PySide6.QtGui import QCloseEvent, QPixmap, QPainter, QBrush, QColor, QAction
@@ -284,6 +285,10 @@ class MainWindow(QMainWindow):
         win.show()
     """
 
+    # R7-G7f：v4 judge LLM 移出 GUI 线程——后台算完经信号回刷 UI
+    # （跨线程自动 queued 连接，emit 永远在 GUI 线程执行）
+    _v4_loaded = Signal(object)
+
     def __init__(self, facade: ServiceFacade, parent: QWidget = None):
         super().__init__(parent)
         self._facade = facade
@@ -308,6 +313,7 @@ class MainWindow(QMainWindow):
 
         self._build_ui()
         self._connect_signals()
+        self._v4_loaded.connect(self._apply_v4_data)
         self._reload_active_person()
         # P0-2: 首启时按"是否有可用模型"刷新生成按钮置灰/点亮
         QTimer.singleShot(0, self._refresh_generate_button_state)
@@ -493,6 +499,19 @@ class MainWindow(QMainWindow):
         self._affection_ring.setMinimumSize(56, 56)
         self._affection_ring.setMaximumSize(56, 56)
         lay.addWidget(self._affection_ring)
+
+        # R7-G7e-GUI：v4 好感度双维（心理好感 / 行为投入），baseline→recent500 两口径
+        self._v4_psych_label = QLabel("心理 --")
+        self._v4_psych_label.setStyleSheet(
+            "color:#f4d03f; font-size:8pt; font-weight:600; background:transparent;")
+        self._v4_behav_label = QLabel("行为 --")
+        self._v4_behav_label.setStyleSheet(
+            "color:#34d399; font-size:8pt; font-weight:600; background:transparent;")
+        v4_box = QVBoxLayout()
+        v4_box.setSpacing(0)
+        v4_box.addWidget(self._v4_psych_label)
+        v4_box.addWidget(self._v4_behav_label)
+        lay.addLayout(v4_box)
 
         lay.addStretch(1)
 
@@ -920,6 +939,20 @@ class MainWindow(QMainWindow):
         self._radar = RadarChart()
         self._radar.setMinimumHeight(300)
         right.addWidget(self._radar)
+        # R7-G7e-GUI：v4 双口径真实值（心理好感/行为投入，经 service_facade.get_affection_v4）
+        right.addWidget(QLabel("<h3 style='color:#e5e5e8'>好感度 v4（心理好感 / 行为投入）</h3>"))
+        self._v4_profile_label = QLabel("v4 好感度未加载")
+        self._v4_profile_label.setStyleSheet(
+            "color:#e5e5e8; font-size:10pt; background:transparent;")
+        self._v4_profile_label.setWordWrap(True)
+        right.addWidget(self._v4_profile_label)
+        # R7-G7f-PANEL：v4 定性报告面板（依恋类型/趋势箭头/Top3 正负信号/一句话总结）
+        right.addWidget(QLabel("<h3 style='color:#e5e5e8'>v4 定性报告</h3>"))
+        self._v4_report_label = QLabel("暂无报告")
+        self._v4_report_label.setStyleSheet(
+            "color:#e5e5e8; font-size:10pt; background:transparent;")
+        self._v4_report_label.setWordWrap(True)
+        right.addWidget(self._v4_report_label)
         self._diag_btn = QPushButton("🔬 完整诊断报告（18部分）")
         self._diag_btn.setStyleSheet(
             "QPushButton { color:#ffffff; background:#6366f1; padding:8px 12px; font-weight:600; border-radius:8px; border:none; }"
@@ -2089,6 +2122,119 @@ class MainWindow(QMainWindow):
             self._radar.set_data(labels, values)
         except Exception:
             logger.debug("刷新好感度失败", exc_info=True)
+        self._reload_affection_v4()
+
+    def _reload_affection_v4(self) -> None:
+        """R7-G7f：v4 judge LLM 移出 GUI 线程。
+
+        v4 analyze() 内含 LLM 重试链（openrouter→ollama 降级，冷启动可达数分钟），
+        此前在 __init__→_reload_active_person 里同步调用，把主窗口构建堵了约 3 分钟。
+        现在：标签先置「计算中…」立即返回，daemon 后台线程跑 facade，
+        结果经 _v4_loaded 信号回 GUI 线程刷 UI —— 窗口秒开，LLM 回来后再刷新数字。
+        """
+        pid = self._current_person_id
+        if not pid:
+            return
+        try:
+            self._v4_psych_label.setText("心理 计算中…")
+            self._v4_behav_label.setText("行为 计算中…")
+            t = threading.Thread(target=self._v4_worker, args=(pid,),
+                                 daemon=True, name="v4-affection-eval")
+            t.start()
+        except Exception:
+            logger.debug("启动 v4 后台线程失败", exc_info=True)
+
+    def _v4_worker(self, pid: str) -> None:
+        """后台线程：阻塞调 facade.get_affection_v4（LLM 慢/超时均不卡窗口）。"""
+        resp = None
+        try:
+            resp = self._facade.get_affection_v4(pid)
+        except Exception:
+            logger.debug("后台计算 v4 好感度失败", exc_info=True)
+        try:
+            self._v4_loaded.emit(resp)   # 跨线程 → 自动 queued 到 GUI 线程
+        except Exception:
+            logger.debug("v4 结果信号投递失败", exc_info=True)
+
+    def _apply_v4_data(self, resp) -> None:
+        """GUI 线程：把 facade.get_affection_v4 结果刷到顶栏双标签 + 档案卡。"""
+        try:
+            if not isinstance(resp, dict) or not resp.get("ok"):
+                return
+            d = resp.get("data") or {}
+            if not d:
+                return
+
+            def _f(v) -> str:
+                try:
+                    return f"{float(v):.2f}"
+                except (TypeError, ValueError):
+                    return "--"
+
+            b_p, b_b = d.get("baseline_psych_affection"), d.get("baseline_behavior_investment")
+            r_p, r_b = d.get("recent_psych_affection"), d.get("recent_behavior_investment")
+            self._v4_psych_label.setText(f"心理 {_f(b_p)}→{_f(r_p)}")
+            self._v4_behav_label.setText(f"行为 {_f(b_b)}→{_f(r_b)}")
+            self._v4_psych_label.setToolTip(
+                f"baseline {_f(b_p)} / recent500 {_f(r_p)}（{d.get('mode') or '-'}）")
+            self._v4_behav_label.setToolTip(
+                f"baseline {_f(b_b)} / recent500 {_f(r_b)}（{d.get('mode') or '-'}）")
+            lbl = getattr(self, "_v4_profile_label", None)
+            if lbl is not None:
+                lbl.setText(
+                    f"基准(全量)  心理好感 {_f(b_p)}  ·  行为投入 {_f(b_b)}\n"
+                    f"近500条    心理好感 {_f(r_p)}  ·  行为投入 {_f(r_b)}\n"
+                    f"趋势 {d.get('trend') or '-'}   ·   模式 {d.get('mode') or '-'}"
+                )
+            # R7-G7f-PANEL：v4 双值刷新时同步拉 affection_v4_report 最新行填定性面板
+            try:
+                self._apply_v4_report_panel(d.get("person_id") or "")
+            except Exception:
+                logger.debug("v4 定性面板刷新失败", exc_info=True)
+        except Exception:
+            logger.debug("刷新 v4 好感度失败", exc_info=True)
+
+    def _apply_v4_report_panel(self, person_id: str) -> None:
+        """GUI 线程：经 facade.get_affection_v4_report 读最新报告行填定性面板。
+
+        字段：依恋类型 attachment_type / 趋势 trend（升温↑/平稳→/降温↓ 着色）
+        / Top3 正信号 / Top3 负信号 / 一句话总结 one_line_summary。
+        无数据 fail-soft：显示"暂无报告"。
+        """
+        lbl = getattr(self, "_v4_report_label", None)
+        if lbl is None or not person_id:
+            return
+        resp = self._facade.get_affection_v4_report(person_id)
+        d = (resp or {}).get("data")
+        if not d:
+            lbl.setText("暂无报告")
+            return
+        trend_map = {"rising": ("升温 ↑", "#ff9f43"),
+                     "stable": ("平稳 →", "#9ca3af"),
+                     "falling": ("降温 ↓", "#60a5fa")}
+        t_text, t_color = trend_map.get((d.get("trend") or "").lower(),
+                                        (d.get("trend") or "-", "#e5e5e8"))
+
+        def _items(lst) -> str:
+            out = []
+            for it in (lst or [])[:3]:
+                if isinstance(it, dict):
+                    out.append("· " + str(it.get("text") or it.get("signal")
+                                          or it.get("desc") or it))
+                else:
+                    out.append("· " + str(it))
+            return "<br>".join(out) if out else "· 无"
+
+        lbl.setText(
+            f"依恋类型：<b>{d.get('attachment_type') or '未知'}</b>　"
+            f"趋势：<b style='color:{t_color}'>{t_text}</b><br>"
+            f"严重度：{d.get('seriousness') or '-'}　优先级：{d.get('priority') or '-'}<br>"
+            f"正信号 Top3：<br>{_items(d.get('top_positive'))}<br>"
+            f"负信号 Top3：<br>{_items(d.get('top_negative'))}<br>"
+            f"一句话：{d.get('one_line_summary') or '-'}<br>"
+            f"<span style='color:#9ca3af;font-size:9pt'>"
+            f"{d.get('computed_at') or ''} · {d.get('mode') or ''}</span>"
+        )
 
     def _reload_hero_wall(self) -> None:
         # 清空旧 item

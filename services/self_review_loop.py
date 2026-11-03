@@ -115,6 +115,24 @@ class SelfReviewLoop:
             return "判断/建议类答不准"
         return "事实/信息类答不准"
 
+    # G7e-13 A2 复盘错处→修复路径路由表（最小可用：报告里人工可读建议行，不自动执行）
+    REPAIR_PATH = {
+        "好感度算不准/权重": "算法层调权（affection/权重参数）",
+        "画像字段空/OCR没出文字": "采集提取链（画像采集/OCR 提取）",
+        "模块写了没接线": "接线链（把模块挂进主链路）",
+        "语气话术差": "prompt 层（话术/回复生成润色）",
+        "记忆存了召回不到": "召回/索引层（索引/LIKE/向量召回）",
+    }
+
+    @classmethod
+    def _repair_path(cls, category: str) -> str:
+        """按错处类别给一条人工可读的修复路径建议（不自动执行）。"""
+        if "归因" in category or "心理" in category:
+            return cls.REPAIR_PATH["好感度算不准/权重"]
+        if "事实" in category or "信息" in category:
+            return cls.REPAIR_PATH["记忆存了召回不到"] + " + web 补足链"
+        return cls.REPAIR_PATH["语气话术差"]
+
     # -- 生成补足计划 -----------------------------------------------------
     def _plan(self, rep: str) -> Dict[str, str]:
         cat = self._categorize(rep)
@@ -125,6 +143,7 @@ class SelfReviewLoop:
             "category": cat,
             "search_query": search_query,
             "action": f"联网检索「{search_query}」并把结论沉淀进 long_term_memory(source=web_search)",
+            "repair_path": self._repair_path(cat),
         }
 
     # -- 执行一条补足（复用第 3 件：web_search + 落记忆） -----------------
@@ -205,6 +224,7 @@ class SelfReviewLoop:
             lines.append("- 无")
         for p in plans:
             lines.append(f"- [{p['category']}] {p['action']}")
+            lines.append(f"  - 建议修复路径：{p['repair_path']}（人工确认后执行，本步不自动改）")
         lines.append("")
         lines.append("## 三、已执行补足（至少一条）")
         if not executed:

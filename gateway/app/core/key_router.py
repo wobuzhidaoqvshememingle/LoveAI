@@ -202,3 +202,44 @@ class KeyAutoDetector:
                    FROM discovered_keys ORDER BY detected_at DESC"""
             )
             return [dict(r) for r in cur.fetchall()]
+
+
+# --------------------------------------------------------------------- #
+# G7f P1-7：免费 key 轮换池（KeyAutoDetector 只做探测落库，这里做运行时轮换）
+# --------------------------------------------------------------------- #
+class KeyPoolRotator:
+    """按 key 池轮询 + 失败轮换：每次 LLM 调用取一个 key，失败 mark_failure 切下一个。
+
+    与 KeyAutoDetector（探测/落库）职责分离：本类只在运行时给「同一 provider 的多把
+    免费 key」做 round-robin 与故障转移。单 key 池退化为恒返回那一把（行为不变）。
+    """
+
+    def __init__(self, keys: Optional[List[str]] = None) -> None:
+        self._keys = [k.strip() for k in (keys or []) if k and k.strip()]
+        self._idx = 0
+        self._dead: set = set()  # 标记失败的 key（尾4位）
+
+    def __len__(self) -> int:
+        return len(self._keys)
+
+    def next_key(self) -> Optional[str]:
+        """取当前可用 key；全部标记为失败时回退到首把（fail-open，不阻断）。"""
+        alive = [k for k in self._keys if k[-4:] not in self._dead]
+        pool = alive or self._keys
+        if not pool:
+            return None
+        k = pool[self._idx % len(pool)]
+        self._idx = (self._idx + 1) % max(len(pool), 1)
+        return k
+
+    def mark_failure(self, key: str) -> None:
+        """某 key 调用失败（401/429/超限），标记并切到下一把。"""
+        if key and len(key) >= 4:
+            self._dead.add(key[-4:])
+        self._idx += 1
+
+    def snapshot(self) -> Dict[str, Any]:
+        """可观测：池大小、已死 key 尾4位（不返回明文）。"""
+        return {"pool_size": len(self._keys),
+                "alive": len(self._keys) - len(self._dead),
+                "dead_tail4": sorted(self._dead)}

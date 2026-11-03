@@ -238,6 +238,10 @@ class AnalysisOrchestrator:
         # 恒 AttributeError 被 except 吞掉，modules_called 恒记 "failed"。
         # 未注入时为 None，3l 步直接跳过（不产生额外 LLM 调用）。
         self.digital_twin = digital_twin
+        # G7e-13 A4 重复计算治理：persona/soul_path 会话内极少变，按 person_id 做 60s TTL
+        # 缓存，避免每条消息都重查 persons 表（带失效条件：60s 过期或手动清）。
+        self._persona_cache: dict = {}
+        self._persona_ttl = 60.0
         _lazy_import()
         logger.info("AnalysisOrchestrator 初始化完成 db=%s", "有" if db else "无")
 
@@ -271,6 +275,20 @@ class AnalysisOrchestrator:
             except Exception as e:  # noqa: BLE001
                 logger.debug("从 db 加载画像失败: %s", e)
                 modules_called["_persona_load"] = "failed"
+
+        # 0.45 G7e 实时语音/非文本富化（best-effort，失败不阻断主链）：
+        #     新到语音 → VoiceInfo blob join → pysilk → whisper ASR → 写
+        #     nontext_annotations。幂等（已标注跳过），ASR 文本随后由
+        #     persona_analyzer/nontext_analysis join 进分析语料。
+        try:
+            from services import nontext_processing as _ntp  # noqa: WPS433
+            _enr = _ntp.enrich_new(person_id=person_id, limit=10)
+            modules_called["nontext_realtime"] = "ok"
+            if _enr.get("voice_asr"):
+                logger.info("实时语音 ASR 富化 %d 条", _enr["voice_asr"])
+        except Exception as e:  # noqa: BLE001
+            modules_called["nontext_realtime"] = "failed"
+            logger.warning("实时非文本富化失败（已降级）: %s", e)
 
         # 0.5 R3.3 NPD 真链路接线（验收官第三轮揪出的假修）：
         #     之前 orchestrate() 根本不跑 persona_analyzer/auto_strategy_pipeline，
@@ -1387,18 +1405,25 @@ class AnalysisOrchestrator:
         return out
 
     def _load_persona_from_db(self, person_id: str) -> dict:
-        """尝试从数据库加载已有的画像数据（如果有的话）。"""
+        """尝试从数据库加载已有的画像数据（如果有的话）。
+
+        G7e-13 A4：按 person_id 做 60s TTL 缓存——soul_path 在会话内基本不变，
+        避免每条消息重复查 persons 表；TTL 过期或显式 _persona_cache.clear() 即失效。
+        """
+        import time as _time
+        now = _time.time()
+        hit = self._persona_cache.get(person_id)
+        if hit and (now - hit[1]) < self._persona_ttl:
+            return hit[0]
         if not self._db or not person_id:
             return {}
         try:
-            # 尝试调用 persona_analyzer（如果通过 db 能访问到的话）
-            # 这里只做轻量尝试：查 persons 表的基本字段
             row = self._db.fetch_one(
                 "SELECT soul_path FROM persons WHERE id=:pid", {"pid": person_id}
             )
-            if row:
-                return {"_source": "db", "soul_path": row.get("soul_path", "")}
-            return {}
+            result = {"_source": "db", "soul_path": row.get("soul_path", "")} if row else {}
+            self._persona_cache[person_id] = (result, now)
+            return result
         except Exception:
             return {}
 

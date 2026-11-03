@@ -1242,6 +1242,103 @@ class ServiceFacade:
             logger.exception("get_affection_history 失败: id=%s", person_id)
             return {"ok": False, "error": str(e)}
 
+    def get_affection_v4(self, person_id: str) -> dict:
+        """R7-G7e-GUI：把好感度引擎 v4（心理好感 psych_affection / 行为投入
+        behavior_investment，双口径 baseline + recent500 + trend）经门面暴露给
+        UI/RPC。UI 只走本门面，不绕过直接碰 services["affection_v4"]。
+        v4 未挂载 / 异常时 fail-soft：不崩界面，返回 ok=True 且 data=None。
+        内置 60s TTL 缓存：analyze 带 LLM 重试链，避免每次 affection_changed
+        信号都同步重跑卡死 UI；同对象 60 秒内复用上一次结果。
+        """
+        try:
+            if not person_id:
+                person_id = self._get_active_person_id() or ""
+            v4 = self.services.get("affection_v4") if getattr(self, "services", None) else None
+            if v4 is None or not person_id:
+                return {"ok": True, "data": None,
+                        "reason": "affection_v4 未挂载或无当前对象"}
+            cache = getattr(self, "_v4_analyze_cache", None)
+            if not isinstance(cache, dict):
+                cache = {}
+                self._v4_analyze_cache = cache
+            now = datetime.now().timestamp()
+            hit = cache.get(person_id)
+            if hit and (now - hit[1]) < 60:
+                return {"ok": True, "data": hit[0], "cached": True}
+            res = v4.analyze(person_id)
+            # R7-G7f-GUI-PANEL：analyze 顺手落一份最新报告到 affection_v4_report，
+            # 供 GUI 定性面板读最新行；失败不影响主链路。
+            try:
+                v4.persist_report(person_id, res, {})
+            except Exception:
+                logger.debug("v4 persist_report 失败", exc_info=True)
+            if not isinstance(res, dict):
+                return {"ok": True, "data": None, "reason": "v4 返回非 dict"}
+            base = res.get("baseline") or {}
+            recent = res.get("recent500") or {}
+            comp = res.get("comparison") or {}
+            data = {
+                "person_id": person_id,
+                "mode": res.get("mode"),
+                "trend": comp.get("trend"),
+                "baseline_psych_affection": base.get("psych_affection"),
+                "baseline_behavior_investment": base.get("behavior_investment"),
+                "recent_psych_affection": recent.get("psych_affection"),
+                "recent_behavior_investment": recent.get("behavior_investment"),
+                "baseline": base,
+                "recent500": recent,
+                "comparison": comp,
+            }
+            cache[person_id] = (data, now)
+            return {"ok": True, "data": data}
+        except Exception as e:
+            logger.exception("get_affection_v4 失败: id=%s", person_id)
+            return {"ok": False, "error": str(e)}
+
+    def get_affection_v4_report(self, person_id: str) -> dict:
+        """R7-G7f-GUI-PANEL：读 affection_v4_report 表该对象最新一行（定性面板数据源）。
+        fail-soft：表不存在/无行/解析失败 → ok=True 且 data=None（UI 显示"暂无报告"）。
+        返回字段：attachment_type / trend / seriousness / priority / one_line_summary
+        / top_positive / top_negative / protection_risks / computed_at / mode。
+        """
+        try:
+            if not person_id:
+                person_id = self._get_active_person_id() or ""
+            if not person_id or self._db is None:
+                return {"ok": True, "data": None}
+            row = self._db.fetch_one(
+                "SELECT computed_at, mode, trend, attachment_type, seriousness, priority,"
+                " one_line_summary, protection_risks_json, top_positive_json,"
+                " top_negative_json FROM affection_v4_report"
+                " WHERE person_id=:pid ORDER BY id DESC LIMIT 1",
+                {"pid": person_id},
+            )
+            if not row:
+                return {"ok": True, "data": None}
+
+            def _loads(s):
+                try:
+                    v = json.loads(s or "[]")
+                    return v if isinstance(v, list) else []
+                except (json.JSONDecodeError, TypeError):
+                    return []
+
+            return {"ok": True, "data": {
+                "computed_at": row["computed_at"],
+                "mode": row["mode"],
+                "trend": row["trend"],
+                "attachment_type": row["attachment_type"],
+                "seriousness": row["seriousness"],
+                "priority": row["priority"],
+                "one_line_summary": row["one_line_summary"],
+                "protection_risks": _loads(row["protection_risks_json"]),
+                "top_positive": _loads(row["top_positive_json"]),
+                "top_negative": _loads(row["top_negative_json"]),
+            }}
+        except Exception as e:
+            logger.exception("get_affection_v4_report 失败: id=%s", person_id)
+            return {"ok": True, "data": None}  # 面板降级，不崩界面
+
     # ================================================================== #
     # 聊天分析域（阶段二：真实分析流水线）
     # ================================================================== #

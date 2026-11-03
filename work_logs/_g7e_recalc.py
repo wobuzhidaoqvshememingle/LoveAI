@@ -22,23 +22,51 @@ con.close()
 p("PRODUCTION current total=",prod_total)
 
 # run engine recalc on the COPY
+# R7-G7f-7 补真切：生产 recalc 入口由 v3 老引擎(llm_gateway=None)切到 v4 真引擎，
+# 并注入与 application.py:688 同款真实 LLMGateway（非 None）。
 from models.database import Database
-from services.affection_engine import AffectionEngine
+from services.affection_engine import AffectionEngine as V3Engine
+from services.affection_engine_v4 import AffectionEngineV4
 db=Database(copy)
-eng=AffectionEngine(db, llm_gateway=None)
-res=eng.recalculate_from_history("0d3d74cd")
-p("recalc returned keys=", list(res.keys()) if isinstance(res,dict) else type(res))
-p("recalc result=", json.dumps(res, ensure_ascii=False, default=str)[:800])
+
+# 真实 LLM 网关（与主链一致）；构建失败时 fail-soft 为 None，但不阻塞 v4 hardcode 真指标
+llm=None
+try:
+    from services.llm_gateway import LLMGateway
+    cfg = db.load_config() if hasattr(db, "load_config") else {}
+    llm = LLMGateway(cfg, None, db=db)
+    p("LLMGateway 注入: 真实实例=", type(llm).__name__)
+except Exception as e:
+    p("LLMGateway 构建失败(fail-soft):", e)
+    llm=None
+
+v4 = AffectionEngineV4(db, llm_gateway=llm)
+p("v4 引擎实例=", type(v4).__name__, " llm_gateway=", type(llm).__name__)
+v4res = v4.analyze("0d3d74cd")
+p("v4 analyze 被调: mode=", v4res.get("mode"),
+  " baseline psych/behav=", v4res["baseline"]["psych_affection"],
+  v4res["baseline"]["behavior_investment"])
+p("v4 deviation_notes=", v4res["baseline"].get("deviation_notes"))
+
+# v4 27 指标 -> 19 维 legacy scores；v3 get_total 加权得温度总分
+scores = AffectionEngineV4.to_legacy_scores_dict(v4res)
+v3 = V3Engine(db, llm_gateway=llm)
+new_total = round(v3.get_total(scores), 1)
+# 落 copy current_affection（只刷温度 scores_json/total，不碰 persons.relationship_status）
+db.execute(
+    "UPDATE current_affection SET scores_json=:sj, total_score=:ts WHERE person_id='0d3d74cd'",
+    {"sj": json.dumps(scores, ensure_ascii=False), "ts": new_total})
+v4.persist_report("0d3d74cd", v4res, scores)
 
 # read copy after recalc
 con2=sqlite3.connect(copy); cur2=con2.cursor()
 cur2.execute("SELECT total_score FROM current_affection WHERE person_id='0d3d74cd'")
-new_total=cur2.fetchone()[0]
+read_total=cur2.fetchone()[0]
 cur2.execute("SELECT scores_json FROM current_affection WHERE person_id='0d3d74cd'")
 new_scores=json.loads(cur2.fetchone()[0])
 con2.close()
-p("\nCOPY after recalc total=",new_total)
-p("DIFF (new - prod)=", round(new_total-prod_total,4))
+p("\nCOPY after v4 recalc total=", read_total, " (computed=", new_total, ")")
+p("DIFF (new - prod)=", round(read_total-prod_total,4))
 
 # per-dimension diff
 p("\n=== per-dimension scores diff (prod -> copy recalc) ===")
