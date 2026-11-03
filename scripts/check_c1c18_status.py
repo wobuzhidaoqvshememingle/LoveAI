@@ -7,7 +7,7 @@ import ast
 import json
 from pathlib import Path
 
-PROJ = Path(r"F:\LoveAI_Portable\LoveAI-v2")
+PROJ = Path(__file__).resolve().parents[1]
 OUT = PROJ / "docs" / "bugfix_report_C1C18_20261027.md"
 
 

@@ -49,6 +49,10 @@ FAMILY_CONTEXT_UPDATED = "bridge_family_context_updated"
 COMPLEXITY_PROFILE_UPDATED = "bridge_complexity_profile_updated"
 # R3.3-78：忠诚度（反制线主指标，语义=听话程度）变化 → 桌宠顺从向表现（与好感桥的亲昵载荷刻意区分）
 LOYALTY_CHANGED = "bridge_loyalty_changed"
+# R3.3-77：网关↔桥。LLM 网关一次路由结果（命中的免费云端通道 / 失败兜底链）→ 桥网可观测/桌宠状态。
+GATEWAY_ROUTED = "bridge_gateway_routed"
+# R3.3-77：U_psy↔桥。心理/欺骗检出（杀猪盘模式/高风险）→ 桥网（桌宠警示情绪/提示任务）。
+PSY_DECEPTION_RISK = "bridge_psy_deception_risk"
 
 
 # ---- 载荷 Schema 注册表：event_type -> {required: [...], optional: [...]} ---- #
@@ -129,6 +133,15 @@ PAYLOAD_SCHEMAS: dict[str, dict] = {
     LOYALTY_CHANGED: {
         "required": ["person_id", "loyalty"],
         "optional": ["delta", "reason", "route"],
+    },
+    GATEWAY_ROUTED: {
+        "required": ["person_id"],
+        "optional": ["provider", "model", "routed_via", "ok", "latency_ms",
+                     "tried", "reason"],
+    },
+    PSY_DECEPTION_RISK: {
+        "required": ["person_id", "risk_level"],
+        "optional": ["scam_mode", "score", "evidence", "advice"],
     },
 }
 

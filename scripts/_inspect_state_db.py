@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """读 router_state.db（SQLite），看持久化的禁用/冷却/限流状态，还原运行态 eligible 真相。"""
 import sqlite3, os
-DB = r"F:\LoveAI_Portable\LoveAI-v2\data\free_router\router_state.db"
+from pathlib import Path
+DB = str(Path(__file__).resolve().parents[1] / "data" / "free_router" / "router_state.db")
 print("db exists:", os.path.exists(DB), "size:", os.path.getsize(DB))
 con = sqlite3.connect(DB)
 cur = con.cursor()

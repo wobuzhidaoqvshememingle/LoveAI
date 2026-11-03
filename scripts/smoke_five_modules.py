@@ -16,8 +16,9 @@ from batch_generate_select import BatchGenerator
 from llm_router import LLMRouter
 from clip_dispatcher import ClipDispatcher, ClipPick
 
-DATA = Path(r"F:\LoveAI_Portable\LoveAI-v2\data\training\all_training_cleaned.jsonl")
-SMOKE_DIR = Path(r"F:\LoveAI_Portable\LoveAI-v2\data")
+PROJ = Path(__file__).resolve().parents[1]
+DATA = PROJ / "data" / "training" / "all_training_cleaned.jsonl"
+SMOKE_DIR = PROJ / "data"
 results = []
 
 

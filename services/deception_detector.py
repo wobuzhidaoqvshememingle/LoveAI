@@ -152,6 +152,22 @@ SMALL_GIVE_KEYWORDS: tuple[str, ...] = (
     "请你吃饭", "请你喝", "请你喝奶茶", "请你喝咖啡", "送你小礼物",
     "给你带了奶茶", "小惊喜", "请你看电影",
 )
+# R3.3-33：投资引导关键词（杀猪盘"带你理财/博彩"话术）
+INVESTMENT_KEYWORDS: tuple[str, ...] = (
+    "投资", "理财", "带你赚", "内部消息", "稳赚", "高回报", "平台",
+    "虚拟币", "比特币", "USDT", "下注", "博彩", "充值", "提现不了",
+    "导师带单", "跟单", "配资", "炒", "收益",
+)
+# R3.3-33：紧急要钱关键词（叠加在金钱索取之上，强调时限 = 高危收尾信号）
+URGENT_MONEY_KEYWORDS: tuple[str, ...] = (
+    "紧急", "马上", "急需", "来不及", "最后一次", "救急", "出车祸",
+    "生病住院", "银行卡被锁", "海关扣", "被抓了", "赶紧转", "今天之内",
+)
+# R3.3-33：线下见面关键词（长期关系却从不见面 = 拒线下信号的反证）
+OFFLINE_MEET_KEYWORDS: tuple[str, ...] = (
+    "见面", "线下", "约出来", "吃饭", "看电影", "来找你", "去你那",
+    "机场接你", "奔现", "面基",
+)
 
 # 最小数据量要求：基线至少 90 天
 MIN_BASELINE_DAYS: int = 90
@@ -1383,7 +1399,107 @@ class DeceptionDetector:
             "warnings": risk.get("warnings", []),
             "recommendation": risk.get("recommendation", ""),
             "unwarranted_attention": unwarranted,
+            "scam_mode_chain": self._scam_mode_chain(
+                msgs, anomalies, unwarranted, events, temporal),
         }
+
+    # ------------------------------------------------------------------ #
+    # R3.3-33：六种杀猪盘模式 时序链（detect → advice → followup）
+    # ------------------------------------------------------------------ #
+    #: 六种杀猪盘模式的稳定枚举（detected/evidence/advice/followup 四段式）
+    SCAM_MODES: tuple[str, ...] = (
+        "快速情感推进", "经济索取", "拒线下见面",
+        "投资引导", "紧急要钱", "失联",
+    )
+
+    def _count_hits(self, msgs: list[dict], kws) -> list[str]:
+        """返回命中关键词的消息文本片段（去重，最多 5 条证据）。"""
+        hits: list[str] = []
+        for m in msgs:
+            text = (self._msg_content(m) or "").strip()
+            if not text:
+                continue
+            for kw in kws:
+                if kw and kw in text:
+                    hits.append(f"[{kw}] {text[:40]}")
+                    break
+            if len(hits) >= 5:
+                break
+        return hits
+
+    def _scam_mode_chain(self, msgs, anomalies, unwarranted, events,
+                         temporal) -> dict:
+        """把既有检出信号归并到六种杀猪盘模式，给出 detect→advice→followup 链。
+
+        纯确定性：复用 analyze 已算出的 anomalies / unwarranted_attention /
+        slip_events / temporal_trust，不新增联网/DB 依赖。每模式返回：
+          detected  bool、evidence list、advice 处置建议、followup 下次复查口径。
+        """
+        # 汇总已有异常类型，供时序链引用
+        types = {a.get("type") for a in anomalies}
+        cls = {a.get("classification") for a in anomalies}
+        risk_score = (unwarranted or {}).get("score", 0) or 0
+        early = (unwarranted or {}).get("evidence", []) or []
+
+        def chain(mode: str, detected: bool, evidence: list[str],
+                  advice: str, followup: str) -> dict:
+            return {"mode": mode, "detected": detected, "evidence": evidence,
+                    "advice": advice, "followup": followup}
+
+        chains: list[dict] = []
+
+        # 1) 快速情感推进：突然升温异常 + 超前承诺词命中
+        emo_hits = self._count_hits(msgs, EARLY_PROMISE_KEYWORDS)
+        d1 = ("sudden_warmth" in types) or bool(emo_hits)
+        chains.append(chain(
+            "快速情感推进", d1, emo_hits or list(early),
+            "关系早期即超前承诺/突然升温，建议放缓节奏，不被情感绑架做决定",
+            "3 天后复查：超前承诺是否继续升级、是否开始引导经济动作"))
+
+        # 2) 经济索取：索取/金钱要求词命中
+        dem_hits = self._count_hits(msgs, DEMAND_KEYWORDS)
+        chains.append(chain(
+            "经济索取", bool(dem_hits), dem_hits,
+            "出现金钱索取信号，任何转账/担保前必须停顿核实，不向未线下见面对象汇款",
+            "下次出现索取话术即复查：金额、理由、是否叠加投资引导"))
+
+        # 3) 拒线下见面：关系较长却始终无线下见面迹象
+        meet_hits = self._count_hits(msgs, OFFLINE_MEET_KEYWORDS)
+        span = (temporal or {}).get("data_span_days") or 0
+        d3 = bool(span and span >= 30 and not meet_hits)
+        chains.append(chain(
+            "拒线下见面", d3,
+            [f"关系跨度约{span:.0f}天，未见线下见面关键词"] if d3 else [],
+            "长期线上关系却回避见面，高度可疑，切勿在见面之前发生任何金钱往来",
+            "主动提议一次低风险线下见面；对方持续推脱即升级为高风险"))
+
+        # 4) 投资引导：投资/理财/虚拟币/博彩话术
+        inv_hits = self._count_hits(msgs, INVESTMENT_KEYWORDS)
+        chains.append(chain(
+            "投资引导", bool(inv_hits), inv_hits,
+            "出现投资/带单/平台话术，这是典型杀猪盘收口信号，立即停止任何充值/下载",
+            "出现即复查：是否要求下载特定 App、绑定银行卡、小额试投后诱导大额"))
+
+        # 5) 紧急要钱：紧急时限词叠加在金钱索取之上
+        urg_hits = self._count_hits(msgs, URGENT_MONEY_KEYWORDS)
+        d5 = bool(urg_hits and (dem_hits or bool(inv_hits)))
+        chains.append(chain(
+            "紧急要钱", d5, urg_hits,
+            "以紧急/突发事故逼你限时转账 = 高危收尾，不要在情绪压力下汇款",
+            "立即升级人工核实；24 小时内若无新证据仍维持高危判定"))
+
+        # 6) 失联：突然冷淡异常 / 模式转变 / 露馅后消失
+        d6 = ("sudden_cold" in types) or ("模式转变" in cls)
+        chains.append(chain(
+            "失联", d6,
+            [a.get("description", "") for a in anomalies
+             if a.get("type") in ("sudden_cold",)
+             or a.get("classification") == "模式转变"][:5],
+            "对方行为模式持续偏离/断联，若此前已有经济往来应立即冻结并留存证据",
+            "7 天后复查是否恢复联系；恢复后是否立刻转入要钱话术"))
+
+        return {"modes": chains, "detected_count": sum(1 for c in chains if c["detected"]),
+                "unwarranted_score": risk_score}
 
 
 # =========================================================================== #

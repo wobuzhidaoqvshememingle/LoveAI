@@ -9,7 +9,7 @@ import json
 import hashlib
 from pathlib import Path
 
-PROJ = Path(r"F:\LoveAI_Portable\LoveAI-v2")
+PROJ = Path(__file__).resolve().parents[1]
 REPORT = PROJ / "docs" / "验收报告_通宵_20261027.md"
 
 EXPECT_CLEANED_LINES = 38104

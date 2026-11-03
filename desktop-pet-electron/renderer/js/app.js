@@ -735,9 +735,10 @@ function applyEmotion(emotionStr) {  switch (emotionStr) {
       character.setExpression('surprised');
       break;
     case 'angry':
-      // 没有专门的生气表情，用惊讶代替
+      // R7-G6a / 2.2：第 6 种表情——生气（Live2D F05=angry，不再借惊讶）
       stateMachine.setState(PetState.SURPRISED);
-      character.setExpression('surprised');
+      character.setExpression('angry');
+      character.pulse(0.04);
       break;
     case 'shy':
       // 害羞用开心表情

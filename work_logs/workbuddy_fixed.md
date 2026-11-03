@@ -166,3 +166,58 @@
 - 功能抽查 5 项 PASS（persona 最新 200 窗口/focr env 优先/registry 三条 disabled+top3/双写隔离/retention 归一化源码确认）
 - R1-R5 冻结回归：8 文件前缀零漂移（无回归）
 - 证据：work_logs\acceptance_evidence_20261103_r6.md；fix md：fix_20261103_r6_persona.md / snapshot_shape.md / dual_scoring.md / focr_env.md / focr_modeldir.md / config_contract.md / root_config_scam.md / financial_residual.md / registry_rest.md
+
+## R7 轮（2026-11-03，无清单轮 + 用户死命令全量升级：五线勘察 + 9 组修复）已修
+
+### 用户死命令 6 项必改
+| # | 条目 | 状态 | 修复要点 |
+|---|------|------|----------|
+| 1 | N1 P2 双关系阶段体系漂移 | ✅ 已修 | game_system.get_dialogue_context 改读权威 persons.relationship_stage（10 级中文映射 STAGE_NAMES_V10），73.9→「热恋」（旧 5 级误判「亲密」）；get_stage/get_stage_name 标 [LEGACY]；load_from_db 增读 relationship_stage |
+| 2 | N2 P3 settings_dialog 默认值漂移 | ✅ 已修 | wechat.monitor_enabled 读侧默认 True→False（对齐 config_service:59/application:720）；保存侧仍忠实写勾选态；微信两开关终态核实 false/false |
+| 3 | 画像字段非空率普查+补全 | ✅ 已修 | 普查：85 个有消息对象仅蛋卷为真实对象（其余 wxid_* stub 登记不补）；chat_importer 新增 _infer_gender 保守性别推断（仅空写幂等），gender/user_perspective_gender 自动写回 |
+| 4 | 导入后自动画像链路验证 | ✅ 已修（验证） | E2E 干跑（临时库）：_import_from_file→import_file→_run_post_import_persona→build_persona_6layer+occ/bd+性别→写 JSON+UPDATE 未断；结果框补展示 user_birthday/gender |
+| 5 | N5 P3 随机 bump 死代码 | ✅ 已修 | record_interaction 死随机 bump（被 load_from_db 立即覆盖）删除，只刷新活跃时间+对齐权威库 |
+| 6 | N3 P3 scripts 硬编码路径 | ✅ 已修 | scripts 10 文件 Path(r"F:\...")→Path(__file__).resolve().parents[1]；oneoff 归档不改；py_compile 10/10 |
+
+### 场景推演断点（勘察E）
+| # | 条目 | 状态 | 修复要点 |
+|---|------|------|----------|
+| E-1 | P2 忠诚度读错源 | ✅ 已修 | service_facade.get_affection loyalty 改读 affection_engine.get_loyalty()（loyalty 表），不再读已剥离的 scores_json（恒 50） |
+| E-2 | P2 阶段显示裸整数 | ✅ 已修 | main_window 顶部 badge+对象卡片改显 10 级中文名；档案保存 relationship_stage 枚举钳制 max(0,min(9,int(v))) 杜绝自由整数回写 |
+
+### 需求全量核对（勘察C 41 条需修）——按模块分组落地
+| 组 | 条目 | 状态 |
+|---|------|------|
+| G2 | 24.1.8 通知类型/频率可配置（settings+tray 接线，task_reminder/medal 信号接通、气泡时长可配）；26.3.15 字体大小可调（ui_font 死控件激活，load/save+QApplication.setFont） | ✅ 已修 |
+| G3 | 24.1.27 对象性别自动识别→切换用户分析视角（_infer_gender 写 user_perspective_gender）；24.1.21 用户人设分身（persona_simulator.simulate_self/dual_twin 已存在接线，核实未改） | ✅ 已修 |
+| G6a | 2.2 桌宠第 6 表情（angry 独立脸接通 Live2D F05）；4.3.1 回复建议后续剧本+教程库检索源；4.4 对话演练续演（已具备断言）；5.2 自我成长咨询单/双人（已具备断言）；7.3 分身校准反例最近 3 条注入+档案视图；7.4 冷启动 5 关键问题+训练中标注（新建 services/cold_start.py）；10.2 英雄墙数据已具备（动画未改登记）；16.3 预置技能补 冷读/约会策划/分手复合（各 20 条）+PRESET_SKILLS 注册表；24.1.7 后果概率三档（开心60/无所谓30/生气10 先验接 predict）；24.6.1 无设备练习放权任务；R3.3-47 行动面板（已接 orchestrator 断言） | ✅ 已修 |
+| G6b | R3.1-03 QQ/飞书统一导入接口；关键事件手动录入（15 类枚举落 relationship_events）；R3.1-04 自评问答（ability/resource/bottomline 落 user_ability）；R3.1-05 前台复盘+新消息自动结算命中度；R3.1-07 预测成功率→预测有效度（grep=0 残留）；1.2 安全词库破假闭环；24.1.9 敏感词自动检测替换（可逆占位符）；17 首次告知监听方式（只弹一次）；17 一键清除（备份+二次确认，未真删生产）；23.15 双微信同号按时间轴合并（只读视图）；15 月度 PDF 报告（内置 writer）——新建 services/r7_safety_privacy.py + facade 11 入口 + settings 接线 | ✅ 已修 |
+| G6c | 24.3.1 内置代理真走通（free_model_router 两处 openai client 挂 httpx proxy）；R3.3-23 confidence_cap 接链（engine 传 n_eff=90 天半衰期加权）；R3.3-30/31/32 router 三级（勘察确认已闭环登记）；R3.3-77 桥接两对（gateway_route_bridge/psy_risk_bridge 新建+events 注册+try/except 挂载）；R3.3-33 杀猪盘 6 模式时序链（投资/紧急/线下词表+_scam_mode_chain 四段式） | ✅ 已修 |
+
+### DB 全量核查（勘察D）
+| # | 条目 | 状态 | 修复要点 |
+|---|------|------|----------|
+| D-P1 | nontext_annotations 孤儿 1,581/1,661 | ✅ 已修 | 成因=重导入残留（chat_messages id 从 20905 起，孤儿 id 全在 9799-20904 旧行）；DELETE 后 1661→80，残留孤儿=0 |
+| D-P2 | affection_snapshots 14 行旧 18 键 | ✅ 已修 | 补 health:50.0 对齐 19 键；15 行全 19 键、蛋卷 id=29 total=73.9 不变 |
+
+### 好感度哲学调整（G7，独立子任务，用户哲学级死命令）
+| # | 条目 | 状态 | 修复要点 |
+|---|------|------|----------|
+| G7 | 言语甜密度降权 + 行为表现升权 | ✅ 已修（代码+副本验证，生产库未重跑） | 勘察实证：口头甜直接灌入 3 维=20.6% 权重；蛋卷审计 id=62 主动示好 167 vs 付出 11（15:1），5 维刷到 100 封顶。落地：recalc 口头甜逐条线性→对数饱和 warmth（封顶+8，循环因子 0.0）；关键词按词义分类（口头甜=0/关心行动=0.7/冷=1.0/其他=0.5）；_behavior_offsets() 4 行为信号（主动率/回复延迟趋势/长度趋势/投入比失衡）入分；实时层 INTIMACY_DECLARE +2.2→+0.8、ev/romance +1.2→+0.5。副本库重跑：73.9→67.7（stage 7→6，与批准模拟 67.6±1 吻合）；65 单测绿。**生产库 current_affection 未动（仍 73.9），recalc 待用户拍板（选项：重跑见 67.7 / 平滑派自然收敛）** |
+
+### 登记/待拍板（R7 新增）
+- G4 仓库债务：实际 350 .bak/1360MB（data 占 1329MB，不建议盲删）、根 34 个 test_*.py 全 git 跟踪、cherry-studio.zip 仓库内 1 份 gitignored——具体删除名单待上级拍板
+- G7 生产库 recalc 决策（73.9→67.7 重跑 or 平滑收敛）待用户拍板
+- G6a 前端渲染层（英雄墙飞入动画、Qt 面板 max_rounds=3 强约束）未改，后端数据已具备
+- G2 ui_theme 主题下拉同为死控件（登记后续项）；notification.sound_enabled 提示音播放需接系统音频通道
+- G7 情绪投入指标（吃醋/介意）依赖 emotion 列趋势，二期接入
+
+## R7 验证轮结论（2026-11-03）
+- pytest 全量 **2590 passed / 2 skipped / 0 failed**（913s；R6 2550 + 新增 ≈40）
+- DB 只读抽查全 PASS：integrity=ok、39 表、24,489、蛋卷 11,608、total=73.9（生产未重跑）、loyalty 28、nontext_annotations=80（孤儿 0）、deception 空=0、interaction_writeback=0、stage_log 3 行+唯一索引、snapshots 15 行全 19 键、financial 残留清零、蛋卷三字段非空
+- SHA256：34 个改后文件全串 MATCH + 11 个 .bak 全串 MATCH；G7 affection_engine 实算 63A2F23F…BEE7（备份链=R6 F7BF3364 闭合）
+- R1-R6 冻结回归：11 文件前缀零漂移（无回归）
+- 双侧 config 四键一致（root==data，微信两开关 false/false）
+- 功能抽查 PASS：N1 热恋注入 / E-1 忠诚度读表 / G6a 第6表情 / G6b 受控清除
+- 如实说明：G7 副本库 _scratch\_r7g7_copy.db 未找到（以 65 单测全绿 + .bak 链闭合为据）；git 不在 PATH（提交由组织者执行）
+- 证据：work_logs\acceptance_evidence_20261103_r7.md；fix md：fix_20261103_r7_stage_loyalty.md / settings_defaults.md / persona_full.md / scripts_paths.md / db_data.md / frontend_features.md / safety_privacy.md / gateway_bridge.md / affection_philosophy.md

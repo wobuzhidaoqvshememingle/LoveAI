@@ -12,6 +12,7 @@ from .sequence_features import SequenceFeatures
 from .evidence_anchor import EvidenceAnchor
 from .dyadic_pattern import DyadicPattern
 from .confidence import Confidence
+from services.confidence_cap import effective_n, time_decay_weight  # R3.3-23 接链
 
 
 class EvidenceProfileEngine:
@@ -64,8 +65,12 @@ class EvidenceProfileEngine:
         n_disagreement = self._count_disagreement(seq)
         repeat_patterns = len(seq["relationship"]["dark_hits"]) + \
             len(seq["relationship"]["defensive_hits"])
+        # R3.3-23 接链：时间衰减有效证据量 n_eff，喂给 P-01 硬封顶
+        # （n_eff<5 仅作假设、不驱动策略；证据少时不再虚高 99%）。
+        n_eff = self._effective_n_eff(ordered)
         conf = self._conf.calibrate(stream["n_messages"], span_days,
-                                    n_disagreement, repeat_patterns)
+                                    n_disagreement, repeat_patterns,
+                                    n_eff=n_eff)
 
         # 第4层 证据锚定
         anchored = self._anchor.bind(seq["relationship"], seq["msg_vectors"],
@@ -112,3 +117,31 @@ class EvidenceProfileEngine:
             for k, idxs in mp.items():
                 idx.update(idxs)
         return len(idx)
+
+    @staticmethod
+    def _effective_n_eff(ordered):
+        """R3.3-23：时间衰减有效证据量 n_eff。
+
+        对每条消息按其相对最新一条消息的"年龄"做指数衰减加权
+        （half_life=90d，与 services/confidence_cap 同口径），再求和。
+        返回 <5 时由 P-01 硬封顶把置信压回"仅假设"区间，避免证据少时
+        虚高 99%。无消息/无 dt 时返回 None（保持旧行为：不叠加硬封顶）。
+        """
+        if not ordered:
+            return None
+        dts = [m.get("dt") for m in ordered if isinstance(m.get("dt"), datetime)]
+        if not dts:
+            return None
+        latest = max(dts)
+        weights = []
+        for m in ordered:
+            dt = m.get("dt")
+            if not isinstance(dt, datetime):
+                weights.append(1.0)  # 无时间戳的旧证据按满权重
+                continue
+            age_days = max(0.0, (latest - dt).total_seconds() / 86400.0)
+            weights.append(time_decay_weight(age_days))
+        try:
+            return float(effective_n(weights))
+        except Exception:
+            return float(len(weights))

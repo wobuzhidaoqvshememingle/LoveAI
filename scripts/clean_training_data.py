@@ -12,7 +12,7 @@ import re
 import sys
 from pathlib import Path
 
-PROJ = Path(r"F:\LoveAI_Portable\LoveAI-v2")
+PROJ = Path(__file__).resolve().parents[1]
 SRC = PROJ / "data" / "training" / "all_training.jsonl"
 CLEAN = PROJ / "data" / "training" / "all_training_cleaned.jsonl"
 REPORT = PROJ / "data" / "data_clean_report_20261027.md"

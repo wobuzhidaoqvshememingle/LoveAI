@@ -147,6 +147,9 @@ class NextStepPredictor:
             "recommendation": self._build_recommendation(report, res),
             # 透传引擎 attestations（对手非全知/概率带区间/判据事前注册）
             "engine_attestations": report.get("attestations", {}),
+            # R7-G6a / 24.1.7：后果概率三档量化（开心/无所谓/生气）
+            "consequence_distribution": self._build_consequence_distribution(
+                bucket_counter, n_samples=n_samples),
         }
 
     # ------------------------------------------------------------------ #
@@ -330,3 +333,77 @@ class NextStepPredictor:
             "why": ("先过主线硬闸（伤mainline_impact<0 一律否决），再按 Wilson 下界 "
                     "ci95_low 选最佳候选——不看点估率，避免单点推演当结论。"),
         }
+
+    # ------------------------------------------------------------------ #
+    # R7-G6a / 24.1.7：后果概率三档量化（开心/无所谓/生气）
+    # ------------------------------------------------------------------ #
+    def _build_consequence_distribution(self, buckets: Counter,
+                                        n_samples: int = 0) -> dict:
+        """薄封装：把 Y 桶 Counter 归并成三档后果分布。"""
+        return consequence_three_tier(buckets, n_samples=n_samples)
+
+
+# --------------------------------------------------------------------------- #
+# 纯函数：三档后果分布（可独立单测，不依赖 AdversarialEngine 实例）
+# --------------------------------------------------------------------------- #
+#：默认先验（需求 24.1.7 口径）：开心 60% / 无所谓 30% / 生气 10%。
+#：样本不足（< N_MIN）时回落到该先验，避免用极少样本编造精确分布。
+DEFAULT_CONSEQUENCE_PRIOR = {"happy": 0.60, "neutral": 0.30, "angry": 0.10}
+
+
+def consequence_three_tier(buckets: Counter | dict, n_samples: int = 0) -> dict:
+    """把 Y 桶抽样计数归并成「开心/无所谓/生气」三档概率分布。
+
+    映射口径（与 good/bad outcomes 一致）：
+      · 开心 happy   ← 好结局桶 Y1/Y2（正面接话/接纳）
+      · 无所谓 neutral ← 中性桶 Y3（礼貌但不升温）
+      · 生气 angry   ← 坏结局桶 Y4/Y5/Y6/Y7（敷衍/防御/已读不回/未读）
+
+    Args:
+        buckets: {Y键: 抽样次数}（Counter 或普通 dict 均可）。
+        n_samples: 实际抽样数；< N_MIN(40) 或为空时回落默认先验 60/30/10，
+            并在 source 字段标注 "prior"。
+
+    Returns:
+        {
+          "happy": 0~1, "neutral": 0~1, "angry": 0~1,   # 三者和=1.0
+          "pct": {"开心":60.0,"无所谓":30.0,"生气":10.0},
+          "source": "samples" | "prior",
+          "n": int,
+        }
+    """
+    b = dict(buckets or {})
+    total = sum(int(v) for v in b.values())
+    if n_samples and n_samples > total:
+        total = int(n_samples)
+    if total < N_MIN:
+        return {
+            "happy": DEFAULT_CONSEQUENCE_PRIOR["happy"],
+            "neutral": DEFAULT_CONSEQUENCE_PRIOR["neutral"],
+            "angry": DEFAULT_CONSEQUENCE_PRIOR["angry"],
+            "pct": {"开心": 60.0, "无所谓": 30.0, "生气": 10.0},
+            "source": "prior",
+            "n": total,
+        }
+
+    happy = sum(int(b.get(y, 0)) for y in _GOOD_YS)
+    neutral = sum(int(b.get(y, 0)) for y in _NEUTRAL_YS)
+    angry = sum(int(b.get(y, 0)) for y in _BAD_YS)
+
+    def _norm(x: int) -> float:
+        return round(x / total, 4) if total else 0.0
+
+    h, n, a = _norm(happy), _norm(neutral), _norm(angry)
+    # 归一兜底（浮点四舍五入可能差 0.0001，保证三档和严格=1.0）
+    s = round(h + n + a, 4)
+    if s != 1.0:
+        a = round(1.0 - h - n, 4)
+    return {
+        "happy": h,
+        "neutral": n,
+        "angry": a,
+        "pct": {"开心": round(h * 100, 1), "无所谓": round(n * 100, 1),
+                "生气": round(a * 100, 1)},
+        "source": "samples",
+        "n": total,
+    }

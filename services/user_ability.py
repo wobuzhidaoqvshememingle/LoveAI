@@ -587,3 +587,71 @@ class UserAbility:
         if new == title:
             new = f"[低压力版]{title}"
         return new
+
+
+# ====================================================================== #
+# R7-G6a / 24.6.1：「无设备练习」放权任务
+# ---------------------------------------------------------------------- #
+# 有些练习必须挂着微信 / 开着聊天窗口才能做（实时改话术、盯对方回复）。
+# 当用户没有设备可用（微信未登录/没开窗口/出差中）时，系统应"放权"给一类
+# 不依赖设备的练习任务：自己对着分身演练、写话术草稿、复盘上一轮。
+# 纯函数，返回结构化任务，任务引擎/UI 直接渲染。
+# ====================================================================== #
+
+DEVICE_FREE_PRACTICE_KINDS: dict[str, dict[str, str]] = {
+    "script_rehearse": {
+        "title": "话术草稿演练",
+        "desc": "不发出去，自己先把下一句打出来读一遍，挑最自然的一条存着。",
+    },
+    "twin_rehearse": {
+        "title": "数字分身对话演练",
+        "desc": "和数字分身把这段对话预演一遍，最多续演 3 轮，看对方可能怎么接。",
+    },
+    "self_reflection": {
+        "title": "上一轮复盘",
+        "desc": "回忆最近一次聊天，写下你觉得说对的一句和说过头的一句。",
+    },
+    "cold_read": {
+        "title": "冷读观察练习",
+        "desc": "不发消息，只根据对方朋友圈/过往记录写一条观察式冷读备用。",
+    },
+}
+
+
+def build_device_free_practice_task(kind: str = "script_rehearse",
+                                    scene: str = "",
+                                    minutes: int = 10) -> dict:
+    """构造一个「无设备练习」放权任务（不依赖微信/设备在线）。
+
+    Args:
+        kind: DEVICE_FREE_PRACTICE_KINDS 里的键；未知则回落到 script_rehearse。
+        scene: 当前场景（邀约/吵架/冷淡…），织进任务标题。
+        minutes: 预计耗时（分钟）。
+
+    Returns:
+        {
+          "task_type": "device_free_practice",
+          "needs_device": False,        # ← 关键：标记无需设备即可完成
+          "kind", "title", "desc", "scene", "minutes",
+          "can_delegate_offline": True,
+        }
+    """
+    spec = DEVICE_FREE_PRACTICE_KINDS.get(kind) or DEVICE_FREE_PRACTICE_KINDS["script_rehearse"]
+    title = spec["title"]
+    if scene:
+        title = f"{scene}·{title}"
+    return {
+        "task_type": "device_free_practice",
+        "needs_device": False,
+        "can_delegate_offline": True,
+        "kind": kind if kind in DEVICE_FREE_PRACTICE_KINDS else "script_rehearse",
+        "title": title,
+        "desc": spec["desc"],
+        "scene": scene,
+        "minutes": int(minutes),
+    }
+
+
+def list_device_free_practice_kinds() -> list[dict]:
+    """列出所有可放权的无设备练习类型（UI 渲染用）。"""
+    return [{"kind": k, **v} for k, v in DEVICE_FREE_PRACTICE_KINDS.items()]

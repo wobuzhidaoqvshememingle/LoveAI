@@ -5,8 +5,9 @@ FreeModelRouter(config)，输出 routing_snapshot 的 channels（provider/model/
 显式 dead/disabled/cooldown/限流，unknown 视为可入选）。liveness 由独立 stdlib 探测另证。
 """
 import json, os, sys, time
+from pathlib import Path
 
-ROOT = r"F:\LoveAI_Portable\LoveAI-v2"
+ROOT = str(Path(__file__).resolve().parents[1])
 os.chdir(ROOT)
 sys.path.insert(0, ROOT)
 

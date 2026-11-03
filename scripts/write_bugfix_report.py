@@ -5,7 +5,7 @@ import py_compile
 import sys
 from pathlib import Path
 
-PROJ = Path(r"F:\LoveAI_Portable\LoveAI-v2")
+PROJ = Path(__file__).resolve().parents[1]
 OUT = PROJ / "docs" / "bugfix_report_C1C18_20261027.md"
 
 # (C, 文件, 修复位置证据(行号+内容), 修复内容描述, SHA1)

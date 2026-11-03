@@ -33,6 +33,9 @@ from services.bridges.family_system_bridge import FamilySystemBridge
 from services.bridges.milestone_task_bridge import MilestoneTaskBridge
 from services.bridges.trauma_portrait_bridge import TraumaPortraitBridge
 from services.bridges.complexity_publisher import publish_complexity_profile
+# R3.3-77：补齐两对桥——网关↔桥（LLM 路由结果回流可观测/桌宠）、U_psy↔桥（杀猪盘风险→警示）
+from services.bridges.gateway_route_bridge import GatewayRouteBridge
+from services.bridges.psy_risk_bridge import PsyRiskBridge
 
 __all__ = [
     "BridgeBus", "MetricsCollector", "ConflictArbiter", "Bridge", "events",
@@ -40,6 +43,7 @@ __all__ = [
     "MemoryTaskBridge", "PortraitScriptBridge", "RelationshipTaskBridge",
     "LoyaltyPetBridge",
     "FamilySystemBridge", "MilestoneTaskBridge", "TraumaPortraitBridge",
+    "GatewayRouteBridge", "PsyRiskBridge",
     "publish_complexity_profile",
     "build_bridge_network", "shutdown_bridge_network",
 ]
@@ -107,6 +111,20 @@ def build_bridge_network(*, affection, task_engine, compass, memory,
     except Exception as _e:  # noqa: BLE001
         import logging as _lg
         _lg.getLogger(__name__).warning("TraumaPortraitBridge 注册失败，跳过: %s", _e)
+
+    # ---- R3.3-77：补齐两对桥（注册失败容错不炸既有桥网）----
+    # 网关↔桥：LLM 一次路由结果回流可观测/桌宠状态（只依赖 bus+pet_sink）
+    try:
+        _add(GatewayRouteBridge(bus, pet_sink, metrics, arbiter))
+    except Exception as _e:  # noqa: BLE001
+        import logging as _lg
+        _lg.getLogger(__name__).warning("GatewayRouteBridge 注册失败，跳过: %s", _e)
+    # U_psy↔桥：心理侧杀猪盘/欺骗风险 → 桌宠警示（只依赖 bus+pet_sink）
+    try:
+        _add(PsyRiskBridge(bus, pet_sink, metrics, arbiter))
+    except Exception as _e:  # noqa: BLE001
+        import logging as _lg
+        _lg.getLogger(__name__).warning("PsyRiskBridge 注册失败，跳过: %s", _e)
 
     net = {"bus": bus, "metrics": metrics, "arbiter": arbiter,
            "bridges": bridges, "pet_sink": pet_sink, "graph": graph}

@@ -70,7 +70,8 @@ class TestScriptLibrary(unittest.TestCase):
     def test_library_size(self):
         size = library_size()
         self.assertGreater(size["__total__"], 200)
-        self.assertEqual(len(list_scenes()), 12)
+        # R7-G6a/16.3：新增 冷读/约会策划/分手复合 3 个预置技能场景，共 15 个场景
+        self.assertEqual(len(list_scenes()), 15)
 
 
 if __name__ == "__main__":

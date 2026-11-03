@@ -246,10 +246,13 @@ class AffectionReasoner:
         for posture in postures:
             if posture == POSTURE_INTIMACY_DECLARE:
                 if valence >= 0:
-                    why = "她主动表达亲密/思念，内心在确认被爱与亲近，亲密关系前进"
-                    add("intimacy", _INNER_INTIMACY, 2.2 * I, "forward", why)
-                    add("emotional_value", _INNER_UNDERSTOOD, 1.2 * I, "forward", why)
-                    add("romance", _INNER_INTIMACY, 1.2 * I, "forward", why)
+                    # R7-G7：口头甜言蜜语降权（说一次真心，说一百次=口头禅）。
+                    # 单条 intimacy 由 2.2·I 降到 0.8·I，与"为你做事"(trust 2.0)拉开差距——
+                    # 好感度要看行为表现，不是嘴上甜。
+                    why = "她主动表达亲密/思念（口头甜降权），轻微确认亲近，但好感主要看行为表现"
+                    add("intimacy", _INNER_INTIMACY, 0.8 * I, "forward", why)
+                    add("emotional_value", _INNER_UNDERSTOOD, 0.5 * I, "forward", why)
+                    add("romance", _INNER_INTIMACY, 0.5 * I, "forward", why)
                 else:
                     # 负情绪下的亲密词 = 反话/讽刺，不涨亲密，反伤信任
                     why = "她带着抵触/冷淡语气说亲密词，推断为反话或情绪性宣泄，并非真心亲近"

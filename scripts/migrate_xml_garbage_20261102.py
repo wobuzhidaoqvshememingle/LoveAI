@@ -12,8 +12,9 @@ import re
 import sqlite3
 import sys
 import time
+from pathlib import Path
 
-DB = r"F:\LoveAI_Portable\LoveAI-v2\data\loveai.db"
+DB = str(Path(__file__).resolve().parents[1] / "data" / "loveai.db")
 BATCH = 5000
 
 # 去掉 <?xml ...?> 声明（要完整匹配到 ?>）

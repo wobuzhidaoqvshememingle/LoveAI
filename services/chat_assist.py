@@ -1228,6 +1228,17 @@ class ChatAssistService:
                 pass
         wiring_debug["recommended_ids"] = recommended_ids
 
+        # R7-G6a / 4.3.1：三分支回复建议挂"后续剧本" + 教程库检索源（全程降级安全）
+        try:
+            _scene_name = ""
+            _pers_type = ""
+            if isinstance(game_state, dict):
+                _scene_name = str(game_state.get("scene") or game_state.get("scene_name") or "")
+                _pers_type = str(game_state.get("persona_type") or game_state.get("personality") or "")
+            _attach_followup_and_tutorials(replies, scene=_scene_name, persona_type=_pers_type)
+        except Exception as e:  # noqa: BLE001
+            logger.debug("followup/tutorial 挂载失败（忽略）: %s", e)
+
         # 附加拟真延迟建议 + 会话状态（整体返回，不是每条都重复）
         result = _ResultDict({
             "replies": replies,
@@ -1352,6 +1363,99 @@ class ChatAssistService:
         if sid == "humorous":
             return "哈哈，你这话说的，我都不知道怎么回了～（离线示例·非模型生成）"
         return "嗯，我知道了。那你接下来想干嘛？（离线示例·非模型生成）"
+
+
+# =========================================================================== #
+# R7-G6a / 4.3.1：回复建议三分支 → 后续剧本展示 + 教程库检索源接通
+# --------------------------------------------------------------------------- #
+# 两条纯/带降级的辅助：
+#   build_followup_script()  —— 给某条回复建议生成"后续 2 步剧本"（对方这么接→你那么走）；
+#   retrieve_tutorial_sources() —— 以当前场景去教程库(tutorial_engine.search_guides)检索
+#       相关教程作为"检索源"，全程 try/except，取不到就返回 []，绝不炸主链路。
+# =========================================================================== #
+def build_followup_script(reply_text: str, persona_type: str = "",
+                          scene: str = "") -> dict:
+    """为一条回复建议生成"后续剧本"（≤2 步），供三分支卡片展开展示。
+
+    Returns:
+        {
+          "reply": 原建议,
+          "script": [
+             {"if_other": "对方这样接", "then_you": "你这样走"},   # 第1步
+             {"if_other": "对方那样接", "then_you": "你那样走"},   # 第2步
+          ],
+        }
+    """
+    ptype = (persona_type or "").strip()
+    # 按人格给两套典型接话预案（安全默认 + 人格微调）
+    branches = [
+        {"if_other": "对方接话积极", "then_you": "顺着这条话题多聊两句，再自然抛一个具体邀约。"},
+        {"if_other": "对方回得冷淡/变短", "then_you": "不追问，给空间，隔段时间用一件具体的事重新起话头。"},
+    ]
+    if "回避" in ptype or "慢热" in ptype:
+        branches[1]["then_you"] = "不追问、不施压，隔半天用一件轻松的小事重新起话头，别连着发。"
+    if "焦虑" in ptype:
+        branches[0]["then_you"] = "趁热给一个明确的下一步（具体时间/地点），减少对方不确定感。"
+    if scene:
+        branches.append({"if_other": f"在「{scene}」里对方仍在纠结",
+                         "then_you": "先共情一句她的顾虑，再退一步把节奏交还给她。"})
+    return {"reply": reply_text, "script": branches[:2]}
+
+
+def retrieve_tutorial_sources(query: str, k: int = 3) -> list:
+    """接通教程库检索源：用 query 去 tutorial_engine 检索 k 条相关教程。
+
+    全程降级：tutorial_engine 不可用 / 无 DB / 抛错 → 返回 []，
+    只做检索源接通，不影响回复建议主流程。
+    """
+    q = (query or "").strip()
+    if not q:
+        return []
+    try:
+        from services.tutorial_engine import TutorialEngine  # 延迟导入
+    except Exception:
+        return []
+    try:
+        eng = TutorialEngine()
+        search = getattr(eng, "search_guides", None)
+        if not search:
+            return []
+        hits = search(q) or []
+        out = []
+        for h in hits[:k]:
+            if isinstance(h, dict):
+                out.append({
+                    "title": h.get("title") or h.get("summary") or "",
+                    "guide_id": h.get("id") or h.get("guide_id") or "",
+                })
+            elif isinstance(h, str):
+                out.append({"title": h, "guide_id": ""})
+        return out
+    except Exception as e:  # noqa: BLE001 - 检索源失败不阻断
+        logger.debug("retrieve_tutorial_sources 降级为空: %s", e)
+        return []
+
+
+def _attach_followup_and_tutorials(replies: list, scene: str = "",
+                                   persona_type: str = "") -> None:
+    """原地给每条回复建议挂上 followup_script / tutorial_sources（降级安全）。"""
+    if not replies:
+        return
+    try:
+        tutorial_q = scene or (replies[0].get("text") if replies else "") or ""
+        tutorials = retrieve_tutorial_sources(tutorial_q, k=3)
+    except Exception:
+        tutorials = []
+    for r in replies:
+        if not isinstance(r, dict):
+            continue
+        try:
+            text = r.get("text", "") or r.get("message", "")
+            r["followup_script"] = build_followup_script(text, persona_type, scene)
+            if tutorials:
+                r["tutorial_sources"] = tutorials
+        except Exception:
+            continue
 
 
 # 全局单例

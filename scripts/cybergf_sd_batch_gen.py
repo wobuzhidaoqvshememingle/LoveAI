@@ -8,14 +8,17 @@ cybergf 桌宠动作帧批量生成脚本（ComfyUI API 版，img2img 模式）
 输出: frames_auto/ 目录下所有帧 + manifest.json
 """
 import json, os, time, urllib.request, urllib.parse, shutil
+from pathlib import Path
 from PIL import Image
 
 # ============ 配置 ============
 COMFY_URL = "http://127.0.0.1:8188"
-BASE_IMG = r"F:\LoveAI_Portable\LoveAI-v2\desktop-pet-electron\assets\models\cybergf\character_fullbody.png"
-OUT_DIR = r"F:\LoveAI_Portable\LoveAI-v2\desktop-pet-electron\assets\models\cybergf\frames_auto"
-COMFY_INPUT_DIR = r"F:\LoveAI_Portable\ComfyUI\input"
-COMFY_OUTPUT_DIR = r"F:\LoveAI_Portable\ComfyUI\output"
+PROJ = Path(__file__).resolve().parents[1]  # LoveAI-v2 工程根（scripts 的上一级）
+BASE_IMG = str(PROJ / "desktop-pet-electron" / "assets" / "models" / "cybergf" / "character_fullbody.png")
+OUT_DIR = str(PROJ / "desktop-pet-electron" / "assets" / "models" / "cybergf" / "frames_auto")
+# ComfyUI 与 LoveAI-v2 同级（同在 LoveAI_Portable 下），从脚本位置推导，不再写死盘符
+COMFY_INPUT_DIR = str(PROJ.parent / "ComfyUI" / "input")
+COMFY_OUTPUT_DIR = str(PROJ.parent / "ComfyUI" / "output")
 MODEL = "v1-5-pruned-emaonly.safetensors"
 SEED = 42
 DENOISE = 0.35  # img2img 低denoising保持角色一致

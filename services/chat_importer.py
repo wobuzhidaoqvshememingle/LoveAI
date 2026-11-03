@@ -327,6 +327,22 @@ def _extract_birthday_smart(messages: list[dict]) -> dict:
             "user_birthday": user_birthday, "user_birthday_evidence": user_evidence}
 
 
+def _infer_gender(texts: list[str]) -> str | None:
+    """R7：从聊天证据保守推断性别。返回 'female'/'male'，证据不足返回 None（不写库，避免误报）。"""
+    blob = " ".join(t for t in texts if t)
+    if not blob:
+        return None
+    female_kw = ("口红", "化妆", "美甲", "姨妈", "裙子", "包包", "美发")
+    male_kw = ("兄弟", "哥们", "游戏", "球赛", "球鞋", "开车")
+    f = sum(blob.count(k) for k in female_kw)
+    m = sum(blob.count(k) for k in male_kw)
+    if f >= 2 and f > m:
+        return "female"
+    if m >= 2 and m > f:
+        return "male"
+    return None
+
+
 def _extract_occupation_birthday(received_texts: list[str], all_messages: list[dict] = None) -> dict:
     """从聊天记录里提取 occupation / birthday。
 
@@ -720,6 +736,7 @@ class ChatImporter:
         # 2. 归一化：build_persona_6layer 读 "text"，extract_family_context 读 "content"
         msgs_norm = []
         received_texts = []
+        sent_texts = []
         for r in rows:
             content = r.get("content") or ""
             msgs_norm.append({"text": content, "content": content,
@@ -727,6 +744,8 @@ class ChatImporter:
                               "created_at": r.get("created_at", "")})
             if r.get("direction") == "received":
                 received_texts.append(content)
+            elif r.get("direction") == "sent":
+                sent_texts.append(content)
 
         result = {"person_id": person_id, "msg_count": len(rows),
                   "received_count": len(received_texts)}
@@ -789,6 +808,26 @@ class ChatImporter:
                 result["user_birthday_written"] = new_user_bd
         except Exception as e:
             result["update_persons_error"] = str(e)
+
+        # R7: 性别自动识别——对方(received)→persons.gender；用户本人(sent)→user_perspective_gender；仅空才写
+        try:
+            other_gender = _infer_gender(received_texts)
+            user_gender = _infer_gender(sent_texts)
+            gcur = self.db.fetch_one(
+                "SELECT gender, user_perspective_gender FROM persons WHERE id=:pid",
+                {"pid": person_id}) or {}
+            if other_gender and gcur.get("gender") in (None, ""):
+                self.db.execute(
+                    "UPDATE persons SET gender=:g, updated_at=datetime('now') WHERE id=:pid",
+                    {"g": other_gender, "pid": person_id})
+                result["gender_written"] = other_gender
+            if user_gender and gcur.get("user_perspective_gender") in (None, ""):
+                self.db.execute(
+                    "UPDATE persons SET user_perspective_gender=:g, updated_at=datetime('now') WHERE id=:pid",
+                    {"g": user_gender, "pid": person_id})
+                result["user_perspective_gender_written"] = user_gender
+        except Exception as e:
+            result["gender_error"] = str(e)
 
         logger.info("导入后画像提取: person=%s occ=%s bd=%s",
                     person_id, ob.get("occupation"), ob.get("birthday"))

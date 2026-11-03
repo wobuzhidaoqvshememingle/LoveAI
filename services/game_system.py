@@ -37,6 +37,13 @@ class GameSystem:
         "lover": "爱人",
     }
 
+    # N1：权威 10 级关系阶段中文名（对齐 affection_engine.INTERVALS，persons.relationship_stage 0-9）。
+    # 73.9 → stage 7 → 热恋（旧 5 级会错判成"亲密"）。
+    STAGE_NAMES_V10 = [
+        "陌生人", "认识", "有点印象", "不反感", "普通朋友",
+        "有好感", "暧昧中", "热恋", "深度绑定", "灵魂伴侣",
+    ]
+
     # 随机事件池（含关怀类——随机触发，不是定时窗口）
     RANDOM_EVENTS = [
         {
@@ -115,6 +122,7 @@ class GameSystem:
     def __init__(self):
         self.person_id: str | None = None
         self.current_stage = "stranger"
+        self.relationship_stage: int = 0  # N1：权威 0-9（persons.relationship_stage）
         self.affinity = 0  # 好感度 0-100
         self.intimacy = 0  # 亲密度 0-100
         self.trust = 0     # 信任度 0-100
@@ -124,7 +132,7 @@ class GameSystem:
         self.daily_events_used = []
 
     def get_stage(self) -> str:
-        """获取当前玩家成长阶段。"""
+        """[LEGACY] 旧 5 级阈值（stranger/acquaintance/...）。保留兼容调用，不再注入 LLM。"""
         if self.affinity < 10:
             return "stranger"
         elif self.affinity < 30:
@@ -137,8 +145,16 @@ class GameSystem:
             return "lover"
 
     def get_stage_name(self) -> str:
-        """获取当前阶段的中文名。"""
+        """[LEGACY] 旧 5 级中文名。保留兼容调用，不再注入 LLM。"""
         return self.STAGE_NAMES.get(self.get_stage(), "未知")
+
+    def get_relationship_stage_name(self) -> str:
+        """N1：权威 10 级阶段中文名（读 persons.relationship_stage）。"""
+        try:
+            idx = max(0, min(9, int(self.relationship_stage)))
+        except (TypeError, ValueError):
+            idx = 0
+        return self.STAGE_NAMES_V10[idx]
 
     def add_affinity(self, amount: int):
         """增加好感度。"""
@@ -179,11 +195,11 @@ class GameSystem:
         return None
 
     def get_dialogue_context(self) -> str:
-        """获取当前对话上下文（给LLM用）。"""
+        """获取当前对话上下文（给LLM用）。N1：阶段读权威 10 级中文名（persons.relationship_stage）。"""
         context_parts = []
-        
-        # 阶段信息
-        context_parts.append(f"当前关系阶段：{self.get_stage_name()}")
+
+        # 阶段信息（权威 10 级，不再用旧 5 级 get_stage_name）
+        context_parts.append(f"当前关系阶段：{self.get_relationship_stage_name()}")
         context_parts.append(f"好感度：{self.affinity}/100")
         context_parts.append(f"亲密度：{self.intimacy}/100")
         
@@ -200,34 +216,19 @@ class GameSystem:
         """记录一次互动，更新好感度等指标（内存累加 + DB 增量回写，保持两处一致）。"""
         self.last_active = datetime.now()
 
-        # 记录加之前的内存值，用于计算“实际生效”的增量（接近 100 被钳制后增量可能为 0）
-        before_aff = float(self.affinity)
-        before_int = float(self.intimacy)
-        before_trust = float(self.trust)
+    def record_interaction(self, user_message: str, ai_reply: str):
+        """记录一次互动：刷新活跃时间，并把内存好感重载到权威 DB 值。
 
-        # 简单的好感度计算：用户发消息就加一点
-        self.add_affinity(random.randint(1, 3))
-
-        # 如果是亲密话题，加亲密度
-        intimate_keywords = ["想你", "爱你", "抱抱", "亲亲", "宝贝", "亲爱的"]
-        if any(kw in user_message for kw in intimate_keywords):
-            self.add_intimacy(random.randint(2, 5))
-
-        # 如果是信任相关的话题，加信任度
-        trust_keywords = ["相信", "告诉你", "秘密", "心里话"]
-        if any(kw in user_message for kw in trust_keywords):
-            self.add_trust(random.randint(2, 5))
-
-        # F-R2-2：把实际生效的增量回写 current_affection（短事务，DB += delta），
-        # 避免聊几十句内存 90+/100 而 DB total_score 仍停在旧值、prompt 注入分数与真实不符。
+        N5：旧版这里做 random(1~3)/random(2~5) 的内存 bump，但 R6 后
+        _writeback_affection_delta 改为 load_from_db() 立即覆盖，bump 永远被丢弃 → 死代码。
+        现删除死算术：record_interaction 只做活跃时间刷新 + 内存与权威库对齐（load_from_db）。
+        权威分由 affection_engine.update_from_message 写（确定性），不在此随机叠加。
+        """
+        self.last_active = datetime.now()
         try:
-            self._writeback_affection_delta(
-                self.affinity - before_aff,
-                self.intimacy - before_int,
-                self.trust - before_trust,
-            )
-        except Exception as e:
-            logger.debug("game_system.record_interaction 回写 DB 好感度失败（仅内存生效）：%s", e)
+            self._writeback_affection_delta(0, 0, 0)
+        except Exception as e:  # noqa: BLE001
+            logger.debug("game_system.record_interaction 对齐权威好感度失败：%s", e)
 
     def _writeback_affection_delta(self, da: float, di: float, dt: float) -> None:
         """R6 双写隔离：record_interaction 的随机增量不再写 current_affection。
@@ -287,6 +288,15 @@ class GameSystem:
                     scores = {}
                 self.person_id = pid
                 self.affinity = max(0.0, min(100.0, total))
+                # N1：读权威 persons.relationship_stage（0-9），注入 LLM 用 10 级中文名。
+                try:
+                    rs = conn.execute(
+                        "SELECT relationship_stage FROM persons WHERE id=:pid",
+                        {"pid": pid},
+                    ).fetchone()
+                    self.relationship_stage = int(rs["relationship_stage"]) if rs and rs["relationship_stage"] is not None else 0
+                except Exception:
+                    self.relationship_stage = 0
                 try:
                     self.intimacy = max(0.0, min(100.0, float(scores.get("intimacy", 0) or 0)))
                 except (TypeError, ValueError):

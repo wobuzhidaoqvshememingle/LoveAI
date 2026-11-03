@@ -271,6 +271,11 @@ class ServiceFacade:
                     self.signals.analysis_ready.emit(result)
                     # 更新好感度
                     self._update_affection_from_analysis(person_id, context_text, result)
+                    # R3.1-05：命中度自动回灌（新消息到达即结算上一条 pending 预测，非手动点）
+                    try:
+                        self.r7_auto_settle(person_id, content)
+                    except Exception:
+                        pass
                 except Exception as ex:
                     logger.warning("自动分析失败: %s", ex)
 
@@ -554,6 +559,115 @@ class ServiceFacade:
     def _style_learner(self):
         """快捷访问 StyleLearner（用户说话风格学习）。"""
         return self.services.get("style_learner")
+
+    @property
+    def _r7(self):
+        """R7 G6b：安全/隐私/数据接通 11 条落地服务（services.r7_safety_privacy）。"""
+        return self.get_module("r7_safety_privacy")
+
+    # ---- R7 G6b：安全/隐私/数据接通 统一对外入口 ----
+    def r7_import_unified(self, path: str, platform: str = "auto") -> dict:
+        """1. R3.1-03 统一导入适配（QQ/飞书/txt/csv/json，不做真实登录态）。"""
+        m = self._r7
+        if not m:
+            return {"ok": False, "error": "r7_module_unavailable"}
+        return m.UnifiedChatImporter().parse(path, platform)
+
+    def r7_record_manual_event(self, person_id: str, event_type: str,
+                              title: str, note: str = "", event_at: str = "") -> dict:
+        """2. R3.1-03 关键事件手动录入入口 + 落库。"""
+        m = self._r7
+        if not m:
+            return {"ok": False, "error": "r7_module_unavailable"}
+        return m.record_manual_event(self._db(), person_id, event_type, title, note, event_at)
+
+    def r7_record_self_assessment(self, user_id: str, answers: dict) -> dict:
+        """3. R3.1-04 用户自评问答入口 + 能力/资源/底线维度落库。"""
+        m = self._r7
+        if not m:
+            return {"ok": False, "error": "r7_module_unavailable"}
+        return m.record_self_assessment(self._db(), user_id, answers)
+
+    def r7_review_dashboard(self, person_id: str, window: int = 20) -> dict:
+        """4. R3.1-05 前台复盘入口（预测 vs 实际命中度）。"""
+        m = self._r7
+        if not m:
+            return {"ok": False, "error": "r7_module_unavailable"}
+        return m.get_review_dashboard(self._db(), person_id, window)
+
+    def r7_auto_settle(self, person_id: str, message_text: str, emotion: str = "") -> dict:
+        """4. R3.1-05 命中度自动回灌（新消息到达即触发，非手动点）。"""
+        m = self._r7
+        if not m:
+            return {"ok": False, "error": "r7_module_unavailable"}
+        return m.auto_settle_on_incoming(self._db(), person_id, message_text, emotion)
+
+    def r7_safe_llm_call(self, system_prompt: str, user_prompt: str,
+                        user_words: list = None, complexity: str = "complex") -> dict:
+        """6/7. 1.2 破假闭环 + 24.1.9 敏感词自动检测替换执行链。"""
+        m = self._r7
+        if not m:
+            return {"ok": False, "error": "r7_module_unavailable"}
+        chain = m.SensitiveWordChain(user_words or [])
+        return m.safe_llm_call(self._llm(), system_prompt, user_prompt, chain, complexity)
+
+    def r7_first_notice_text(self) -> str:
+        """8. 17 首次使用告知监听方式（文案）。"""
+        m = self._r7
+        return m.FIRST_NOTICE_TEXT if m else ""
+
+    def r7_should_show_first_notice(self) -> bool:
+        """8. 17 是否需要弹首次告知。"""
+        m = self._r7
+        if not m:
+            return False
+        return m.should_show_first_notice(
+            lambda k, d=False: self.get_config_value(k).get("value", d)
+            if hasattr(self, "get_config_value") else d)
+
+    def r7_prepare_wipe_backup(self) -> dict:
+        """9. 17 一键清除数据——先备份，返回备份路径+确认令牌。"""
+        m = self._r7
+        if not m:
+            return {"ok": False, "error": "r7_module_unavailable"}
+        db_path = getattr(self._db(), "db_path", None) or getattr(self._db(), "_path", None)
+        if not db_path:
+            try:
+                db_path = os.path.join(self._root(), "data", "loveai.db")
+            except Exception:
+                db_path = "loveai.db"
+        backup_dir = os.path.join(self._root(), "backups")
+        return m.prepare_wipe_backup(db_path, backup_dir)
+
+    def r7_execute_wipe(self, confirm_token: str, expected_token: str) -> dict:
+        """9. 17 一键清除数据——受控执行（令牌匹配才删）。"""
+        m = self._r7
+        if not m:
+            return {"ok": False, "error": "r7_module_unavailable"}
+        return m.execute_wipe(self._db(), confirm_token, expected_token)
+
+    def r7_merge_dual_wechat(self, person_id: str, wxid_a: str, wxid_b: str) -> dict:
+        """10. 23.15 双微信同号按时间轴合并（只读合并视图，不碰冻结 wechat_*.py）。"""
+        m = self._r7
+        if not m:
+            return {"ok": False, "error": "r7_module_unavailable"}
+        return m.merge_dual_wechat_timeline(self._db(), person_id, wxid_a, wxid_b)
+
+    def r7_export_monthly_pdf(self, out_path: str = None) -> dict:
+        """11. 15/24.1.15 导出月度 PDF 报告。"""
+        m = self._r7
+        if not m:
+            return {"ok": False, "error": "r7_module_unavailable"}
+        stats = {}
+        try:
+            if self._stats and hasattr(self._stats, "get_export_data"):
+                stats = self._stats.get_export_data() or {}
+        except Exception as e:  # noqa: BLE001
+            stats = {"_warn": str(e)}
+        if not out_path:
+            stamp = datetime.now().strftime("%Y%m")
+            out_path = os.path.join(self._root(), "data", f"monthly_report_{stamp}.pdf")
+        return m.render_monthly_report_pdf(stats, out_path)
 
     # ---- 第五批：抖音借鉴功能快捷访问 ----
     @property
@@ -1083,9 +1197,14 @@ class ServiceFacade:
             except (json.JSONDecodeError, TypeError):
                 scores = {}
             # R3.3-78：loyalty 与 18 维好感并列存储，单独透出，不并入 total。
+            # E-1：R2 已把 loyalty 从 scores_json 剥离（恒=50），改读 affection_engine.get_loyalty()
+            # （loyalty 表，dual_track 维护）。
             try:
-                loyalty = float(scores.get("loyalty", 50.0))
-            except (TypeError, ValueError):
+                if self._affection_engine is not None:
+                    loyalty = float(self._affection_engine.get_loyalty(person_id))
+                else:
+                    loyalty = 50.0
+            except (TypeError, ValueError, AttributeError):
                 loyalty = 50.0
             return {"ok": True, "data": {
                 "person_id": person_id,

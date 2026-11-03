@@ -1,0 +1,87 @@
+=== DB mode=ro ===
+integrity= ok
+table_count= 39
+chat_messages= 24489
+danju_msgs= 11608
+danju_total= 73.9
+loyalty= 28
+nontext_annotations_total= 80
+nontext_orphan= 0
+deception_empty= 0
+ae_interaction_writeback= 0
+ae_recalc62= [{'id': 62, 'event_type': 'recalc', 'total_before': 68.0, 'total_after': 73.9}]
+stage_log= [{'id': 7, 'person_id': 'demo_linwan_001', 'stage_from': 4, 'stage_to': 5, 'score_at': 52.0}, {'id': 11, 'person_id': 'demo_linwan_001', 'stage_from': 5, 'stage_to': 6, 'score_at': 63.0}, {'id': 13, 'person_id': '0d3d74cd', 'stage_from': 6, 'stage_to': 7, 'score_at': 73.9}]
+stage_log_idx= [{'seq': 0, 'name': 'idx_stage_log_person_stage', 'unique': 1, 'origin': 'c', 'partial': 0}]
+snapshot_rows= 15 non_19key_rows= []
+snapshot_danju= [(29, '2026-11-03', 73.9)]
+fr_limit_le0= 0
+danju_occ= 学生（专升本在读）
+danju_bday= 10月（具体日期未提及）
+danju_ubday= 10月5号
+
+=== R7 changed files (post) ===
+POST services/game_system.py: MATCH=True
+POST app/widgets/main_window.py: MATCH=True
+POST app/service_facade.py: MATCH=True
+POST app/tray.py: MATCH=True
+POST app/widgets/settings_dialog.py: MATCH=True
+POST data/loveai.db: MATCH=True
+POST services/script_library.py: MATCH=True
+POST services/next_step_predictor.py: MATCH=True
+POST services/calibration_runner.py: MATCH=True
+POST services/chat_assist.py: MATCH=True
+POST services/user_ability.py: MATCH=True
+POST services/cold_start.py: MATCH=True
+POST desktop-pet-electron/renderer/js/app.js: MATCH=True
+POST tests/test_r7_g6a_frontend_features.py: MATCH=True
+POST tests/test_script_library.py: MATCH=True
+POST services/r7_safety_privacy.py: MATCH=True
+POST tests/test_r7_safety_privacy.py: MATCH=True
+POST services/free_model_router.py: MATCH=True
+POST services/evidence_engine/engine.py: MATCH=True
+POST services/bridges/events.py: MATCH=True
+POST services/bridges/__init__.py: MATCH=True
+POST services/bridges/gateway_route_bridge.py: MATCH=True
+POST services/bridges/psy_risk_bridge.py: MATCH=True
+POST services/deception_detector.py: MATCH=True
+POST scripts/_free_pool_snapshot.py: MATCH=True
+POST scripts/_inspect_state_db.py: MATCH=True
+POST scripts/_wire_openrouter.py: MATCH=True
+POST scripts/check_c1c18_status.py: MATCH=True
+POST scripts/clean_training_data.py: MATCH=True
+POST scripts/cybergf_sd_batch_gen.py: MATCH=True
+POST scripts/migrate_xml_garbage_20261102.py: MATCH=True
+POST scripts/smoke_five_modules.py: MATCH=True
+POST scripts/verify_night_shift.py: MATCH=True
+POST scripts/write_bugfix_report.py: MATCH=True
+POST chat_importer(prefix18FBBD1A)= 18FBBD1ACA1F254D88B1F85ABE012E6B111B24552AC376E27C838DDC1E33744C
+POST affection_engine(G7,no md)= 63A2F23F6D5E0A48BE27584515898371C45C8BE72F5E21088FD9486A4146BEE7
+
+=== R7 .bak pre-fix ===
+BAK services/game_system.py.bak_20261103_r7_stage: MATCH=True
+BAK app/widgets/main_window.py.bak_20261103_r7_stageui: MATCH=True
+BAK app/service_facade.py.bak_20261103_r7_loysrc: MATCH=True
+BAK app/widgets/settings_dialog.py.bak_20261103_r7: MATCH=True
+BAK app/tray.py.bak_20261103_r7: MATCH=True
+BAK data/loveai.db.bak_20261103_r7_nontext: MATCH=True
+BAK services/free_model_router.py.bak_20261103_r7: MATCH=True
+BAK services/evidence_engine/engine.py.bak_20261103_r7: MATCH=True
+BAK services/bridges/events.py.bak_20261103_r7: MATCH=True
+BAK services/bridges/__init__.py.bak_20261103_r7: MATCH=True
+BAK services/deception_detector.py.bak_20261103_r7: MATCH=True
+
+=== frozen R1-R6 (untouched by R7) ===
+FROZEN app/application.py: True (6CE22F7D)
+FROZEN services/dual_track.py: True (5C1651DB)
+FROZEN models/database.py: True (5BA75580)
+FROZEN services/financial_analyzer.py: True (0AA4B213)
+FROZEN services/persona_analyzer.py: True (39E22C5B)
+FROZEN services/loveai_gpt/python/ocr_franken.py: True (F62E2B2F)
+FROZEN services/data_pool.py: True (AA2739A2)
+FROZEN app/widgets/wechat_preview_panel.py: True (181AB525)
+FROZEN services/chat_retention.py: True (CEBAB776)
+FROZEN gateway/app/providers/registry.py: True (1223F25E)
+FROZEN services/scam_patterns.py: True (6E35D568)
+
+=== config four-key ===
+ROOT= {'first_run': False, 'onb': True, 'mon': False, 'vis': False} DATA= {'first_run': False, 'onb': True, 'mon': False, 'vis': False} equal= True

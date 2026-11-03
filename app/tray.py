@@ -50,6 +50,9 @@ class TrayManager(QObject):
 
         # 连接信号：新消息时闪烁
         self._signals.new_message.connect(self._on_new_message)
+        # 24.1.8：任务提醒 / 勋章解锁也走托盘气泡，受 notification.* 开关控制
+        self._signals.task_reminder.connect(self._on_task_reminder)
+        self._signals.medal_unlocked.connect(self._on_medal_unlocked)
         self._signals.app_quitting.connect(self.hide)
 
         # 双击托盘 → 打开主窗口
@@ -139,6 +142,13 @@ class TrayManager(QObject):
     # 新消息闪烁
     # ==================================================================
 
+    def _bubble_msec(self) -> int:
+        """24.1.8：气泡显示时长（ms），可在设置面板配置，默认 3000。"""
+        try:
+            return int(self._config.get("notification.bubble_duration_ms", 3000))
+        except Exception:
+            return 3000
+
     def _on_new_message(self, data: dict):
         """收到新消息时托盘图标闪烁 + 弹通知。"""
         if not self._config.get("notification.new_message", True):
@@ -151,9 +161,30 @@ class TrayManager(QObject):
                 if not self._blink_timer.isActive():
                     self._blink_timer.start()
                 # 通知
-                self.show_message("新消息", content[:50], 2000)
+                self.show_message("新消息", content[:50], self._bubble_msec())
         except Exception as e:
             logger.warning(f"处理新消息托盘提示失败: {e}")
+
+    def _on_task_reminder(self, data: dict):
+        """24.1.8：任务提醒气泡（受 notification.task_reminder 控制）。"""
+        if not self._config.get("notification.task_reminder", True):
+            return
+        try:
+            title = "任务提醒"
+            text = str(data.get("text") or data.get("title") or data.get("task") or "有新的任务提醒")
+            self.show_message(title, text[:80], self._bubble_msec())
+        except Exception as e:
+            logger.warning(f"处理任务提醒托盘提示失败: {e}")
+
+    def _on_medal_unlocked(self, data: dict):
+        """24.1.8：勋章解锁气泡（受 notification.medal_notification 控制）。"""
+        if not self._config.get("notification.medal_notification", True):
+            return
+        try:
+            name = str(data.get("name") or data.get("medal_id") or "新勋章")
+            self.show_message("勋章解锁", f"恭喜获得勋章：{name}", self._bubble_msec())
+        except Exception as e:
+            logger.warning(f"处理勋章解锁托盘提示失败: {e}")
 
     def _blink_step(self):
         """闪烁定时器：在正常图标和空图标之间切换。"""

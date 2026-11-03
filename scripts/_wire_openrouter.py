@@ -3,8 +3,9 @@
 llm.free 段；同时把 pollinations 钉到实测可用模型（openai-fast/openai），丢弃过时的
 llama(404)/mistral(402)。key 从 env 读，绝不打印明文。"""
 import json, os, shutil, hashlib
+from pathlib import Path
 
-CFG = r"F:\LoveAI_Portable\LoveAI-v2\config.json"
+CFG = str(Path(__file__).resolve().parents[1] / "config.json")
 KEY = os.environ.get("OPENROUTER_API_KEY", "")
 assert KEY, "OPENROUTER_API_KEY env missing"
 

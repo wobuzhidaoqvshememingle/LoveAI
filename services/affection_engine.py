@@ -24,6 +24,8 @@ v3.0 核心变化：
 """
 import json
 import logging
+import math
+import statistics
 from datetime import date, datetime, timedelta
 from typing import Any, Optional, TYPE_CHECKING
 
@@ -327,6 +329,46 @@ class AffectionEngine:
         (["滚", "谁是你老婆", "不要脸"], ["打你", "表情", "哈哈", "继续聊天"]),
         (["油嘴滑舌"], ["继续聊天", "关心"]),
     ]
+
+    # ------------------------------------------------------------------ #
+    # R7-G7 好感度哲学调整（2026-11-03）：
+    #   好感度统计「心理好感 + 行为表现」，不再是「口头上的甜言蜜语」。
+    #   · 纯口头甜词（想你/爱你/宝贝/么么哒…）：逐条循环因子 0.35，且不再逐条
+    #     线性累加——改为命中后一次性对数饱和 warmth（说一次真心，说一百次=口头禅）。
+    #   · 关心行动词（注意身体/点外卖/给你点…）：因子 0.7（指向实际行动）。
+    #   · 冷/攻击词（算了/别烦我/嗯/呵呵…）：保留 1.0（冷行为必须算分）。
+    #   · 其他中性词：0.5。
+    # ------------------------------------------------------------------ #
+    _R7_VERBAL_SWEET: frozenset = frozenset(
+        {"想你", "我爱你", "爱你", "宝贝", "老婆", "老公", "么么哒",
+         "早安", "晚安", "宝宝", "喜欢你"}
+    )
+    _R7_CARE_ACT: frozenset = frozenset(
+        {"注意身体", "别太累", "记得吃饭", "点了外卖", "给你点",
+         "怎么了", "好呀", "一起", "约会", "见面"}
+    )
+    _R7_COLD_NEG: frozenset = frozenset(
+        {"算了", "随便", "不想聊", "别烦我", "嗯", "哦哦", "呵呵",
+         "随便你", "关你什么事", "别管我"}
+    )
+    # 口头甜对数饱和 warmth：warmth = min(8, 2.5·log10(1+命中数))，封顶 +8
+    R7_VERBAL_WARMTH_CAP: float = 8.0
+    R7_VERBAL_WARMTH_K: float = 2.5
+
+    @classmethod
+    def _keyword_category_factor(cls, kw: str) -> float:
+        """R7-G7：按词义类别给关键词循环的权重因子。
+
+        口头甜词（想你/爱你/宝贝/晚安…）逐条循环因子=0：说一百次也是口头禅，
+        不再逐条刷分；其唯一贡献是循环外一次性对数饱和 warmth（封顶 +8）。
+        """
+        if kw in cls._R7_VERBAL_SWEET:
+            return 0.0
+        if kw in cls._R7_CARE_ACT:
+            return 0.7
+        if kw in cls._R7_COLD_NEG:
+            return 1.0
+        return 0.5
 
     # 重大事件（表白/确定关系/吵架/分手）的维度冲击表
     MILESTONE_IMPACTS: dict[str, dict[str, float]] = {
@@ -963,7 +1005,7 @@ class AffectionEngine:
 
     def recalculate_from_history(self, person_id: str) -> dict:
         messages = self.db.fetch_all(
-            "SELECT direction, content, msg_type FROM chat_messages "
+            "SELECT direction, content, msg_type, created_at FROM chat_messages "
             "WHERE person_id=:pid ORDER BY id ASC",
             {"pid": person_id},
         )
@@ -1010,9 +1052,8 @@ class AffectionEngine:
                     for kw in self._PROACTIVE_LOVE_KEYWORDS:
                         if kw in content:
                             analysis["proactive_love"] += 1
-                            scores["intimacy"] = min(100, scores["intimacy"] + 1.5)
-                            scores["emotional_value"] = min(100, scores["emotional_value"] + 1.0)
-                            scores["romance"] = min(100, scores["romance"] + 1.0)
+                            # R7-G7：口头甜不再逐条线性刷分（说一百次=口头禅），
+                            # 命中数留到循环外一次性对数饱和 warmth（见 aggregate 段）。
                             break
 
             if direction == "received":
@@ -1051,8 +1092,9 @@ class AffectionEngine:
             for kw, dims in self._KEYWORD_RULES.items():
                 if kw in content:
                     for dim, delta in dims.items():
-                        factor = 1.0 if direction == "received" else 0.3
-                        scores[dim] = max(0, min(100, scores[dim] + delta * factor))
+                        # R7-G7：方向因子 × 词义类别因子（口头甜 0 / 关心行动 0.7 / 冷 1.0 / 其他 0.5）
+                        direction_factor = 1.0 if direction == "received" else 0.3
+                        scores[dim] = max(0, min(100, scores[dim] + delta * self._keyword_category_factor(kw) * direction_factor))
             prev_direction = direction
 
         total = len(messages)
@@ -1071,6 +1113,25 @@ class AffectionEngine:
             if analysis["tsundere_moments"] > 0:
                 scores["romance"] = min(100, scores["romance"] + analysis["tsundere_moments"] * 0.8)
                 scores["humor"] = min(100, scores["humor"] + analysis["tsundere_moments"] * 0.5)
+
+            # R7-G7：口头甜对数饱和 warmth（一次性，封顶 +8，按 0.5/0.3/0.2 分摊）
+            verbal_warmth = min(
+                self.R7_VERBAL_WARMTH_CAP,
+                self.R7_VERBAL_WARMTH_K * math.log10(1 + analysis["proactive_love"]),
+            )
+            scores["intimacy"] = min(100, scores["intimacy"] + verbal_warmth * 0.5)
+            scores["romance"] = min(100, scores["romance"] + verbal_warmth * 0.3)
+            scores["emotional_value"] = min(100, scores["emotional_value"] + verbal_warmth * 0.2)
+
+            # R7-G7：行为观测指标升权入分（主动率/延迟趋势/长度趋势/投入比失衡）
+            behavior = self._behavior_offsets(messages)
+            scores["intimacy"] = min(100, scores["intimacy"] + behavior["intimacy"])
+            scores["trust"] = min(100, scores["trust"] + behavior["trust"])
+            scores["emotional_value"] = min(100, scores["emotional_value"] + behavior["emotional_value"])
+            scores["security"] = min(100, scores["security"] + behavior["security"])
+            scores["chat_resonance"] = max(0, min(100, scores["chat_resonance"] + behavior["chat_resonance"]))
+            analysis["r7_behavior"] = behavior
+            analysis["r7_verbal_warmth"] = round(verbal_warmth, 2)
 
         total_score = self._save_current(person_id, scores)
         stage = self.get_stage(total_score)
@@ -1100,6 +1161,84 @@ class AffectionEngine:
             person_id, total_before, total_score, stage,
         )
         return {"scores": scores, "total_score": total_score, "stage": stage, "analysis": analysis}
+
+    # R7-G7：行为观测参数（样本不足退化为中性，不刷分）
+    R7_SESSION_GAP_MIN: int = 30
+    R7_PROACTIVE_BASE: float = 0.25
+    R7_MIN_LATENCY_SAMPLES: int = 40
+    R7_MIN_LEN_SAMPLES: int = 40
+    R7_MIN_HISTORY: int = 100
+
+    def _behavior_offsets(self, messages: list[dict]) -> dict[str, float]:
+        """R7-G7 哲学调整：由全量消息时间线算行为观测偏移（纯函数，只读 messages 不碰库）。
+
+        四个行为信号（替代"口头甜刷分"）：
+          1. 主动发起率（received 开启的会话占比，30min 切会话）→ intimacy/trust；
+          2. 回复延迟趋势（后段中位延迟 / 前段中位，log 压缩；变慢=不上心）→ ev/security；
+          3. 对方消息长度趋势（后段均长 / 前段均长；变长=更投入）→ chat_resonance；
+          4. 投入比失衡（received/sent < 0.7 = 单向付出）→ trust/intimacy 扣分。
+        """
+        out = {"intimacy": 0.0, "trust": 0.0, "emotional_value": 0.0,
+               "security": 0.0, "chat_resonance": 0.0}
+        total = len(messages)
+        if total < self.R7_MIN_HISTORY:
+            return out  # 样本不足，行为趋势不可信，退化为中性
+
+        # 1) 主动发起会话率
+        openers: list[str] = []
+        last_dt = None
+        gap = timedelta(minutes=self.R7_SESSION_GAP_MIN)
+        for m in messages:
+            dt = self._parse_dt(m.get("created_at") or "")
+            new_session = True
+            if dt is not None and last_dt is not None:
+                delta = dt - last_dt
+                if timedelta(0) <= delta < gap:
+                    new_session = False
+            if new_session:
+                openers.append(m.get("direction", "received"))
+            if dt is not None:
+                last_dt = dt
+        n_sess = len(openers)
+        proactive_ratio = (sum(1 for d in openers if d == "received") / n_sess) if n_sess else 0.0
+        out["intimacy"] += max(-5.0, min(8.0, (proactive_ratio - self.R7_PROACTIVE_BASE) * 25))
+        out["trust"] += max(-5.0, min(6.0, (proactive_ratio - self.R7_PROACTIVE_BASE) * 20))
+
+        # 2) 回复延迟趋势
+        lat: list[float] = []
+        for i in range(1, total):
+            if messages[i].get("direction") == "received" and messages[i - 1].get("direction") == "sent":
+                a = self._parse_dt(messages[i - 1].get("created_at") or "")
+                b = self._parse_dt(messages[i].get("created_at") or "")
+                if a and b and b >= a:
+                    lat.append((b - a).total_seconds() / 60.0)
+        if len(lat) >= self.R7_MIN_LATENCY_SAMPLES:
+            lat_sorted = sorted(lat)
+            half = len(lat_sorted) // 2
+            lat_first = statistics.median(lat_sorted[:half]) if half else 1.0
+            lat_second = statistics.median(lat_sorted[half:]) if half else lat_first
+            deg = math.log10(lat_second / max(lat_first, 0.001) + 1)
+            out["emotional_value"] += max(-12.0, min(8.0, -8.0 * (deg - 0.3)))
+            out["security"] += max(-10.0, min(6.0, -6.0 * (deg - 0.3)))
+
+        # 3) 对方消息长度趋势
+        recv_lens = [len(m.get("content") or "") for m in messages if m.get("direction") == "received"]
+        if len(recv_lens) >= self.R7_MIN_LEN_SAMPLES:
+            h = len(recv_lens) // 2
+            len_first = statistics.mean(recv_lens[:h]) if h else 1.0
+            len_second = statistics.mean(recv_lens[h:]) if h else len_first
+            len_ratio = len_second / len_first if len_first else 1.0
+            out["chat_resonance"] += max(-6.0, min(6.0, (len_ratio - 1.0) * 15))
+
+        # 4) 投入比失衡
+        n_recv = sum(1 for m in messages if m.get("direction") == "received")
+        n_sent = sum(1 for m in messages if m.get("direction") == "sent")
+        balance = n_recv / max(1, n_sent)
+        if balance < 0.7:
+            out["trust"] -= min(8.0, (0.7 - balance) * 20)
+            out["intimacy"] -= min(6.0, (0.7 - balance) * 15)
+
+        return out
 
     def _get_today_baseline(self, person_id, today, current_scores):
         row = self.db.fetch_one(

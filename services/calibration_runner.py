@@ -761,3 +761,81 @@ def calibration_diagnosis(records: List[dict], n_bins: int = 10) -> Dict[str, An
         "note": ("无分辨度（不能区分高/低风险场景）→ 该输出判无效，"
                  "不得作为置信证据") if not res_ok else "",
     }
+
+
+# =========================================================================== #
+# R7-G6a / 7.3：反例库最近 3 条注入（打分 UI / 档案页 准确率展示 配套）
+# --------------------------------------------------------------------------- #
+# 闭环口径：每轮校准后，把"预测错了(反例)"的最近 k 条取出来，
+#   ① 注入打分 UI（让用户对着反例逐条打分：偏松/偏紧/对），
+#   ② 随准确率(hit_rate/ECE)一起展示在档案页。
+# 纯函数：输入预测列表（ScenarioPrediction 或 dict 均可），输出结构化反例。
+# =========================================================================== #
+DEFAULT_COUNTEREXAMPLE_K = 3
+
+
+def collect_counterexamples(preds: List[Any], k: int = DEFAULT_COUNTEREXAMPLE_K
+                            ) -> List[dict]:
+    """取最近 k 条"预测错了"的反例，供打分 UI 注入。
+
+    Args:
+        preds: ScenarioPrediction 实例列表，或同结构 dict 列表。
+        k: 取最近几条反例，默认 3。
+
+    Returns:
+        反例 dict 列表（按传入顺序的最后 k 条错例），每条含：
+          person_id / user_message / predicted(主类+标签) / actual(实际+标签) /
+          confidence / emotion。全对时返回空列表。
+    """
+    out: List[dict] = []
+    for p in preds or []:
+        if isinstance(p, dict):
+            hit = int(p.get("hit", 0))
+            pid = p.get("person_id", "")
+            msg = p.get("user_message", "")
+            main = p.get("main_class", "")
+            conf = p.get("confidence", 0.0)
+            actual = p.get("synth_actual", "")
+            emo = p.get("synth_actual_emotion", "")
+        else:
+            hit = int(getattr(p, "hit", 0))
+            pid = getattr(p, "person_id", "")
+            msg = getattr(p, "user_message", "")
+            main = getattr(p, "main_class", "")
+            conf = getattr(p, "confidence", 0.0)
+            actual = getattr(p, "synth_actual", "")
+            emo = getattr(p, "synth_actual_emotion", "")
+        if hit:
+            continue  # 只收反例（预测错的）
+        out.append({
+            "person_id": pid,
+            "user_message": msg,
+            "predicted": {"y": main, "label": Y_LABELS.get(main, main)},
+            "actual": {"y": actual, "label": Y_LABELS.get(actual, actual),
+                       "emotion": emo},
+            "confidence": conf,
+        })
+    return out[-int(k):]
+
+
+def build_calibration_archive_view(result: Dict[str, Any]) -> dict:
+    """档案页展示聚合：准确率(hit_rate) + ECE + 反例最近3条。
+
+    给"分身校准闭环"档案页一个一眼可读的视图对象（含准确率展示）。
+    """
+    agg = (result or {}).get("aggregate", {}) or {}
+    per_scenario = (result or {}).get("per_scenario", []) or []
+    # per_scenario 已是结构化 dict，直接取反例
+    counterexamples = collect_counterexamples(per_scenario, k=DEFAULT_COUNTEREXAMPLE_K)
+    return {
+        "hit_rate": agg.get("hit_rate"),
+        "ece": agg.get("ece"),
+        "calib_factor": agg.get("calib_factor"),
+        "ece_line": ece_status(agg.get("ece", 1.0)),
+        "n": agg.get("n", 0),
+        "recalibration_suggestion": agg.get("recalibration_suggestion", ""),
+        "counterexamples": counterexamples,
+        "counterexample_count": len(per_scenario) - sum(
+            int(s.get("hit", 0)) for s in per_scenario if isinstance(s, dict)),
+        "banner": (result or {}).get("banner", ""),
+    }

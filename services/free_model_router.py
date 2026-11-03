@@ -1537,12 +1537,43 @@ class FreeModelRouter:
             out.setdefault(key, {})["permanently_disabled"] = True
         return out
 
+    def _openai_client(self, api_key, base_url, timeout):
+        """构造 OpenAI 兼容 client；24.3.1：配置了 proxy.use_for_llm 即走代理。
+
+        免费云端渠道（OpenRouter / NVIDIA NIM 等）此前直接 `openai.OpenAI(...)`，
+        绕过了用户在「代理」面板配置的出口。这里与 L3 云端路径
+        （llm_gateway._call_l3_one）保持同口径：proxy.enabled 且 proxy.use_for_llm
+        时用 ``httpx.Client(proxy=...)`` 挂载——做到"配了模型请求即走代理"。
+        本地 Ollama 不走代理（其 base_url 是 localhost，httpx proxy 会失败）。
+        """
+        import openai
+        kwargs = {"api_key": api_key, "base_url": base_url, "timeout": timeout}
+        try:
+            is_local = bool(base_url and (
+                "localhost" in base_url or "127.0.0.1" in base_url))
+            enabled = str(self.config.get("proxy.enabled", False)).lower() not in \
+                ("false", "0", "no", "off", "")
+            use_for_llm = str(self.config.get("proxy.use_for_llm", True)).lower() not in \
+                ("false", "0", "no", "off", "")
+            if enabled and use_for_llm and not is_local:
+                ptype = self.config.get("proxy.type", "http")
+                host = self.config.get("proxy.host", "127.0.0.1")
+                port = self.config.get("proxy.port", 7890)
+                user = self.config.get("proxy.username", "") or ""
+                pwd = self.config.get("proxy.password", "") or ""
+                proxy_url = (f"{ptype}://{user}:{pwd}@{host}:{port}"
+                             if user and pwd else f"{ptype}://{host}:{port}")
+                import httpx
+                kwargs["http_client"] = httpx.Client(proxy=proxy_url,
+                                                     timeout=timeout)
+        except Exception:  # 代理构造失败不阻断直连兜底
+            pass
+        return openai.OpenAI(**kwargs)
+
     def _probe_one(self, c: Candidate, timeout: float = PROBE_TIMEOUT_SEC) -> bool:
         """对单个候选发 max_tokens=1 的 'hi' 探活；任何异常 → False（dead）。"""
         try:
-            import openai
-            client = openai.OpenAI(api_key=c.api_key, base_url=c.base_url,
-                                   timeout=timeout)
+            client = self._openai_client(c.api_key, c.base_url, timeout)
             resp = client.chat.completions.create(
                 model=c.model,
                 messages=[{"role": "user", "content": "hi"}],
@@ -1621,9 +1652,7 @@ class FreeModelRouter:
             event = self._limits.note_request(cand.provider)
             t0 = time.time()
             try:
-                import openai
-                client = openai.OpenAI(api_key=cand.api_key, base_url=cand.base_url,
-                                       timeout=timeout)
+                client = self._openai_client(cand.api_key, cand.base_url, timeout)
                 resp = client.chat.completions.create(
                     model=cand.model,
                     messages=[{"role": "system", "content": system_prompt},

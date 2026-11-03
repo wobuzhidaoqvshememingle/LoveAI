@@ -33,6 +33,12 @@ from app.widgets.quick_panel import QuickPanel
 from app.widgets.profile_optimize_card import ProfileOptimizeCard
 from app.widgets.onboarding import OnboardingWizard
 
+# E-2：权威 10 级关系阶段中文名（对齐 affection_engine.INTERVALS，persons.relationship_stage 0-9）
+_STAGE_NAMES_V10 = [
+    "陌生人", "认识", "有点印象", "不反感", "普通朋友",
+    "有好感", "暧昧中", "热恋", "深度绑定", "灵魂伴侣",
+]
+
 # 动效背景（可选依赖：PySide6 / offscreen 测试环境下导入失败时静默降级）
 try:
     from app.dynamic_background import DynamicBackground
@@ -1742,7 +1748,13 @@ class MainWindow(QMainWindow):
         nickname = person.get("nickname") or person.get("wechat_nickname") or "未命名"
         self._nickname_label.setText(nickname)
         stage = person.get("relationship_stage", 0)
-        self._badge.setText(f"阶段 {stage} · {person.get('gender') or '?'} · {person.get('occupation') or ''}")
+        # E-2：显示权威 10 级中文阶段名（对齐 affection_engine.INTERVALS），不再裸整数
+        try:
+            _sidx = max(0, min(9, int(stage)))
+        except (TypeError, ValueError):
+            _sidx = 0
+        _stage_name = _STAGE_NAMES_V10[_sidx]
+        self._badge.setText(f"{_stage_name} · {person.get('gender') or '?'} · {person.get('occupation') or ''}")
         portrait = person.get("portrait_path") or ""
         self._avatar.set_pixmap(portrait)
 
@@ -2039,9 +2051,10 @@ class MainWindow(QMainWindow):
             for field, ed in self._profile_fields.items():
                 v = ed.text().strip()
                 if field == "relationship_stage":
+                    # E-2：合法枚举校验——阶段只能是 0-9（与引擎 10 级桶一致），越界钳制，杜绝自由整数回写
                     try:
-                        v = int(v) if v else 0
-                    except ValueError:
+                        v = max(0, min(9, int(v))) if v else 0
+                    except (TypeError, ValueError):
                         v = 0
                 data[field] = v
             resp = self._facade.update_person(
@@ -2107,7 +2120,11 @@ class MainWindow(QMainWindow):
         name = p.get("nickname") or p.get("wechat_nickname") or "?"
         v.addWidget(_CircularAvatar(name[:1], 40))
         v.addWidget(QLabel(f"<b style='color:#e5e5e8'>{name}</b>"))
-        v.addWidget(QLabel(f"<span style='color:#b0b0c0'>阶段 {p.get('relationship_stage',0)}</span>"))
+        try:
+            _sidx = max(0, min(9, int(p.get("relationship_stage", 0) or 0)))
+        except (TypeError, ValueError):
+            _sidx = 0
+        v.addWidget(QLabel(f"<span style='color:#b0b0c0'>{_STAGE_NAMES_V10[_sidx]}</span>"))
 
         pid = p.get("id")
         # 点击切换对象
