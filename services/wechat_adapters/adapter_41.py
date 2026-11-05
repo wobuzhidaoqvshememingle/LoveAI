@@ -45,6 +45,9 @@ class WeChatAdapter41(BaseWeChatAdapter):
         self._ocr_engine = None
         self._last_screenshot = None
         self._last_messages_hash = collections.deque(maxlen=200)
+        # UIA 桥（懒加载）：用于热激活 Qt 无障碍门；激活失败不影响 OCR 回退路径
+        self._uia_bridge = None
+        self._uia_activated = False
 
     def _init_ocr(self):
         """懒加载OCR引擎。"""
@@ -122,11 +125,36 @@ class WeChatAdapter41(BaseWeChatAdapter):
                 return False
             self._window_rect = self._get_window_rect()
             self._connected = True
+            # 热激活 Qt 无障碍门（纯消息路径，幂等，失败静默回退 OCR）
+            self._try_activate_uia()
             logger.info(f"41适配器连接成功，窗口: {self._window_rect}")
             return True
         except Exception as e:
             logger.warning(f"41适配器连接失败: {e}")
             return False
+
+    def _try_activate_uia(self) -> None:
+        """热激活微信 4.x 的 Qt 无障碍门。
+
+        机制说明见 services/uia_desktop_bridge.py::activate_qt_accessibility docstring。
+        本方法只负责"尝试"——任何异常/失败都吞掉，绝不影响 connect() 返回 True，
+        现有截图+OCR+坐标路径不受影响。激活成功后 self._uia_activated=True，
+        供后续方法按需改用 UIA（本期不强制切换）。
+        """
+        if not self._hwnd:
+            return
+        try:
+            # 延迟 import，避免在 OCR-only 环境下强依赖 pywinauto
+            from services.uia_desktop_bridge import UIDesktopBridge
+            if self._uia_bridge is None:
+                self._uia_bridge = UIDesktopBridge()
+            ok = self._uia_bridge.activate_qt_accessibility(self._hwnd)
+            self._uia_activated = bool(ok)
+            logger.info(f"[41适配器] Qt 无障碍门热激活结果: {ok}")
+        except Exception as e:
+            # 静默回退：UIA 不可用就继续走截图+OCR
+            self._uia_activated = False
+            logger.debug(f"[41适配器] Qt 无障碍门热激活异常（静默回退 OCR）: {e}")
 
     def get_current_chat_person(self) -> str:
         """从窗口标题获取当前聊天对象。"""

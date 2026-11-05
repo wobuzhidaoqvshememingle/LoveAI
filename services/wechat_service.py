@@ -871,6 +871,116 @@ class WeChatService:
             return {"ok": False, "count": 0, "messages": [], "error": str(e)}
 
     # ------------------------------------------------------------------ #
+    # 机制2：wxid → 展示名 解析（微信 4.x 搜索框不认 wxid）
+    # ------------------------------------------------------------------ #
+    def _resolve_wxid_to_name(self, name: str) -> str:
+        """机制2：把 wxid / 内部别名解析为微信搜索框可识别的展示名。
+
+        借鉴 wechatauto-replica 的"open_chat 前先做 ID→昵称映射"原理（只借原理，
+        不装该库、不照抄源码）：微信 4.x 搜索框按昵称/备注搜索，直接输入
+        wxid_xxx 或 person_xxx 内部 ID 搜不到人。在搜索框 type_keys 之前，
+        先查本地 persons 表把标识符映射为展示名，再喂给搜索框。
+
+        命中判定（任一则视为标识符）：
+            - persons.wxid 列等值匹配；
+            - persons.wxids（JSON 数组）包含输入；
+            - persons.aliases（JSON 数组）包含输入。
+
+        命中后展示名优先级：
+            wechat_nickname（非空）→ nickname → aliases JSON 首个非空元素 → 原输入兜底。
+
+        未命中（包括普通昵称直接传进来）→ 原样返回，不做改写。
+        DB 异常 / 表不存在 / JSON 解析失败 → 记 warning 并返回原输入，
+        绝不阻断 import_chat_history 主流程。
+
+        DB 访问：只读（uri mode=ro），每次调用开短连接查 persons 全表
+        （persons 体量为数百行，全表扫描 + Python 侧 JSON 解析在亚毫秒级，
+        无需建索引/缓存；严禁写库）。
+
+        Args:
+            name: 调用方传入的 person_name，可能是昵称、备注、wxid_xxx 或
+                LoveAI 内部 person_xxx ID。
+
+        Returns:
+            用于微信搜索框的展示名；解析失败/未命中时返回原输入。
+        """
+        raw = (name or "").strip() if isinstance(name, str) else ""
+        if not raw:
+            return name or ""
+
+        try:
+            import json as _json
+            import os as _os
+            import sqlite3 as _sqlite3
+
+            project_root = _os.path.dirname(
+                _os.path.dirname(_os.path.abspath(__file__))
+            )
+            db_path = _os.path.join(project_root, "data", "loveai.db")
+            # 只读 URI：即使代码里误写 INSERT/UPDATE 也会被 SQLite 拒绝。
+            conn = _sqlite3.connect(
+                f"file:{db_path}?mode=ro", uri=True, timeout=2.0,
+            )
+            try:
+                cur = conn.execute(
+                    "SELECT wechat_nickname, nickname, aliases, wxid, wxids "
+                    "FROM persons"
+                )
+                for row in cur.fetchall():
+                    wechat_nick, nick, aliases_raw, wxid_col, wxids_raw = row
+                    # ---- 命中判定 ----
+                    hit = False
+                    if wxid_col and str(wxid_col).strip() == raw:
+                        hit = True
+                    if not hit:
+                        try:
+                            wxid_arr = _json.loads(wxids_raw or "[]")
+                            if isinstance(wxid_arr, list) and raw in wxid_arr:
+                                hit = True
+                        except Exception:
+                            pass
+                    if not hit:
+                        try:
+                            alias_arr = _json.loads(aliases_raw or "[]")
+                            if isinstance(alias_arr, list) and raw in alias_arr:
+                                hit = True
+                        except Exception:
+                            pass
+                    if not hit:
+                        continue
+
+                    # ---- 命中：按优先级取展示名 ----
+                    for candidate in (wechat_nick, nick):
+                        if candidate and str(candidate).strip():
+                            resolved = str(candidate).strip()
+                            if resolved != raw:
+                                logger.info(
+                                    "机制2：wxid/别名映射 %r → %r", raw, resolved)
+                            return resolved
+                    # 兜底：aliases 首个非空元素
+                    try:
+                        alias_arr = _json.loads(aliases_raw or "[]")
+                        if isinstance(alias_arr, list):
+                            for a in alias_arr:
+                                if a and str(a).strip():
+                                    resolved = str(a).strip()
+                                    if resolved != raw:
+                                        logger.info(
+                                            "机制2：wxid/别名映射 %r → %r",
+                                            raw, resolved)
+                                    return resolved
+                    except Exception:
+                        pass
+                    # persons 行存在但无任何展示名，返回原输入
+                    return raw
+            finally:
+                conn.close()
+        except Exception as e:
+            logger.warning(
+                "机制2：wxid→展示名解析异常（%r），使用原输入：%s", raw, e)
+        return raw
+
+    # ------------------------------------------------------------------ #
     # 一键导入聊天记录（实时拉取）
     # ------------------------------------------------------------------ #
     def import_chat_history(self, person_name: str, limit: int = 0) -> Dict[str, Any]:
@@ -915,6 +1025,11 @@ class WeChatService:
         try:
             import time as _t
             from pyweixin import Messages
+
+            # 机制2：微信 4.x 搜索框不认 wxid / 内部 person_id，open_chat 前
+            # 先查本地 persons 表把标识符映射为昵称/备注再用于搜索与 pull_messages。
+            # 非 wxid/别名输入原样返回，不影响旧调用方。
+            person_name = self._resolve_wxid_to_name(person_name)
 
             # 1. 确保微信窗口在前台
             win = self.get_window_info()
@@ -1078,18 +1193,32 @@ class WeChatService:
             return False
 
         # 适配器模式：优先使用多版本适配器填入输入框（只粘贴，不发送）
+        # 机制3（P0-1 旁路修复）：适配器分支在 send_message 之前必须先过目标会话校验，
+        # 与下方 :1127 剪贴板流程的 _verify_target_chat 同语义。target_nickname 非空时
+        # 校验不通过 → 拒绝调用 adapter.send_message，直接回退到剪贴板流程（文本留剪贴板，
+        # 不盲 Ctrl+V）；target_nickname 为空时保持向后兼容（旧调用方行为不变）。
         if self._mode == "adapter" and self._adapter:
-            try:
-                # 关键红线：send_message 默认 send_after_paste=False，只 Ctrl+V 不按回车；
-                # 这里绝不偷偷按回车，发送动作由 UI 层用户点"发送"按钮后调 confirm_send() 触发。
-                if self._adapter.send_message(text):
-                    logger.info(
-                        "已填入微信输入框（%d 字），未自动发送；用户确认后调 confirm_send()",
-                        len(text),
+            _adapter_verify_ok = True
+            if (target_nickname or "").strip():
+                _adapter_verify_ok = self._verify_target_chat(target_nickname)
+                if not _adapter_verify_ok:
+                    logger.error(
+                        "P0-1：适配器分支目标会话校验未通过，拒绝盲发 "
+                        "adapter.send_message；文本将回退剪贴板流程。目标=%r",
+                        target_nickname,
                     )
-                    return True
-            except Exception as e:
-                logger.warning("适配器填入失败，降级剪贴板：%s", e)
+            if _adapter_verify_ok:
+                try:
+                    # 关键红线：send_message 默认 send_after_paste=False，只 Ctrl+V 不按回车；
+                    # 这里绝不偷偷按回车，发送动作由 UI 层用户点"发送"按钮后调 confirm_send() 触发。
+                    if self._adapter.send_message(text):
+                        logger.info(
+                            "已填入微信输入框（%d 字），未自动发送；用户确认后调 confirm_send()",
+                            len(text),
+                        )
+                        return True
+                except Exception as e:
+                    logger.warning("适配器填入失败，降级剪贴板：%s", e)
 
         # 优先走 pywechat127 UIA
         if self.pywechat_available and _pw_Messages is not None:
