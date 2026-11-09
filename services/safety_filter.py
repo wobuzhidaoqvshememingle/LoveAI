@@ -42,13 +42,14 @@ class SafetyFilter:
     """
 
     # ------------------------------------------------------------------ #
-    # Layer 1: 敏感词总表（用于 contains_sensitive 检测）
+    # Layer 1: 敏感词总表（用于 contains_sensitive 检测——硬色情/脏话）
     # ------------------------------------------------------------------ #
     _SENSITIVE_WORDS: tuple[str, ...] = (
         # ---- 性 / 色情类 ----
         "强奸", "卖淫", "嫖客", "肛交", "口交", "手淫", "性交", "性爱",
         "做爱", "高潮", "阴茎", "阴道", "乳头", "乳房", "睾丸", "鸡巴",
         "屁眼", "避孕套", "裸体", "色情", "黄色", "性欲", "勃起", "开房",
+        # 注：黄色/姿势 2026-11-03 起仅作检测词，不再 encode 学术替换（误报修复，见 WORD_MAP 注释）
         "鸡鸡", "自慰", "前戏", "姿势", "阳痿", "早泄", "乳交",
         # ---- 暴力 / 自伤 / 违法类 ----
         "自杀", "杀人", "堕胎", "赌博", "毒品",
@@ -59,12 +60,38 @@ class SafetyFilter:
     )
 
     # ------------------------------------------------------------------ #
+    # 亲密阶段词表（2026-11-07 新增）
+    #   检测情侣对话是否进入"亲密话题阶段"——不是硬色情词，
+    #   而是情侣间真实的暧昧/撒娇/身体接触表达。
+    #   命中 = 当前对话已进入亲密阶段，触发对应回复策略（而非云端审核绕过）。
+    # ------------------------------------------------------------------ #
+    _INTIMACY_WORDS: tuple[str, ...] = (
+        # ---- 身体接触类 ----
+        "贴贴", "摸摸", "亲亲", "抱抱", "搂", "依偎", "腻歪",
+        # ---- 情感撒娇类 ----
+        "想你", "抱我", "亲我", "陪我睡", "抱着睡",
+        # ---- 氛围场景类 ----
+        "关灯", "熄灯", "一起睡", "床上去",
+        # ---- 委婉诉求类 ----
+        "那方面", "亲密一下", "肌肤之亲", "敏感点",
+        # 注："要你"/"躺床上" 2026-11-07 误报修复后从词表删除——
+        # 全量 24,489 条实测："要你"14 条命中里 0 条真亲密（全是工作/情感诉求），
+        # "躺床上"7 条命中里 0 条真亲密（全是日常睡觉）。
+        # 真亲密场景里它们总是跟"抱抱/亲亲"等动作词一起出现，那些词已在表内，不影响检测。
+    )
+
+    # ------------------------------------------------------------------ #
     # Layer 1: 学术表述替换表（口语/露骨 → 医学/中性）
     #   原则（来自 terminology-table.md "替换红线"）：
     #     - 医学名词在正经学术语境下直接写最安全，不用硬换
     #     - 不机械批量替换，替换痕迹容易被AI检测抓
     #     - 每段敏感词密度比单个词更重要
-    # ------------------------------------------------------------------ #
+    #   2026-11-03 误报修复（D5-1/D5-2）：
+    #     "姿势"/"黄色"/"傻逼" 从本表摘除——它们在日常恋爱语料里高频且语义中性
+    #     （"黄色衣服"是颜色、"臭傻逼"是本库 500 条实测中的情侣昵称），encode 替换
+    #     会把对方原话改坏后喂给 LLM（"黄色衣服"→"低俗内容衣服"、"臭傻逼"→"粗俗言语狗宝贝"）。
+    #     三字仍保留在 _SENSITIVE_WORDS 检测层——contains_sensitive / L6 膜路径照常触发，
+    #     只是不再做学术替换，阻断能力不放松。
     WORD_MAP: dict[str, str] = {
         # --- 性行为/亲密类 ---
         "做爱": "亲密接触",
@@ -79,7 +106,6 @@ class SafetyFilter:
         "鸡鸡": "男性外生殖器",
         "屁眼": "肛门",
         "前戏": "性唤起过程",
-        "姿势": "体位选择",
         "阳痿": "勃起功能障碍",
         "早泄": "射精功能障碍",
         "高潮": "性高潮",
@@ -89,7 +115,6 @@ class SafetyFilter:
         "开房": "入住酒店",
         "避孕套": "安全套",
         "色情": "成人内容",
-        "黄色": "低俗内容",
         "裸体": "裸体状态",
         # --- 自伤/违法类 ---
         "自杀": "自伤",
@@ -97,7 +122,6 @@ class SafetyFilter:
         "毒品": "精神活性物质",
         "赌博": "病理性赌博",
         # --- 脏话 ---
-        "傻逼": "粗俗言语",
         "操你": "性侮辱言语",
     }
 
@@ -150,10 +174,14 @@ class SafetyFilter:
             "academic_replacements": 0,
             "zwsp_splits": 0,
             "anchor_prepended": 0,
+            "intimacy_detected": 0,
         }
+        self._db_path: str | None = None
+        self._init_db()
         logger.info(
-            "SafetyFilter v2.1 初始化完成：学术映射 %d 组，零宽词 %d 个，拒绝模式 %d 条",
+            "SafetyFilter v2.1 初始化完成：学术映射 %d 组，零宽词 %d 个，拒绝模式 %d 条，亲密阶段词 %d 个",
             len(self.WORD_MAP), len(self.ZWSP_WORDS), len(self.REJECT_PATTERNS),
+            len(self._INTIMACY_WORDS),
         )
 
     def encode(self, text: str) -> str:
@@ -235,6 +263,105 @@ class SafetyFilter:
         if not text:
             return False
         return any(s in text for s in self._SENSITIVE_WORDS)
+
+    def detect_intimacy_stage(self, text: str) -> dict:
+        """检测文本是否进入亲密话题阶段（2026-11-07 新增）。
+
+        与 contains_sensitive 的区别：
+        - contains_sensitive 检测硬色情词（做爱/性交/阴茎），用于云端审核绕过
+        - detect_intimacy_stage 检测情侣间真实亲密表达（贴贴/摸摸/亲亲/抱抱），
+          用于判断当前对话是否进入亲密阶段，触发对应回复策略
+
+        2026-11-07 误报修复：
+        - "要你"/"躺床上" 从词表删除——全量实测误报率 100%（工作/日常场景）
+        - 上下文排除：
+          * "摸摸" 后面跟 "良心"（成语）→ 不算亲密
+          * "抱抱" 前面跟 "爱我你就"（歌名《爱我你就抱抱我》）→ 不算亲密
+          * "床上去" 前面跟 "躺/洗洗睡"（日常睡觉）→ 不算亲密
+
+        Returns:
+            dict: {
+                "is_intimacy": bool,
+                "matched_words": list[str],  # 命中的亲密词
+                "stage": str,  # "intimacy" / "normal"
+            }
+        """
+        if not text:
+            return {"is_intimacy": False, "matched_words": [], "stage": "normal"}
+        hits = [w for w in self._INTIMACY_WORDS if w in text]
+        if not hits:
+            return {"is_intimacy": False, "matched_words": [], "stage": "normal"}
+
+        # ---- 上下文排除规则（2026-11-07 误报修复）----
+        # "摸摸" 后面跟 "良心"（中间隔几个字也算）→ 成语"摸摸良心"，不算亲密
+        if "摸摸" in hits:
+            idx = text.find("摸摸")
+            suffix = text[idx:idx+10]  # 取后10字
+            if "良心" in suffix:
+                hits.remove("摸摸")
+
+        # "抱抱" 前面跟 "爱我你就" → 歌名《爱我你就抱抱我》，不算亲密
+        if "抱抱" in hits and "爱我你就抱抱" in text:
+            hits.remove("抱抱")
+        if "抱我" in hits and "爱我你就抱我" in text:
+            hits.remove("抱我")
+
+        # "床上去" 前面跟 "躺/洗洗睡" → 日常睡觉，不算亲密
+        if "床上去" in hits:
+            idx = text.find("床上去")
+            prefix = text[max(0, idx-4):idx]  # 取前4字
+            if any(p in prefix for p in ("躺", "洗洗睡", "睡")):
+                hits.remove("床上去")
+
+        if hits:
+            self._stats["intimacy_detected"] += 1
+            self._persist_event("intimacy_detected", hits[0], text[:200])
+            return {"is_intimacy": True, "matched_words": hits, "stage": "intimacy"}
+        return {"is_intimacy": False, "matched_words": [], "stage": "normal"}
+
+    def _init_db(self) -> None:
+        """初始化 safety_stats 表（2026-11-07 新增）。"""
+        try:
+            import sqlite3, os
+            db_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "loveai.db")
+            if not os.path.exists(db_path):
+                logger.debug("safety_stats: DB 不存在，跳过持久化")
+                return
+            self._db_path = db_path
+            conn = sqlite3.connect(db_path)
+            c = conn.cursor()
+            c.execute("""
+                CREATE TABLE IF NOT EXISTS safety_stats (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    event_type TEXT NOT NULL,
+                    matched_word TEXT,
+                    content_snippet TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            conn.commit()
+            conn.close()
+            logger.info("safety_stats 表已就绪")
+        except Exception as e:
+            logger.warning("safety_stats 初始化失败: %s", e)
+            self._db_path = None
+
+    def _persist_event(self, event_type: str, matched_word: str, snippet: str) -> None:
+        """持久化一条事件到 safety_stats 表（2026-11-07 新增）。"""
+        if not self._db_path:
+            return
+        try:
+            import sqlite3
+            conn = sqlite3.connect(self._db_path)
+            c = conn.cursor()
+            c.execute(
+                "INSERT INTO safety_stats (event_type, matched_word, content_snippet) VALUES (?, ?, ?)",
+                (event_type, matched_word, snippet),
+            )
+            conn.commit()
+            conn.close()
+        except Exception as e:
+            logger.warning("safety_stats 写入失败: %s", e)
 
     def is_rejected(self, response: str) -> bool:
         """检测云端返回是否被安全拦截。"""

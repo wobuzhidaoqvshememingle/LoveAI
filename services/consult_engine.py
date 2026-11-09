@@ -101,7 +101,8 @@ class ConsultEngine:
     # 主咨询接口
     # ================================================================== #
     def consult(self, question: str, mode: str = "self",
-                persona: Optional[dict] = None) -> dict:
+                persona: Optional[dict] = None,
+                style_block: Optional[str] = None) -> dict:
         """
         主咨询接口：三轮引擎。
 
@@ -110,6 +111,10 @@ class ConsultEngine:
             mode: "self"（自我成长咨询）/ "other"（对象视角/私教模式）。
             persona: 对方 21 维画像（可选）。注入 strategy_advisor 时，
                 会按对方依恋/冲突风格调整回复措辞；为 None 时行为不变。
+            style_block: P0-①（D1-1）可选的对方说话风格指纹块（来自
+                services.persona_simulator.fingerprint_to_prompt_block）。
+                为 None 时行为与原版本逐字一致；传入时仅追加到 system_prompt，
+                让"对象视角"私教给出的话术贴对方真实口癖。
 
         Returns:
             dict: {
@@ -182,6 +187,7 @@ class ConsultEngine:
             routing=routing,
             knowledge=knowledge,
             persona=persona,
+            style_block=style_block,
         )
         user_prompt = self._build_user_prompt(question, routing)
 
@@ -386,6 +392,7 @@ class ConsultEngine:
         knowledge: list,
         user_profile: Optional[dict] = None,
         persona: Optional[dict] = None,
+        style_block: Optional[str] = None,
     ) -> str:
         """
         构建咨询 System Prompt。
@@ -483,6 +490,12 @@ class ConsultEngine:
                 logger.debug("consult 策略适配失败: %s", e)
                 persona_text = ""
 
+        # ---- P0-①（D1-1）对方真实说话风格指纹（可选，来自 persona_simulator） ----
+        # style_line 为空串时，system_prompt 与改前逐字一致（不多加换行）。
+        style_line = ""
+        if style_block:
+            style_line = "\n" + style_block
+
         # ---- 咨询历史（最近几轮） ----
         history_text = ""
         if self.conversation_history:
@@ -499,7 +512,7 @@ class ConsultEngine:
             f"- 意图：{intent}\n"
             f"- 情绪：{emotion}（强度 {intensity}/10）\n"
             f"{profile_text}\n"
-            f"{persona_text}\n"
+            f"{persona_text}{style_line}\n"
             f"{history_text}\n\n"
             f"【知识库参考】\n"
             f"{knowledge_text}\n\n"

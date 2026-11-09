@@ -156,7 +156,9 @@ class TestIsRejected(unittest.TestCase):
 
 class TestWordMapSize(unittest.TestCase):
     def test_word_map_at_least_30(self):
-        self.assertGreaterEqual(len(SafetyFilter.WORD_MAP), 30)
+        # 2026-11-03 误报修复：3 个日常二字词（姿势/黄色/傻逼）从 WORD_MAP 摘除（仍在
+        # _SENSITIVE_WORDS 检测层），表从 30 降到 27。阈值同步降到 27，守住"替换表不空"底线。
+        self.assertGreaterEqual(len(SafetyFilter.WORD_MAP), 27)
 
     def test_reject_patterns_at_least_8(self):
         self.assertGreaterEqual(len(SafetyFilter.REJECT_PATTERNS), 8)
@@ -176,6 +178,7 @@ class TestGetStats(unittest.TestCase):
             "total_calls", "sensitive_detected", "cloud_rejected",
             "local_fallback", "encode_replacements",
             "academic_replacements", "zwsp_splits", "anchor_prepended",
+            "intimacy_detected",
         }
         self.assertEqual(set(stats.keys()), expected)
         for k in expected:

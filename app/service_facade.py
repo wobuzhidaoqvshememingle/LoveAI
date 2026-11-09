@@ -1874,6 +1874,21 @@ class ServiceFacade:
                     else:
                         llm_analysis = self._llm.chat(system_prompt, chat_text, complexity="complex", multi_turn=True)
 
+                # 亲密阶段检测（2026-11-07 新增）
+                # 检测对话是否进入亲密话题阶段，结果记入 result 供回复策略使用
+                if self._safety:
+                    try:
+                        _intimacy = self._safety.detect_intimacy_stage(chat_text)
+                        if _intimacy["is_intimacy"]:
+                            result["intimacy_stage"] = "intimacy"
+                            result["intimacy_matched"] = _intimacy["matched_words"]
+                            logger.info(
+                                "检测到亲密阶段话题（词：%s），触发亲密回复策略",
+                                "/".join(_intimacy["matched_words"]),
+                            )
+                    except Exception:
+                        logger.debug("亲密阶段检测异常，跳过", exc_info=True)
+
                 # 解析LLM的JSON输出为结构化数据
                 if llm_analysis:
                     llm_structured = self._parse_llm_analysis(llm_analysis)
@@ -2121,7 +2136,13 @@ class ServiceFacade:
         # 代聊 P1：chat_assist 作为补充候选源，产出 温柔/幽默/直球 3 条风格回复，
         # 直接对齐悬浮窗 _ReplyCard 数据契约（replies=[{text,style,reaction,prob}]）。
         # 任何异常静默返回 []，不阻塞分析主流程。
-        overlay_replies = self._chat_assist_to_overlay(chat_text, person_id)
+        # fix D6-1：_chat_assist_to_overlay 返回的是整包 dict（replies/game_state/
+        #   predicted/fight_detected/...）。旧写法 overlay_replies = 整包 dict，
+        #   导致本函数 return 构造时 [r["text"] for r in overlay_replies] 抛
+        #   TypeError(string indices must be integers)，自动分析（微信新消息路径
+        #   service_facade.py:267-280）整段被外层 except 吞掉——analysis_ready 不发、
+        #   悬浮窗 3 卡为空、全部 20+ 分析模块静默丢失。这里取出真正的 replies 列表。
+        overlay_replies = self._chat_assist_to_overlay(chat_text, person_id).get("replies", [])
 
         # 10.8 游戏系统状态注入（阶段/好感度/事件/延迟建议）
         game_state = {}
@@ -3861,6 +3882,37 @@ class ServiceFacade:
             logger.exception("get_affection_detail 失败")
             return {"ok": False, "error": str(e)}
 
+    # fix5（D2-1/D3-3）：get_progress 生产呈现薄封装。
+    #   AffectionEngine.get_progress（services/affection_engine.py:1963）数据层早已完整，
+    #   但此前零 facade 封装、零 UI 调用。这里只挑用户可读字段，新增方法不动既有
+    #   返回结构；data 为 None 时调用方优雅隐藏文案行。
+    def get_affection_progress(self, person_id: str) -> dict:
+        """UI 友好的好感度进度：当前区间名 / 距下一档 / 区间内进度 / 推荐动作 /
+        最近变化事件（含原因）。薄封装 AffectionEngine.get_progress。"""
+        try:
+            if not person_id:
+                person_id = self._get_active_person_id() or ""
+            if not person_id or not self._affection_engine:
+                return {"ok": True, "data": None}
+            prog = self._affection_engine.get_progress(person_id)
+            recent = (prog.get("recent_events") or [])[:3]
+            return {"ok": True, "data": {
+                "person_id": person_id,
+                "total_score": prog.get("total_score"),
+                "interval_name": prog.get("interval_name"),
+                "meaning": prog.get("meaning"),
+                "points_to_next": prog.get("points_to_next"),
+                "next_interval_name": prog.get("next_interval_name"),
+                "progress_in_interval": prog.get("progress_in_interval"),
+                "user_action": prog.get("user_action"),
+                "risk": prog.get("risk"),
+                "recommended_actions": prog.get("recommended_actions") or [],
+                "recent_events": recent,
+            }}
+        except Exception as e:
+            logger.exception("get_affection_progress 失败")
+            return {"ok": False, "error": str(e)}
+
     def rebuild_rag_index(self, knowledge_dir: str) -> dict:
         """重建知识库向量索引。"""
         try:
@@ -4043,6 +4095,27 @@ class ServiceFacade:
                 logger.warning("[P1-5] 加载 contact_profile 失败（降级 None）：%s", e)
                 contact = None
 
+            # P0-①（D1-1 修复）：LOVEAI_PERSONA_SIM=1 时，从真实聊天记录统计对方
+            #   说话风格指纹并注入 context，让 3 条风格回复贴近对方真实口癖/句式/emoji。
+            #   门控默认关；纯 Python 统计（不调 LLM、不联网）；任何异常静默回退原 ctx_str。
+            if os.environ.get("LOVEAI_PERSONA_SIM", "").strip().lower() in ("1", "true", "on", "yes"):
+                try:
+                    from services.persona_simulator import (
+                        extract_style_fingerprint, fingerprint_to_prompt_block,
+                    )
+                    _sim_lines = [ln.strip() for ln in (chat_text or "").splitlines() if ln.strip()]
+                    _fp = extract_style_fingerprint(_sim_lines)
+                    if _fp.get("sample_count", 0) > 0:
+                        _fp_block = fingerprint_to_prompt_block(_fp)
+                        ctx_str = (ctx_str + "\n\n" + _fp_block) if ctx_str else _fp_block
+                        result["persona_style"] = {
+                            "sample_count": _fp.get("sample_count"),
+                            "avg_msg_len": _fp.get("avg_msg_len"),
+                            "injected": True,
+                        }
+                except Exception as _e:
+                    logger.warning("[P0-1] persona_simulator 风格指纹注入失败（不阻塞）：%s", _e)
+
             replies_data = svc.generate_replies(
                 user_message=chat_text or "",
                 context=ctx_str or "",
@@ -4077,6 +4150,35 @@ class ServiceFacade:
                             result["limited_task_expired"] = _expired
                     except Exception as _e:
                         logger.warning("[P2-3] 限时任务过期检查失败：%s", _e)
+                    # D3-1：LOVEAI_TASK_REMINDER=1 时，限时任务触发/过期 → task_reminder
+                    #   信号 → tray 气泡（tray 仍受用户设置 notification.task_reminder 二次过滤）。
+                    #   门控默认关；try/except 失败静默，不阻塞主回复。
+                    if os.environ.get("LOVEAI_TASK_REMINDER", "").strip().lower() in ("1", "true", "on", "yes"):
+                        try:
+                            _fired = result.get("limited_task_fired") or []
+                            if isinstance(_fired, list) and _fired and isinstance(_fired[0], dict):
+                                _ft = _fired[0]
+                                _ftitle = str(_ft.get("title") or "新的限时任务")
+                                self.signals.task_reminder.emit({
+                                    "text": f"新限时任务：{_ftitle}",
+                                    "title": _ftitle,
+                                    "kind": "limited_task_fired",
+                                    "person_id": pid,
+                                    "task_id": _ft.get("id", ""),
+                                })
+                            _exp = result.get("limited_task_expired") or []
+                            for _t in (_exp if isinstance(_exp, list) else []):
+                                if isinstance(_t, dict):
+                                    _tt = str(_t.get("title") or "限时任务")
+                                    self.signals.task_reminder.emit({
+                                        "text": f"限时任务已过期：{_tt}",
+                                        "title": _tt,
+                                        "kind": "limited_task_expired",
+                                        "person_id": pid,
+                                        "task_id": _t.get("id", ""),
+                                    })
+                        except Exception as _e:
+                            logger.warning("[D3-1] task_reminder emit 失败（不阻塞）：%s", _e)
             except Exception as _e:
                 logger.debug("[P2-3] task_engine 联动异常（静默）：%s", _e)
 
@@ -4186,6 +4288,42 @@ class ServiceFacade:
             logger.debug("代聊回复接入 UI 失败（静默）：%s", e)
             return result
 
+    # fix D6-1：把 NextStepPredictor 真实输出键归一为 UI 旧契约 {success_rate,
+    #   confidence, advice}。真实键（services/next_step_predictor.py:137-153）是
+    #   feasibility.overall_success_rate / good_outcomes.summary / bad_outcomes.summary /
+    #   current_situation.stage_label / recommendation.*，而 main_window.py:2777/2784
+    #   读的是扁平 success_rate / advice——旧消费端恒 None，80 次对抗采样白跑。
+    #   归一为超集：旧契约键 + 原始嵌套键都保留，互不破坏；空/异常返回 {}。
+    @staticmethod
+    def _normalize_predicted_for_ui(pred: dict) -> dict:
+        if not isinstance(pred, dict) or not pred:
+            return {}
+        out = dict(pred)  # 保留原始富结构，向后兼容
+        try:
+            feas = pred.get("feasibility") or {}
+            rate = feas.get("overall_success_rate")
+            if isinstance(rate, (int, float)):
+                out["success_rate"] = f"{rate * 100:.1f}%"
+                lo, hi = feas.get("ci95_low"), feas.get("ci95_high")
+                if isinstance(lo, (int, float)) and isinstance(hi, (int, float)):
+                    out["confidence"] = f"Wilson95%CI [{lo * 100:.1f}%, {hi * 100:.1f}%]"
+                else:
+                    out["confidence"] = ""
+            parts = []
+            good = (pred.get("good_outcomes") or {}).get("summary")
+            bad = (pred.get("bad_outcomes") or {}).get("summary")
+            stage = (pred.get("current_situation") or {}).get("stage_label")
+            if good:
+                parts.append(str(good))
+            if bad:
+                parts.append(str(bad))
+            if stage:
+                parts.append(f"当前局面：{stage}")
+            out["advice"] = " ｜ ".join(parts)
+        except Exception:
+            logger.debug("predicted 归一失败（返回原始结构）", exc_info=True)
+        return out
+
     def generate_reply_candidates(self, chat_text: str, person_id: str = "") -> dict:
         """代聊公开 API：生成 温柔/幽默/直球 3 条风格回复 + 游戏状态 + 预测 + 吵架检测。
 
@@ -4194,7 +4332,8 @@ class ServiceFacade:
             data.reply_options = [str, ...]
             data.game_state    = {stage, stage_name, affinity, intimacy, current_event}
             data.delay_suggestion = {min_sec, max_sec, label, reason}
-            data.predicted    = {success_rate, confidence, advice}
+            data.predicted    = {success_rate, confidence, advice, ...原始嵌套键}
+                                （fix D6-1：已按 _normalize_predicted_for_ui 归一）
             data.fight_detected = bool
         """
         try:
@@ -4209,7 +4348,7 @@ class ServiceFacade:
                 "reply_options": [r["text"] for r in overlay_data["replies"]],
                 "game_state": overlay_data.get("game_state", {}),
                 "delay_suggestion": overlay_data.get("delay_suggestion", {}),
-                "predicted": overlay_data.get("predicted", {}),
+                "predicted": self._normalize_predicted_for_ui(overlay_data.get("predicted", {})),
                 "fight_detected": overlay_data.get("fight_detected", False),
                 # P2-3: 限时任务触发/过期
                 "limited_task_fired": overlay_data.get("limited_task_fired", []),
@@ -5688,7 +5827,27 @@ class ServiceFacade:
         try:
             if not self._consult:
                 return {"ok": False, "error": "咨询引擎未初始化"}
-            result = self._consult.consult(question, mode=mode or "self")
+            # P0-①（D1-1 修复）：LOVEAI_PERSONA_SIM=1 且 other 模式时，把对方真实
+            #   说话风格指纹喂给私教顾问，让建议话术贴对方口癖。门控默认关；
+            #   纯统计无 LLM 调用；失败/无样本则不传（行为与原版一致）。
+            style_block = None
+            if (mode or "self") == "other" and os.environ.get(
+                    "LOVEAI_PERSONA_SIM", "").strip().lower() in ("1", "true", "on", "yes"):
+                try:
+                    from services.persona_simulator import (
+                        extract_style_fingerprint, fingerprint_to_prompt_block,
+                    )
+                    _pid = self._get_active_person_id() or ""
+                    if _pid:
+                        _recent = self._get_recent_context(_pid, limit=30) or ""
+                        _lines = [ln.strip() for ln in _recent.splitlines() if ln.strip()]
+                        _fp = extract_style_fingerprint(_lines)
+                        if _fp.get("sample_count", 0) > 0:
+                            style_block = fingerprint_to_prompt_block(_fp)
+                except Exception as _e:
+                    logger.warning("[P0-1] consult 风格指纹注入失败（不阻塞）：%s", _e)
+                    style_block = None
+            result = self._consult.consult(question, mode=mode or "self", style_block=style_block)
             return {"ok": True, "data": result}
         except Exception as e:
             logger.exception("consult 失败")

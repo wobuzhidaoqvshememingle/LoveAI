@@ -24,6 +24,7 @@ LoveAI v2.0 - 后台定时调度器
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from typing import Any, Optional
@@ -439,6 +440,22 @@ class BackgroundUpdater:
                     source="proactive_outreach",
                 )
                 out["proactive_outreach_task"] = (t or {}).get("id") if t else None
+                # D3-1：LOVEAI_TASK_REMINDER=1 时，主动联系建议生成 → task_reminder
+                #   信号 → tray 气泡（tray 仍受用户设置 notification.task_reminder 二次过滤）。
+                #   门控默认关；try/except 失败静默，不阻塞后台流水线。
+                if os.environ.get("LOVEAI_TASK_REMINDER", "").strip().lower() in ("1", "true", "on", "yes"):
+                    try:
+                        if self.signals is not None and hasattr(self.signals, "task_reminder"):
+                            _ptitle = str(rec.get("title") or "主动联系建议")
+                            self.signals.task_reminder.emit({
+                                "text": f"建议：{_ptitle}",
+                                "title": _ptitle,
+                                "kind": "proactive_outreach",
+                                "person_id": person_id,
+                                "task_id": (t or {}).get("id", "") if t else "",
+                            })
+                    except Exception as _e:
+                        logger.debug("[bg] task_reminder emit 失败（不阻塞）：%s", _e)
         except Exception as e:  # noqa: BLE001
             logger.debug("[bg] proactive_outreach/baseline_surprise 接线失败（降级）: %s", e)
 

@@ -937,6 +937,15 @@ class MainWindow(QMainWindow):
         # 右侧：18 维雷达图 + 完整诊断报告入口 + 关系时间线（23.8）
         right = QVBoxLayout()
         right.addWidget(QLabel("<h3 style='color:#e5e5e8'>好感度雷达</h3>"))
+        # fix5（D2-1/D3-3）：好感度进度文案行——当前区间/距下一档/推荐动作。
+        #   内容来自 facade.get_affection_progress（薄封装 engine.get_progress）；
+        #   无数据时 setText("") + 隐藏，不影响原雷达与数字环渲染。
+        self._affection_progress_label = QLabel("")
+        self._affection_progress_label.setStyleSheet(
+            "color:#f4d03f; font-size:9pt; background:transparent;")
+        self._affection_progress_label.setWordWrap(True)
+        self._affection_progress_label.setVisible(False)
+        right.addWidget(self._affection_progress_label)
         self._radar = RadarChart()
         self._radar.setMinimumHeight(300)
         right.addWidget(self._radar)
@@ -2135,7 +2144,37 @@ class MainWindow(QMainWindow):
             self._radar.set_data(labels, values)
         except Exception:
             logger.debug("刷新好感度失败", exc_info=True)
+        self._reload_affection_progress()
         self._reload_affection_v4()
+
+    def _reload_affection_progress(self) -> None:
+        """fix5（D2-1/D3-3）：把 get_progress 的核心可读字段渲染成一行文案。
+        内容=当前区间名/距下一档/推荐动作；无数据或异常时隐藏该 Label。"""
+        pid = self._current_person_id
+        if not pid:
+            self._affection_progress_label.setVisible(False)
+            return
+        try:
+            resp = self._facade.get_affection_progress(pid)
+            d = (resp or {}).get("data")
+            if not resp.get("ok") or not d:
+                self._affection_progress_label.setVisible(False)
+                return
+            parts = [f"当前：{d.get('interval_name') or '?'}"]
+            pts = d.get("points_to_next")
+            nxt = d.get("next_interval_name")
+            if isinstance(pts, (int, float)) and pts > 0 and nxt and nxt != "已是最高区间":
+                parts.append(f"距「{nxt}」还差 {pts:g} 分")
+            elif nxt == "已是最高区间":
+                parts.append("已是最高区间")
+            act = d.get("user_action")
+            if act:
+                parts.append(f"建议：{act}")
+            self._affection_progress_label.setText(" · ".join(parts))
+            self._affection_progress_label.setVisible(True)
+        except Exception:
+            logger.debug("刷新好感度进度文案失败", exc_info=True)
+            self._affection_progress_label.setVisible(False)
 
     def _reload_affection_v4(self) -> None:
         """R7-G7f：v4 judge LLM 移出 GUI 线程。
