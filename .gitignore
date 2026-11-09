@@ -218,3 +218,8 @@ docs/_full_pytest_*.txt
 
 # 2026-11-03 R3 补漏：数据清理 CSV 留痕（含聊天内容/导出数据）不入 git
 work_logs/_r*_backup_*.csv
+
+# 2026-11-09 游离清理：.workbuddy-ai 是另一工具（Workbuddy）的会话产物，不属本项目
+.workbuddy-ai/
+# 2026-11-09 游离清理：PyInstaller 构建日志属构建证据，归档进 work_logs，根目录同类文件不跟踪
+build_log_pyinstaller_*.txt
