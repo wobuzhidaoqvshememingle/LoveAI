@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>LoveAI · 伴侣系统 UI 概念稿 v4（流动星云 / 流星 / 柔化形状）</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Sora:wght@300;400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet" />
+<style>
+/* ============================================================
+   LoveAI 伴侣系统 UI · 概念稿 v4 — 流动星云版
+   用户方向：① 加动态流动感 ② 随机流星划过 ③ 边框不要棱角分明（全部揉圆/软化）
+   配色/融合保持 v3：你的靛蓝#6366f1 融 紫#8b5cf6 融 金#d4af37，星云+星场
+   规范：暗色·高端·克制动态背景·少无关元素·后台不外露·数字诚实（§R/§J）
+   ============================================================ */
+@property --ang{syntax:'<angle>';initial-value:0deg;inherits:false}
+@property --ang2{syntax:'<angle>';initial-value:0deg;inherits:false}
+
+:root{
+  --indigo:#6366f1; --violet:#8b5cf6; --gold:#d4af37; --gold-2:#f0c94b; --ice:#88c0d0; --frost:#81a1c1;
+  --panel:#1f1f22; --panel-2:#26262b; --line:#3b4151;
+  --text-hi:#e5e5e8; --text:#c8c8cf; --text-mid:#a1a1aa; --text-dim:#71717a;
+  --success:#34d399; --danger:#e74c3c; --indigo-2:#818cf8;
+
+  /* 签名：亲和渐变（靛蓝融紫融金） */
+  --aff:linear-gradient(135deg,#6366f1 0%,#8b5cf6 46%,#d4af37 100%);
+  --aff-h:linear-gradient(135deg,#818cf8,#8b5cf6 50%,#f0c94b);
+  --aff-line:linear-gradient(90deg,rgba(99,102,241,0),rgba(139,92,246,.6) 30%,rgba(212,175,55,.6) 70%,rgba(136,192,208,0));
+  --neb:radial-gradient(circle at 50% 42%, rgba(170,180,255,.9), rgba(99,102,241,.7) 24%, rgba(139,92,246,.55) 48%, rgba(109,75,208,.4) 64%, rgba(212,175,55,.32) 88%, rgba(240,201,75,.18) 100%);
+
+  /* 形状：大幅揉圆，去除棱角 */
+  --r-xl:36px; --r-lg:28px; --r-md:18px; --r-sm:13px; --r-pill:999px;
+
+  --s-1:4px; --s-2:8px; --s-3:12px; --s-4:16px; --s-5:24px; --s-6:32px; --s-7:48px;
+
+  --font-display:'Rajdhani','Sora',system-ui,'Microsoft YaHei',sans-serif;
+  --font-body:'Sora','Microsoft YaHei',system-ui,-apple-system,sans-serif;
+  --font-num:'JetBrains Mono','Rajdhani',ui-monospace,monospace;
+
+  --glass-bg:linear-gradient(158deg, rgba(31,31,34,.6), rgba(12,14,22,.46));
+  --glass-edge:linear-gradient(135deg, rgba(99,102,241,.5), rgba(139,92,246,.3) 38%, rgba(212,175,55,.3) 66%, rgba(136,192,208,.12) 100%);
+  --elev-2:0 1px 0 rgba(255,255,255,.06) inset, 0 30px 70px -30px rgba(0,0,0,.9), 0 0 50px -24px rgba(139,92,246,.4);
+  --spring:cubic-bezier(.22,1,.36,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font-family:var(--font-body);color:var(--text);background:#05060b;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;padding:var(--s-6);line-height:1.55;overflow-x:hidden}
+.wrap{max-width:1280px;margin:0 auto;position:relative;z-index:2}
+
+/* ============ 流动星云背景 ============ */
+.bg{position:fixed;inset:0;z-index:0;animation:breathe 20s ease-in-out infinite;
+  background:
+    radial-gradient(760px 580px at 16% 10%, rgba(99,102,241,.34), transparent 60%),
+    radial-gradient(640px 540px at 84% 20%, rgba(139,92,246,.26), transparent 58%),
+    radial-gradient(720px 620px at 74% 92%, rgba(212,175,55,.14), transparent 60%),
+    radial-gradient(600px 520px at 26% 92%, rgba(136,192,208,.16), transparent 58%),
+    linear-gradient(180deg,#06070d 0%, #0a0c16 55%, #05060b 100%)}
+@keyframes breathe{0%,100%{filter:brightness(1)}50%{filter:brightness(1.12)}}
+.bg::before,.bg::after{content:"";position:absolute;border-radius:50%;filter:blur(90px);opacity:.5;mix-blend-mode:screen}
+.bg::before{width:620px;height:620px;left:-140px;top:-110px;background:radial-gradient(circle,rgba(99,102,241,.5),transparent 65%);animation:drift 32s var(--spring) infinite}
+.bg::after{width:560px;height:560px;right:-130px;bottom:-150px;background:radial-gradient(circle,rgba(212,175,55,.3),transparent 65%);animation:drift 38s var(--spring) infinite reverse}
+@keyframes drift{0%,100%{transform:translate(0,0) scale(1)}50%{transform:translate(50px,36px) scale(1.1)}}
+/* 流动极光帘幕 */
+.ribbon{position:fixed;width:130vw;height:260px;left:-15vw;top:28%;z-index:0;pointer-events:none;filter:blur(70px);
+  background:linear-gradient(90deg,transparent,rgba(99,102,241,.12) 25%,rgba(139,92,246,.10) 50%,rgba(212,175,55,.08) 75%,transparent);
+  transform:rotate(-8deg);animation:curtain 44s ease-in-out infinite}
+.ribbon.b{top:60%;height:200px;opacity:.7;animation-duration:52s;animation-direction:reverse}
+@keyframes curtain{0%,100%{transform:translateX(-6%) rotate(-8deg)}50%{transform:translateX(6%) rotate(-6deg)}}
+/* 星场 */
+.stars{position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.55;
+  background-image:
+    radial-gradient(1.6px 1.6px at 22% 14%, #fff, transparent),radial-gradient(1px 1px at 62% 38%, rgba(255,255,255,.8), transparent),
+    radial-gradient(1.2px 1.2px at 81% 67%, rgba(190,205,255,.8), transparent),radial-gradient(1.6px 1.6px at 41% 82%, #fff, transparent),
+    radial-gradient(1px 1px at 12% 58%, rgba(255,255,255,.6), transparent),radial-gradient(1.2px 1.2px at 90% 24%, rgba(255,240,210,.7), transparent),
+    radial-gradient(1px 1px at 33% 28%, rgba(255,255,255,.5), transparent),radial-gradient(1.4px 1.4px at 70% 52%, rgba(255,255,255,.7), transparent);
+  background-repeat:repeat;background-size:260px 260px}
+.vignette{position:fixed;inset:0;z-index:0;pointer-events:none;background:radial-gradient(120% 90% at 50% 32%, transparent 52%, rgba(0,0,0,.6) 100%)}
+.grain{position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.05;mix-blend-mode:overlay;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+
+/* 流星 */
+.shooting-star{position:fixed;width:130px;height:2px;z-index:1;pointer-events:none;border-radius:2px;
+  background:linear-gradient(90deg,rgba(255,255,255,0),rgba(255,255,255,.95));box-shadow:0 0 8px rgba(255,255,255,.8);opacity:0}
+.shooting-star::after{content:"";position:absolute;right:-2px;top:-2px;width:6px;height:6px;border-radius:50%;background:#fff;box-shadow:0 0 10px #fff}
+@keyframes shoot{0%{transform:translate(0,0) rotate(var(--sa));opacity:0}10%{opacity:1}100%{transform:translate(var(--sx),var(--sy)) rotate(var(--sa));opacity:0}}
+
+.glass{background:var(--glass-bg) padding-box, var(--glass-edge) border-box;border:1px solid transparent;
+  backdrop-filter:blur(30px) saturate(135%);-webkit-backdrop-filter:blur(30px) saturate(135%);box-shadow:var(--elev-2)}
+.grad-text{color:var(--gold-2);background:var(--aff);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.eyebrow{font-family:var(--font-display);font-size:12px;letter-spacing:.24em;text-transform:uppercase;color:var(--text-dim);margin-bottom:8px}
+h1{font-family:var(--font-display);font-weight:700;font-size:32px;color:var(--text-hi);line-height:1.12}
+h2{font-family:var(--font-display);font-weight:600;font-size:19px;color:var(--text-hi);margin:0 0 6px}
+.lead{color:var(--text-mid);max-width:810px;margin-top:10px;font-weight:300}
+.section-tag{display:inline-flex;align-items:center;gap:8px;font-family:var(--font-display);font-size:12px;font-weight:600;letter-spacing:.18em;text-transform:uppercase;
+  padding:6px 13px;border-radius:var(--r-pill);background:rgba(139,92,246,.12);border:1px solid rgba(139,92,246,.3);color:var(--indigo-2)}
+.block{margin-top:var(--s-7)}
+.num{font-family:var(--font-num);font-variant-numeric:tabular-nums}
+
+/* ============ 主界面（柔化形状）============ */
+.app{margin-top:var(--s-5);border-radius:var(--r-xl);overflow:hidden;position:relative;
+  background:linear-gradient(180deg, rgba(20,16,34,.5), rgba(10,12,20,.5));box-shadow:0 50px 130px -40px rgba(0,0,0,.95), 0 0 0 1px rgba(139,92,246,.1) inset}
+.app::before{content:"";position:absolute;inset:0;border-radius:var(--r-xl);padding:1px;pointer-events:none;background:var(--glass-edge);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
+.app::after{content:"";position:absolute;inset:0;border-radius:var(--r-xl);padding:1.5px;pointer-events:none;z-index:5;
+  background:conic-gradient(from var(--ang),transparent 0 62%, rgba(255,255,255,.35) 80%, transparent 100%);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:.4;animation:spin-ang 12s linear infinite}
+@keyframes spin-ang{to{--ang:360deg}}
+
+.topbar{display:flex;align-items:center;justify-content:space-between;height:56px;padding:0 var(--s-5);
+  border-bottom:1px solid transparent;box-shadow:0 1px 0 rgba(139,92,246,.12);background:linear-gradient(180deg,rgba(139,92,246,.1),transparent)}
+.brand{display:flex;align-items:center;gap:11px}
+.logo{width:30px;height:30px;border-radius:11px;display:flex;align-items:center;justify-content:center;background:var(--aff);box-shadow:0 6px 18px -6px rgba(139,92,246,.7), 0 1px 0 rgba(255,255,255,.3) inset}
+.logo svg{width:17px;height:17px;stroke:#fff;fill:none;stroke-width:1.8}
+.brand .name{font-family:var(--font-display);font-weight:700;font-size:16px;letter-spacing:.18em;color:var(--text-hi)}
+.brand .sub{font-size:10.5px;letter-spacing:.2em;color:var(--text-dim);text-transform:uppercase}
+.top-cluster{display:flex;align-items:center;gap:10px}
+.chip-status{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--text-mid);padding:6px 13px;border-radius:var(--r-pill);background:rgba(10,12,20,.5);border:1px solid rgba(139,92,246,.25)}
+.dot-live{width:7px;height:7px;border-radius:50%;background:var(--success);box-shadow:0 0 10px var(--success);animation:beat 2.4s ease-in-out infinite}
+@keyframes beat{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.5;transform:scale(.82)}}
+.spark{display:flex;align-items:flex-end;gap:2px;height:14px}
+.spark i{width:3px;border-radius:2px;background:var(--aff-h);display:block}
+.icon-top{width:34px;height:34px;border-radius:12px;display:flex;align-items:center;justify-content:center;color:var(--text-mid);cursor:pointer;transition:.2s var(--spring);border:1px solid transparent}
+.icon-top:hover{color:var(--text-hi);background:rgba(139,92,246,.12);border-color:rgba(139,92,246,.3)}
+.icon-top svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.6}
+
+.body{display:grid;grid-template-columns:78px 1fr 320px;min-height:620px}
+
+.rail{display:flex;flex-direction:column;align-items:center;gap:8px;padding:var(--s-4) 0;border-right:1px solid rgba(59,65,81,.3);background:rgba(8,10,18,.42)}
+.nav-btn{width:50px;height:50px;border-radius:16px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--text-dim);cursor:pointer;border:1px solid transparent;transition:.22s var(--spring);position:relative}
+.nav-btn svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.nav-btn span{font-size:9.5px;font-family:var(--font-display);letter-spacing:.05em}
+.nav-btn:hover{color:var(--text);background:rgba(139,92,246,.08)}
+.nav-btn.active{color:var(--text-hi);background:rgba(139,92,246,.14)}
+.nav-btn.active::before{content:"";position:absolute;left:-1px;top:50%;transform:translateY(-50%);width:3px;height:22px;border-radius:3px;background:var(--aff);box-shadow:0 0 12px rgba(139,92,246,.7)}
+.rail .spacer{flex:1}
+.rail .me{width:40px;height:40px;border-radius:50%;background:var(--neb);border:1px solid rgba(139,92,246,.5);position:relative;cursor:pointer;box-shadow:0 0 16px -4px rgba(139,92,246,.6)}
+.rail .me::after{content:"";position:absolute;right:0;bottom:0;width:10px;height:10px;border-radius:50%;background:var(--success);border:2px solid #0a0c14;box-shadow:0 0 8px var(--success)}
+
+.stage-col{display:flex;flex-direction:column;padding:var(--s-5);gap:var(--s-4);min-width:0}
+.stage{position:relative;border-radius:var(--r-lg);padding:var(--s-6) var(--s-5);min-height:250px;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden;
+  background:radial-gradient(440px 320px at 50% 40%, rgba(139,92,246,.16), transparent 72%), linear-gradient(180deg, rgba(31,31,34,.4), rgba(12,14,22,.4))}
+.stage::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1.5px;pointer-events:none;
+  background:conic-gradient(from var(--ang2),transparent 0 55%, rgba(139,92,246,.5) 75%, rgba(212,175,55,.4) 90%, transparent 100%);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:.35;animation:spin-ang2 9s linear infinite}
+@keyframes spin-ang2{to{--ang2:360deg}}
+.stage .orbit{position:absolute;width:340px;height:340px;border-radius:50%;border:1px solid rgba(139,92,246,.12);top:50%;left:50%;transform:translate(-50%,-50%)}
+.stage .orbit.b{width:420px;height:420px;border-color:rgba(212,175,55,.08)}
+.stage .scan{position:absolute;inset:0;background:repeating-linear-gradient(0deg, rgba(255,255,255,.018) 0 1px, transparent 1px 4px);pointer-events:none;opacity:.5}
+/* 星云立绘球（轻微漂浮） */
+.pet{width:140px;height:140px;border-radius:50%;position:relative;display:flex;align-items:center;justify-content:center;animation:bob 6s ease-in-out infinite;
+  background:var(--neb);box-shadow:0 0 90px -10px rgba(139,92,246,.65), 0 0 46px -8px rgba(212,175,55,.45), 0 0 0 1px rgba(255,255,255,.06) inset}
+@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-9px)}}
+.pet .halo{position:absolute;inset:-14px;border-radius:50%;border:1px dashed rgba(139,92,246,.4);animation:spin 26s linear infinite}
+.pet .halo2{position:absolute;inset:-28px;border-radius:50%;border:1px solid rgba(212,175,55,.14);animation:spin 42s linear infinite reverse}
+@keyframes spin{to{transform:rotate(360deg)}}
+.pet .core{width:64px;height:64px;border-radius:50% 50% 44% 44%;position:relative;
+  background:radial-gradient(circle at 50% 35%, rgba(255,255,255,.92), rgba(199,210,240,.5) 55%, rgba(139,92,246,.2) 100%);box-shadow:0 8px 22px -8px rgba(0,0,0,.5), 0 0 24px rgba(255,255,255,.4)}
+.pet .core::before,.pet .core::after{content:"";position:absolute;top:26px;width:6px;height:8px;border-radius:50%;background:#3b4151;opacity:.7}
+.pet .core::before{left:18px}.pet .core::after{right:18px}
+.pet .core .blush{position:absolute;bottom:16px;width:9px;height:5px;border-radius:50%;background:rgba(212,175,55,.5);filter:blur(1px)}
+.pet .core .blush.l{left:13px}.pet .core .blush.r{right:13px}
+.nameplate{margin-top:var(--s-5);display:flex;align-items:center;gap:12px}
+.nameplate .nm{font-family:var(--font-display);font-weight:700;font-size:18px;color:var(--text-hi)}
+.lv-badge{display:flex;align-items:center;gap:5px;font-family:var(--font-display);font-size:11px;font-weight:600;letter-spacing:.08em;color:#1a1408;
+  padding:3px 11px;border-radius:var(--r-pill);background:linear-gradient(180deg,var(--gold-2),var(--gold));box-shadow:0 4px 12px -4px rgba(212,175,55,.4)}
+.lv-badge svg{width:12px;height:12px;fill:#1a1408}
+.rel{font-size:12.5px;color:var(--ice);letter-spacing:.04em}
+
+.chat{display:flex;flex-direction:column;gap:var(--s-3);min-height:175px}
+.divider{display:flex;align-items:center;gap:10px;color:var(--text-dim);font-size:11px;letter-spacing:.1em;font-family:var(--font-display)}
+.divider::before,.divider::after{content:"";flex:1;height:1px;background:var(--aff-line)}
+.msg{display:flex;gap:10px;max-width:90%;animation:rise .5s var(--spring) both}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.msg .ava{width:30px;height:30px;border-radius:50%;flex:0 0 auto;background:var(--neb);border:1px solid rgba(139,92,246,.5)}
+.msg .col{display:flex;flex-direction:column;gap:4px}
+.msg .meta{font-size:10.5px;color:var(--text-dim);font-family:var(--font-num);padding:0 2px}
+.bubble{padding:11px 15px;border-radius:var(--r-md);font-size:13.5px;line-height:1.55;position:relative}
+.msg.ai{align-self:flex-start}.msg.ai .bubble{background:rgba(31,31,34,.6);border:1px solid rgba(139,92,246,.22);border-top-left-radius:6px;color:var(--text)}
+.msg.me{align-self:flex-end;flex-direction:row-reverse}.msg.me .col{align-items:flex-end}
+.msg.me .bubble{background:linear-gradient(180deg,rgba(139,92,246,.32),rgba(99,102,241,.18));border:1px solid rgba(139,92,246,.42);border-top-right-radius:6px;color:var(--text-hi)}
+.tag-honest{display:inline-flex;align-items:center;gap:5px;margin-top:7px;font-size:10px;letter-spacing:.03em;color:var(--text-dim);padding:3px 9px;border-radius:var(--r-pill);background:rgba(136,192,208,.06);border:1px solid rgba(136,192,208,.16)}
+.tag-honest .pin{width:5px;height:5px;border-radius:50%;background:var(--ice)}
+.typing{display:flex;gap:4px;padding:12px 15px;border-radius:var(--r-md);background:rgba(31,31,34,.6);border:1px solid rgba(139,92,246,.22);width:fit-content}
+.typing i{width:6px;height:6px;border-radius:50%;background:var(--text-dim);animation:typ 1.3s infinite}
+.typing i:nth-child(2){animation-delay:.18s}.typing i:nth-child(3){animation-delay:.36s}
+@keyframes typ{0%,60%,100%{opacity:.3;transform:translateY(0)}30%{opacity:1;transform:translateY(-4px)}}
+
+.composer{margin-top:auto;display:flex;flex-direction:column;gap:var(--s-3)}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--frost);padding:8px 14px;border-radius:var(--r-pill);background:rgba(129,161,193,.08);border:1px solid rgba(129,161,193,.2);cursor:pointer;transition:.2s var(--spring)}
+.chip svg{width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:1.6}
+.chip:hover{color:var(--text-hi);border-color:rgba(139,92,246,.4);background:rgba(139,92,246,.12);transform:translateY(-1px)}
+.input-row{display:flex;align-items:center;gap:8px;padding:8px 8px 8px 18px;border-radius:var(--r-pill);background:rgba(8,10,18,.6);border:1px solid rgba(139,92,246,.3);transition:.22s var(--spring)}
+.input-row:focus-within{border-color:rgba(139,92,246,.6);box-shadow:0 0 0 4px rgba(139,92,246,.14), 0 0 26px -8px rgba(139,92,246,.6)}
+.input-row input{flex:1;background:none;border:0;outline:0;color:var(--text-hi);font-family:var(--font-body);font-size:13.5px}
+.input-row input::placeholder{color:var(--text-dim)}
+.icon-btn{width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--text-mid);cursor:pointer;transition:.2s var(--spring)}
+.icon-btn:hover{color:var(--text-hi);background:rgba(139,92,246,.14)}
+.icon-btn svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.6}
+.icon-btn.send{background:var(--aff);color:#fff;box-shadow:0 8px 22px -8px rgba(139,92,246,.8);position:relative;overflow:hidden}
+.icon-btn.send:hover{transform:translateY(-1px)}
+.icon-btn.send::after{content:"";position:absolute;top:0;left:-60%;width:50%;height:100%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.45),transparent);transform:skewX(-20deg);animation:shine 3.4s ease-in-out infinite}
+@keyframes shine{0%{left:-60%}55%,100%{left:130%}}
+
+.aside{display:flex;flex-direction:column;gap:var(--s-4);padding:var(--s-5);border-left:1px solid rgba(59,65,81,.3);background:rgba(8,10,18,.36)}
+.card{border-radius:var(--r-lg);padding:var(--s-4);position:relative;background:var(--glass-bg) padding-box,var(--glass-edge) border-box;border:1px solid transparent;box-shadow:0 1px 0 rgba(255,255,255,.05) inset, 0 20px 44px -28px rgba(0,0,0,.8);overflow:hidden;transition:transform .25s var(--spring)}
+.card::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1.5px;pointer-events:none;
+  background:conic-gradient(from var(--ang),transparent 0 60%, rgba(255,255,255,.5) 80%, transparent 100%);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:0;transition:opacity .4s;animation:spin-ang 6s linear infinite}
+.card:hover{transform:translateY(-3px)}
+.card:hover::after{opacity:.7}
+.card h3{font-family:var(--font-display);font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--text-dim);margin-bottom:var(--s-3);display:flex;align-items:center;gap:7px}
+.card h3 svg{width:14px;height:14px;stroke:var(--indigo-2);fill:none;stroke-width:1.6}
+.stats-row{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:var(--s-4)}
+.stat{text-align:center;padding:11px 6px;border-radius:var(--r-md);background:rgba(12,14,22,.5);border:1px solid rgba(139,92,246,.18)}
+.stat b{display:block;font-family:var(--font-num);font-size:18px;font-weight:500}
+.stat b.grad{background:var(--aff);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.stat span{font-size:10px;color:var(--text-dim);letter-spacing:.06em}
+.ring-wrap{display:flex;align-items:center;gap:var(--s-4)}
+.ring{position:relative;width:104px;height:104px;flex:0 0 auto}
+.ring svg{transform:rotate(-90deg)}
+.ring .num{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.ring .num b{font-family:var(--font-num);font-size:24px;font-weight:500;background:var(--aff);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.ring .num span{font-size:9px;color:var(--text-dim);letter-spacing:.14em}
+.rel-meta{font-size:12.5px;color:var(--text-mid);line-height:1.7}
+.rel-meta .stage{font-family:var(--font-display);font-weight:600;font-size:15px;background:var(--aff);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.trend{display:flex;align-items:flex-end;gap:3px;height:30px;margin-top:8px}
+.trend i{width:5px;border-radius:2px 2px 0 0;background:var(--aff-h)}
+.tl{display:flex;flex-direction:column;gap:0}
+.tl li{list-style:none;position:relative;padding:10px 0 10px 26px;border-bottom:1px solid rgba(59,65,81,.22);font-size:12.5px;color:var(--text-mid)}
+.tl li:last-child{border-bottom:0}
+.tl li .ic{position:absolute;left:0;top:10px;width:18px;height:18px;border-radius:7px;display:flex;align-items:center;justify-content:center;background:rgba(139,92,246,.14);border:1px solid rgba(139,92,246,.28)}
+.tl li .ic svg{width:11px;height:11px;stroke:var(--indigo-2);fill:none;stroke-width:1.8}
+.tl li .t{color:var(--text-dim);font-size:10.5px;font-family:var(--font-num);margin-right:6px}
+.tl li b{color:var(--text-hi);font-weight:500}
+.suggest{display:flex;flex-direction:column;gap:8px}
+.suggest button{display:flex;align-items:center;gap:10px;text-align:left;font-family:var(--font-body);font-size:12.5px;color:var(--text);padding:12px 14px;border-radius:var(--r-md);
+  background:rgba(139,92,246,.06);border:1px solid rgba(139,92,246,.2);cursor:pointer;transition:.2s var(--spring)}
+.suggest button svg{width:15px;height:15px;stroke:var(--indigo-2);fill:none;stroke-width:1.6;flex:0 0 auto}
+.suggest button:hover{background:rgba(139,92,246,.14);color:var(--text-hi);transform:translateX(2px)}
+
+/* ============ 设计系统 ============ */
+.sub{font-family:var(--font-display);font-size:12px;letter-spacing:.2em;text-transform:uppercase;color:var(--indigo-2);margin:var(--s-6) 0 12px}
+.swatches{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:var(--s-3)}
+.swatch{border-radius:var(--r-lg);padding:var(--s-3);background:var(--glass-bg) padding-box,var(--glass-edge) border-box;border:1px solid transparent;box-shadow:0 1px 0 rgba(255,255,255,.05) inset,0 18px 40px -28px rgba(0,0,0,.8)}
+.swatch .c{height:50px;border-radius:var(--r-md);margin-bottom:10px;position:relative;overflow:hidden}
+.swatch .c::after{content:"";position:absolute;inset:0;background:linear-gradient(150deg,rgba(255,255,255,.2),transparent 45%)}
+.swatch .nm{font-size:12.5px;color:var(--text-hi);font-family:var(--font-display);letter-spacing:.03em}
+.swatch .hx{font-size:11px;color:var(--text-dim);font-family:var(--font-num)}
+.swatch .role{font-size:11px;color:var(--text-mid);margin-top:2px}
+.blend-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:var(--s-3);margin-bottom:var(--s-4)}
+.blend{border-radius:var(--r-lg);padding:var(--s-4);background:var(--glass-bg) padding-box,var(--glass-edge) border-box;border:1px solid transparent;box-shadow:var(--elev-2)}
+.blend .sw{height:70px;border-radius:var(--r-md);margin-bottom:12px}
+.blend .ti{font-family:var(--font-display);font-size:13px;color:var(--text-hi);letter-spacing:.04em}
+.blend .de{font-size:11.5px;color:var(--text-mid);margin-top:3px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:var(--s-4)}
+.panel2{border-radius:var(--r-lg);padding:var(--s-5);background:var(--glass-bg) padding-box,var(--glass-edge) border-box;border:1px solid transparent;box-shadow:0 1px 0 rgba(255,255,255,.05) inset,0 18px 40px -28px rgba(0,0,0,.8)}
+.panel2 h4{font-family:var(--font-display);font-size:13px;letter-spacing:.08em;margin-bottom:var(--s-4);color:var(--text-hi)}
+.type-row{display:flex;align-items:baseline;gap:var(--s-4);padding:var(--s-3) 0;border-bottom:1px solid rgba(59,65,81,.3)}
+.type-row .label{width:110px;color:var(--text-dim);font-size:12px;font-family:var(--font-display);letter-spacing:.1em}
+.type-row .sample{color:var(--text-hi)}
+.ico-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:10px}
+.ico{aspect-ratio:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;border-radius:18px;background:rgba(12,14,22,.5);border:1px solid rgba(139,92,246,.22);color:var(--text-mid);transition:.2s var(--spring)}
+.ico:hover{color:var(--indigo-2);border-color:rgba(139,92,246,.4);background:rgba(139,92,246,.1);transform:translateY(-2px)}
+.ico svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.ico span{font-size:8.5px;letter-spacing:.04em;color:var(--text-dim)}
+.states{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:var(--s-3)}
+.state{border-radius:var(--r-lg);padding:var(--s-3);background:rgba(12,14,22,.5);border:1px solid rgba(139,92,246,.2);display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.state .lab{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--text-dim);font-family:var(--font-display)}
+.btn{font-family:var(--font-body);font-size:13px;font-weight:600;padding:11px 19px;border-radius:var(--r-pill);cursor:pointer;border:0;color:#fff;background:var(--aff);box-shadow:0 8px 22px -8px rgba(139,92,246,.8);transition:.18s var(--spring)}
+.btn:hover{transform:translateY(-1px);box-shadow:0 12px 26px -8px rgba(139,92,246,.9)}
+.btn:active{transform:translateY(0) scale(.98)}
+.btn:disabled{background:rgba(59,65,81,.4);color:var(--text-dim);box-shadow:none;cursor:not-allowed}
+.btn.ghost{background:transparent;color:var(--indigo-2);border:1px solid rgba(139,92,246,.4)}
+.btn.ghost:hover{background:rgba(139,92,246,.12)}
+.toggle{width:46px;height:26px;border-radius:var(--r-pill);background:var(--aff);position:relative;cursor:pointer;box-shadow:0 4px 12px -4px rgba(139,92,246,.6)}
+.toggle::after{content:"";position:absolute;top:3px;right:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.4);transition:.22s var(--spring)}
+.toggle.off{background:rgba(59,65,81,.6);box-shadow:none}.toggle.off::after{right:auto;left:3px;background:var(--text-mid)}
+.field{width:100%;padding:11px 14px;border-radius:var(--r-md);background:rgba(8,10,18,.6);border:1px solid rgba(139,92,246,.3);color:var(--text-hi);font-family:var(--font-body);font-size:12.5px}
+.field:focus{outline:0;border-color:rgba(139,92,246,.6);box-shadow:0 0 0 4px rgba(139,92,246,.14)}
+.skeleton{height:14px;border-radius:var(--r-pill);background:linear-gradient(90deg,rgba(59,65,81,.3) 25%,rgba(139,92,246,.2) 50%,rgba(59,65,81,.3) 75%);background-size:200% 100%;animation:sk 1.4s infinite}
+@keyframes sk{to{background-position:-200% 0}}
+.empty{display:flex;flex-direction:column;align-items:center;gap:8px;padding:18px;color:var(--text-dim);font-size:11.5px}
+.empty svg{width:26px;height:26px;stroke:var(--text-dim);fill:none;stroke-width:1.4;opacity:.6}
+
+.craft{display:grid;grid-template-columns:1fr 1fr;gap:10px 24px;margin-top:var(--s-4)}
+.craft li{list-style:none;font-size:12.5px;color:var(--text-mid);padding-left:22px;position:relative;display:flex;gap:8px;align-items:flex-start}
+.craft li::before{content:"";position:absolute;left:0;top:6px;width:8px;height:8px;border-radius:50%;background:var(--aff);box-shadow:0 0 8px rgba(139,92,246,.6)}
+.craft li b{color:var(--text-hi);font-weight:500}
+
+.compliance{margin-top:var(--s-6);border-radius:var(--r-lg);padding:var(--s-5);background:linear-gradient(180deg,rgba(139,92,246,.1),rgba(12,14,22,.5));border:1px solid rgba(139,92,246,.3)}
+.compliance h2{margin-bottom:var(--s-3)}
+.compliance ul{list-style:none;display:grid;grid-template-columns:1fr 1fr;gap:10px 24px}
+.compliance li{font-size:12.5px;color:var(--text-mid);padding-left:20px;position:relative}
+.compliance li::before{content:"◆";position:absolute;left:0;color:var(--indigo-2)}
+.note{font-size:12px;color:var(--text-dim);margin-top:var(--s-4);max-width:870px;line-height:1.7}
+.note code{font-family:var(--font-num);color:var(--ice);background:rgba(136,192,208,.08);padding:1px 6px;border-radius:4px}
+.rating{display:inline-flex;align-items:center;gap:6px;font-family:var(--font-display);font-size:13px;color:var(--gold-2);padding:5px 12px;border-radius:var(--r-pill);background:var(--gold-soft);border:1px solid rgba(212,175,55,.3)}
+</style>
+</head>
+<body>
+<div class="bg"></div><div class="ribbon"></div><div class="ribbon b"></div><div class="stars"></div><div class="grain"></div><div class="vignette"></div>
+<div class="wrap">
+
+  <div class="section-tag">UI DESIGN · CONCEPT v4</div>
+  <div class="eyebrow" style="margin-top:14px">LoveAI 伴侣系统 · 流动星云版</div>
+  <h1>流动起来的<span class="grad-text">星云</span></h1>
+  <p class="lead">v4 在你认可的 v3 基础上加三件事：① <strong>动态流动感</strong>——星云呼吸、极光帘幕飘动、边框流光、立绘轻浮；② <strong>随机流星</strong>偶尔划过背景；③ <strong>形状全部揉圆软化</strong>，去掉了 HUD 那种尖角框和硬边矩形。你的配色与星云融合原样保留。</p>
+
+  <!-- ============ 主界面 ============ -->
+  <div class="block">
+    <h2>① 主陪伴界面（流动星云版）</h2>
+    <p class="lead">面板边角柔化（圆角 28–36px），外框有缓动流光；立绘轻浮；背景星云明暗呼吸 + 流星随机划过。</p>
+    <div class="app">
+      <div class="topbar">
+        <div class="brand">
+          <div class="logo"><svg viewBox="0 0 24 24"><path d="M12 21s-7-4.3-7-9.5A4 4 0 0 1 12 8a4 4 0 0 1 7 3.5C19 16.7 12 21 12 21z"/></svg></div>
+          <div><div class="name">LOVE·AI</div><div class="sub">Nebula OS</div></div>
+        </div>
+        <div class="top-cluster">
+          <div class="chip-status"><span class="dot-live"></span>神经核心 · 在线</div>
+          <div class="chip-status">延迟 <span class="num">12</span>ms</div>
+          <div class="chip-status" style="gap:5px">情绪 <span class="spark"><i style="height:6px"></i><i style="height:10px"></i><i style="height:7px"></i><i style="height:12px"></i><i style="height:9px"></i></span></div>
+          <div class="icon-top" title="搜索"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg></div>
+          <div class="icon-top" title="通知"><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg></div>
+        </div>
+      </div>
+      <div class="body">
+        <div class="rail">
+          <div class="nav-btn active"><svg viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.5 8.5 8.5 0 0 1-3.6-.8L3 21l1.8-5.9A8.5 8.5 0 1 1 21 11.5z"/></svg>对话</div>
+          <div class="nav-btn"><svg viewBox="0 0 24 24"><path d="M12 3a7 7 0 0 0-7 7c0 3 2 4 2 7h10c0-3 2-4 2-7a7 7 0 0 0-7-7z"/><path d="M9 21h6"/></svg>记忆</div>
+          <div class="nav-btn"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M21 17l-5-5L5 19"/></svg>相册</div>
+          <div class="nav-btn"><svg viewBox="0 0 24 24"><path d="M12 2l2.6 6.6L21 9l-5 4.5L17.5 21 12 17l-5.5 4L8 13.5 3 9l6.4-.4z"/></svg>成长</div>
+          <div class="spacer"></div>
+          <div class="nav-btn"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14 2h-4l-.6 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2L10 22h4l.6-2.7a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"/></svg>设置</div>
+          <div class="me" title="我"></div>
+        </div>
+
+        <div class="stage-col">
+          <div class="stage">
+            <span class="orbit"></span><span class="orbit b"></span><span class="scan"></span>
+            <div class="pet"><span class="halo"></span><span class="halo2"></span><span class="core"><span class="blush l"></span><span class="blush r"></span></span></div>
+            <div class="nameplate">
+              <span class="nm">星野</span>
+              <span class="lv-badge"><svg viewBox="0 0 24 24"><path d="M12 2l2.6 6.6L21 9l-5 4.5L17.5 21 12 17l-5.5 4L8 13.5 3 9l6.4-.4z"/></svg>Lv.7</span>
+              <span class="rel">· 恋人</span>
+            </div>
+          </div>
+
+          <div class="chat">
+            <div class="divider">今天 · 19:42</div>
+            <div class="msg ai"><span class="ava"></span><div class="col"><span class="meta">星野 · 恋人档</span><div class="bubble">今天累不累？我煮了点热的，等你回来。<div class="tag-honest"><span class="pin"></span>语气模型：恋人档 · 已校准</div></div></div></div>
+            <div class="msg me"><span class="ava"></span><div class="col"><span class="meta">我 · 19:43</span><div class="bubble">刚下班，马上到～</div></div></div>
+            <div class="msg ai"><span class="ava"></span><div class="col"><span class="meta">星野 · 恋人档</span><div class="bubble">那我先把灯调暖一点。<div class="tag-honest"><span class="pin"></span>预期回应概率 <span class="num">72%</span> · 默认先验，待校准</div></div></div></div>
+            <div class="msg ai"><span class="ava"></span><div class="col"><span class="meta">星野 · 输入中</span><div class="typing"><i></i><i></i><i></i></div></div></div>
+          </div>
+
+          <div class="composer">
+            <div class="chips">
+              <span class="chip"><svg viewBox="0 0 24 24"><path d="M12 21s-7-4.3-7-9.5A4 4 0 0 1 12 8a4 4 0 0 1 7 3.5C19 16.7 12 21 12 21z"/></svg>分享今天的事</span>
+              <span class="chip"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>问她近况</span>
+              <span class="chip"><svg viewBox="0 0 24 24"><path d="M12 2l2.6 6.6L21 9l-5 4.5L17.5 21 12 17l-5.5 4L8 13.5 3 9l6.4-.4z"/></svg>约个周末</span>
+            </div>
+            <div class="input-row">
+              <input placeholder="对星野说点什么…" />
+              <span class="icon-btn" title="附件"><svg viewBox="0 0 24 24"><path d="M21 11.5l-8.5 8.5a5 5 0 0 1-7-7l8.5-8.5a3.5 3.5 0 0 1 5 5L11 17.5a2 2 0 0 1-3-3l7.5-7.5"/></svg></span>
+              <span class="icon-btn" title="语音"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
+              <span class="icon-btn send" title="发送"><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-3-7-7-1z"/></svg></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="aside">
+          <div class="card">
+            <div class="stats-row">
+              <div class="stat"><b class="grad">128</b><span>今日对话</span></div>
+              <div class="stat"><b class="grad">7</b><span>共创时刻</span></div>
+              <div class="stat"><b class="grad">12</b><span>连续天</span></div>
+            </div>
+            <h3><svg viewBox="0 0 24 24"><path d="M12 21s-7-4.3-7-9.5A4 4 0 0 1 12 8a4 4 0 0 1 7 3.5C19 16.7 12 21 12 21z"/></svg>关系纽带</h3>
+            <div class="ring-wrap">
+              <div class="ring">
+                <svg width="104" height="104" viewBox="0 0 104 104">
+                  <defs><linearGradient id="ag4" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6366f1"/><stop offset=".5" stop-color="#8b5cf6"/><stop offset="1" stop-color="#d4af37"/></linearGradient></defs>
+                  <circle cx="52" cy="52" r="44" fill="none" stroke="#26262b" stroke-width="9"/>
+                  <circle id="aff4" cx="52" cy="52" r="44" fill="none" stroke="url(#ag4)" stroke-width="9" stroke-linecap="round" stroke-dasharray="276" stroke-dashoffset="86"/>
+                </svg>
+                <div class="num"><b class="num">70</b><span>AFFINITY</span></div>
+              </div>
+              <div class="rel-meta">当前阶段<br><span class="stage">恋人</span><br><span style="color:var(--text-dim)">距下一阶段 <span class="num">30</span></span>
+                <div class="trend"><i style="height:12px"></i><i style="height:16px"></i><i style="height:14px"></i><i style="height:20px"></i><i style="height:18px"></i><i style="height:24px"></i><i style="height:22px"></i></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3><svg viewBox="0 0 24 24"><path d="M12 3a7 7 0 0 0-7 7c0 3 2 4 2 7h10c0-3 2-4 2-7a7 7 0 0 0-7-7z"/></svg>近期记忆</h3>
+            <ul class="tl">
+              <li><span class="ic"><svg viewBox="0 0 24 24"><path d="M12 8v4l3 2"/></svg></span><span class="t">今天</span><b>她说这周加班多</b>，情绪偏累</li>
+              <li><span class="ic"><svg viewBox="0 0 24 24"><path d="M12 8v4l3 2"/></svg></span><span class="t">昨天</span>喜欢海边清晨、<b>不爱人多</b></li>
+              <li><span class="ic"><svg viewBox="0 0 24 24"><path d="M12 8v4l3 2"/></svg></span><span class="t">3天前</span>提过想学做<b>提拉米苏</b></li>
+            </ul>
+          </div>
+
+          <div class="card">
+            <h3><svg viewBox="0 0 24 24"><path d="M12 2l2.6 6.6L21 9l-5 4.5L17.5 21 12 17l-5.5 4L8 13.5 3 9l6.4-.4z"/></svg>建议行动</h3>
+            <div class="suggest">
+              <button><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>主动问她今天累不累</button>
+              <button><svg viewBox="0 0 24 24"><path d="M12 21s-7-4.3-7-9.5A4 4 0 0 1 12 8a4 4 0 0 1 7 3.5C19 16.7 12 21 12 21z"/></svg>分享一张你这边的风景</button>
+              <button><svg viewBox="0 0 24 24"><path d="M12 2l2.6 6.6L21 9l-5 4.5L17.5 21 12 17l-5.5 4L8 13.5 3 9l6.4-.4z"/></svg>约周末去海边散步</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 设计系统 ============ -->
+  <div class="block">
+    <div class="sub">融合色 · 由你的原色推导（非新品牌色）</div>
+    <div class="blend-row">
+      <div class="blend"><div class="sw" style="background:var(--aff)"></div><div class="ti grad-text">亲和渐变 Affinity</div><div class="de">靛蓝 → 紫 → 金，全局签名语言</div></div>
+      <div class="blend"><div class="sw" style="background:var(--neb)"></div><div class="ti" style="color:var(--text-hi)">星云球 Nebula</div><div class="de">立绘/头像的融合底色</div></div>
+      <div class="blend"><div class="sw" style="background:linear-gradient(135deg,#6366f1,#88c0d0)"></div><div class="ti" style="color:var(--text-hi)">靛蓝 × 冰蓝</div><div class="de">信息/次级融合</div></div>
+      <div class="blend"><div class="sw" style="background:linear-gradient(135deg,#8b5cf6,#d4af37)"></div><div class="ti" style="color:var(--text-hi)">紫 × 金</div><div class="de">高端点缀融合</div></div>
+    </div>
+    <div class="swatches">
+      <div class="swatch"><div class="c" style="background:#6366f1"></div><div class="nm">靛蓝 Indigo</div><div class="hx">#6366f1</div><div class="role">主色 · 83 次</div></div>
+      <div class="swatch"><div class="c" style="background:#8b5cf6"></div><div class="nm">紫 Violet</div><div class="hx">#8b5cf6</div><div class="role">融合过渡色</div></div>
+      <div class="swatch"><div class="c" style="background:#d4af37"></div><div class="nm">金 Gold</div><div class="hx">#d4af37</div><div class="role">高端点睛 · 少量</div></div>
+      <div class="swatch"><div class="c" style="background:#88c0d0"></div><div class="nm">Nord Ice</div><div class="hx">#88c0d0</div><div class="role">信息 / 次级</div></div>
+      <div class="swatch"><div class="c" style="background:#81a1c1"></div><div class="nm">Nord Frost</div><div class="hx">#81a1c1</div><div class="role">次级 / 链接</div></div>
+      <div class="swatch"><div class="c" style="background:#1f1f22"></div><div class="nm">面板 Panel</div><div class="hx">#1f1f22</div><div class="role">面板底（原值）</div></div>
+      <div class="swatch"><div class="c" style="background:#3b4151"></div><div class="nm">分隔线</div><div class="hx">#3b4151</div><div class="role">描边 / 线</div></div>
+      <div class="swatch"><div class="c" style="background:#e5e5e8"></div><div class="nm">文字主</div><div class="hx">#e5e5e8</div><div class="role">327 次</div></div>
+    </div>
+
+    <div class="sub">Typography · 渐变文字（油彩感关键）</div>
+    <div class="grid2">
+      <div class="panel2">
+        <div class="type-row"><span class="label">Display</span><span class="sample grad-text" style="font-family:var(--font-display);font-weight:700;font-size:30px">恋人 · Lv.7</span></div>
+        <div class="type-row"><span class="label">Heading</span><span class="sample grad-text" style="font-family:var(--font-display);font-weight:600;font-size:18px">关系纽带</span></div>
+        <div class="type-row"><span class="label">Big Num</span><span class="sample grad-text num" style="font-size:20px">72% · 128 · 12</span></div>
+        <div class="type-row"><span class="label">Body</span><span class="sample" style="font-size:14px;font-weight:300">今天累不累？我煮了点热的，等你回来。</span></div>
+      </div>
+      <div class="panel2">
+        <h4>这一版新增的"流动 + 柔化"</h4>
+        <ul class="craft" style="grid-template-columns:1fr">
+          <li><b>流动感</b>：星云呼吸、极光帘幕飘动、外框/卡片流光、立绘轻浮</li>
+          <li><b>随机流星</b>：JS 每隔几秒在背景随机位置/角度划过一颗</li>
+          <li><b>形状柔化</b>：圆角 28–36px，去除 HUD 尖角框与硬边矩形</li>
+          <li><b>配色不变</b>：仍是你的靛蓝/金/冷蓝揉成的星云</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="sub">Iconography · 统一描边图标集</div>
+    <div class="ico-grid">
+      <div class="ico"><svg viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.5 8.5 8.5 0 0 1-3.6-.8L3 21l1.8-5.9A8.5 8.5 0 1 1 21 11.5z"/></svg>对话</div>
+      <div class="ico"><svg viewBox="0 0 24 24"><path d="M12 3a7 7 0 0 0-7 7c0 3 2 4 2 7h10c0-3 2-4 2-7a7 7 0 0 0-7-7z"/></svg>记忆</div>
+      <div class="ico"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M21 17l-5-5L5 19"/></svg>相册</div>
+      <div class="ico"><svg viewBox="0 0 24 24"><path d="M12 2l2.6 6.6L21 9l-5 4.5L17.5 21 12 17l-5.5 4L8 13.5 3 9l6.4-.4z"/></svg>成长</div>
+      <div class="ico"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>搜索</div>
+      <div class="ico"><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>通知</div>
+      <div class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="9"/></svg>设置</div>
+      <div class="ico"><svg viewBox="0 0 24 24"><path d="M21 11.5l-8.5 8.5a5 5 0 0 1-7-7l8.5-8.5a3.5 3.5 0 0 1 5 5L11 17.5a2 2 0 0 1-3-3l7.5-7.5"/></svg>附件</div>
+      <div class="ico"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>语音</div>
+      <div class="ico"><svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-3-7-7-1z"/></svg>发送</div>
+    </div>
+
+    <div class="sub">States · 完整交互态</div>
+    <div class="states">
+      <div class="state"><span class="lab">Button</span><button class="btn">主操作</button><button class="btn" disabled>禁用</button></div>
+      <div class="state"><span class="lab">Hover/Active</span><button class="btn ghost">次要悬停</button></div>
+      <div class="state"><span class="lab">Toggle</span><div class="toggle"></div><div class="toggle off"></div></div>
+      <div class="state"><span class="lab">Input Focus</span><input class="field" placeholder="聚焦有光圈…"/></div>
+      <div class="state"><span class="lab">Loading</span><div class="skeleton" style="width:100%"></div></div>
+      <div class="state"><span class="lab">Empty</span><div class="empty"><svg viewBox="0 0 24 24"><path d="M3 7h18v12H3z"/><path d="M3 7l3-3h12l3 3"/></svg>暂无内容</div></div>
+    </div>
+  </div>
+
+  <!-- ============ 工艺清单 ============ -->
+  <div class="block">
+    <h2>② 这一版的工艺重点</h2>
+    <div class="grid2">
+      <div class="panel2"><h4>动态流动</h4><ul class="craft">
+        <li><b>星云呼吸</b>：背景 20s 明暗呼吸，有"活物"感</li>
+        <li><b>极光帘幕</b>：2 条 44–52s 缓漂的彩色帘幕</li>
+        <li><b>边框流光</b>：外框 + 卡片 hover 有光沿边缓扫（conic）</li>
+        <li><b>立绘轻浮</b>：pet 球 6s 上下漂浮</li>
+      </ul></div>
+      <div class="panel2"><h4>随机流星 + 柔化</h4><ul class="craft">
+        <li><b>流星</b>：JS 每 3–7s 随机位置/角度划过一颗，带尾迹</li>
+        <li><b>形状柔化</b>：圆角 28–36px，去 HUD 尖角框、去硬边</li>
+        <li><b>卡片悬浮</b>：hover 轻微上浮 + 流光显现</li>
+        <li><b>统一光源</b>：柔光来自左上，圆润不刺眼</li>
+      </ul></div>
+    </div>
+  </div>
+
+  <!-- ============ 合规 ============ -->
+  <div class="block">
+    <div class="compliance">
+      <h2>③ 对齐需求日志（§R / §J）· 不违背</h2>
+      <ul>
+        <li><b>暗色</b>：深空底，与 <code>config.json ui.theme=dark</code> 一致</li>
+        <li><b>高端、大气</b>：星云融合 + 油彩渐变 + 玻璃纵深 + 流动</li>
+        <li><b>克制动态背景</b>：呼吸/帘幕/流星均缓慢随机，不抢内容（§R 允许）</li>
+        <li><b>少无关元素</b>：单屏只留对话/关系/建议</li>
+        <li><b>后台不外露</b>：只给在线/延迟/情绪，无模型名/端口</li>
+        <li><b>数字诚实</b>：概率/好感标「默认先验 / 已校准」</li>
+        <li><b>配色归属</b>：全部由你工程现有 hex 推导融合，未引入新品牌色</li>
+        <li><b>角色档案页</b>：右栏关系卡即暗色高级 UI 雏形（§J）</li>
+      </ul>
+    </div>
+    <p class="note">落地提示：PySide6 侧用 <code>QSS</code> 映射 token，星云底改 <code>QRadialGradient</code> 叠加 + 半透明面板；流动/流星在 Qt 侧可用 <code>QPropertyAnimation</code> + 定时器实现等价效果。v1–v3 稿保留在同级目录供对照。概念稿为静态视觉 + 轻量 JS 动效，下一步可补可运行原型。</p>
+    <p class="note" style="margin-top:14px"><span class="rating">评价：十几块 → 这版会流动了，继续压价我认</span></p>
+  </div>
+
+</div>
+<script>
+  // 好感度环缓动
+  window.addEventListener('load',()=>{
+    const a=document.getElementById('aff4'); if(a){const C=2*Math.PI*44,cur=276,target=86,t=0;
+      const step=()=>{t+=0.03;const e=1-Math.pow(1-t,3);a.style.strokeDashoffset=cur+(target-cur)*e;if(t<1)requestAnimationFrame(step);};requestAnimationFrame(step);}
+    document.querySelectorAll('.nav-btn').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.nav-btn').forEach(x=>x.classList.remove('active'));b.classList.add('active');}));
+  });
+  // 随机流星
+  function shoot(){
+    const s=document.createElement('div'); s.className='shooting-star';
+    const top=Math.random()*42, left=Math.random()*30-10;
+    const sx=50+Math.random()*45, sy=8+Math.random()*16, sa=8+Math.random()*12;
+    const dur=0.9+Math.random()*0.9;
+    s.style.top=top+'vh'; s.style.left=left+'vw';
+    s.style.setProperty('--sx',sx+'vw'); s.style.setProperty('--sy',sy+'vh'); s.style.setProperty('--sa',sa+'deg');
+    s.style.animation='shoot '+dur+'s ease-in forwards';
+    document.body.appendChild(s);
+    setTimeout(()=>s.remove(),dur*1000+120);
+    setTimeout(shoot, 3000+Math.random()*4500);
+  }
+  setTimeout(shoot,1400);
+</script>
+</body>
+</html>

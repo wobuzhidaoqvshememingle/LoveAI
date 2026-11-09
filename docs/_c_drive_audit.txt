@@ -146,3 +146,11 @@ JSON: C:\LoveAI_models\qwen36_i4_gs64\.serve\bench_vk_chain4.json | 239 | 10/28/
 JSON: C:\LoveAI_models\qwen36_i4_gs64\.serve\chat_result.json | 367 | 10/28/2026 02:06:33
 JSON: C:\LoveAI_models\qwen36_i4_gs64\.serve\chat_result_cold.json | 352 | 10/28/2026 02:05:39
 JSON: C:\LoveAI_models\qwen36_i4_gs64\.serve\decision.json | 80 | 10/28/2026 01:58:15
+
+=== 2026-11-03 复核（主代理） ===
+- 实测 C:\LoveAI_models 不存在（副本已于 10-28 删除，start-qwen36.ps1 红线注释佐证）
+- C:\ 根下无 LoveAI/qwen/coli/gate 相关目录（C:\LoveAI_gate4 亦不存在）
+- 8000 端口无监听（colibri 服务未运行）
+- start-qwen36.ps1（2026-10-28 09:47 修改）模型路径固定 F:\LoveAI_Portable\LoveAI-v2\models\qwen36_i4_gs64，红线注释：C 盘不做模型存储
+- F 盘模型原件完好：90 文件 21.69GB，config.json 在位
+- 结论：C 盘副本事件已闭环（删除+路径封死），当前无副本；历史归因见上文 10-28 记录
