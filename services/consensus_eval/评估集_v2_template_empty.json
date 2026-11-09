@@ -1,0 +1,41 @@
+{
+  "meta": {
+    "file": "评估集_v2_template_empty.json",
+    "schema_version": "1.0-draft",
+    "status": "空模板（无样本），仅供 C22 评估集 v2 重建时按字段填写；本文件不含任何生产逻辑代码",
+    "created_date": "2026-11-09",
+    "parent_requirement": "需求日志 C22：评估集 v2：52 条真实事件（ground truth 带原文引用）",
+    "source_policy": [
+      "只允许从现有真实入库消息（data/loveai.db: chat_messages）可回溯地重建样本，每条必须可给出 source_ref（person_id + wechat_msg_id）。",
+      "禁止用 LLM 或人工编造对话文本凑数；匹配不上原文的条目保留 match_status=unlinked/ambiguous，不得虚构 original_text 或 occurred_at。",
+      "原始 52 条若日后从清理前快照/历史分支找回，应以原件为准并替换本模板与 评估集_v2_rebuilt_20261028.json。"
+    ],
+    "axes": {
+      "event_type": ["冲突爆发", "狠话威胁", "情绪转折", "主动参与解决", "冲突修复", "顺从服软"],
+      "direction": ["后撤", "升温", "维稳"],
+      "consensus_label": {
+        "consensus": "主动参与（提出方案/协作/让步带需求/修复/行动主动/情感投入），计入北极星主信号",
+        "compliance": "顺从型同意（无投入点头/服软），仅计数，不进主信号",
+        "neutral": "其它（抽离认命/误报陷阱排除/无关文本）"
+      },
+      "binary_mapping_note": "原始 52 条二分类口径：正类(consensus) = 主动参与解决 + 冲突修复；负类 = 其余四类。"
+    },
+    "field_schema": {
+      "case_id": "str，沿用原始 E001..E052 编号；新增样本另起编号段",
+      "event_type": "str，取 axes.event_type 之一",
+      "direction": "str，取 axes.direction 之一",
+      "consensus_label": "str，取 axes.consensus_label 之一",
+      "original_text": "str，chat_messages.content 原文全文，不得改写",
+      "occurred_at": "str，chat_messages.created_at 原始时间戳；无法回链则置 null",
+      "source_ref": {
+        "person_id": "chat_messages.person_id",
+        "wechat_msg_id": "chat_messages.wechat_msg_id",
+        "direction": "chat_messages.direction(sent/received)"
+      },
+      "rationale": "str，判定理由（为何归此 event_type/direction/consensus_label）",
+      "match_status": "linked | ambiguous | unlinked",
+      "note": "str，备注/歧义说明"
+    }
+  },
+  "samples": []
+}
