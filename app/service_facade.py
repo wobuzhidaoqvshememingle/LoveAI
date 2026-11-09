@@ -3913,6 +3913,63 @@ class ServiceFacade:
             logger.exception("get_affection_progress 失败")
             return {"ok": False, "error": str(e)}
 
+    # fix6（G15 接线）：行为层（services/behavior_layer.py）与意义层校准
+    #   （services/behavior_calibrator.py）2026-11-08 已完成数据层与算法
+    #   （behavior_daily 178 行真实回填、calibrate 实跑 verdict=inconsistent/adj=0.9），
+    #   但此前零 facade 出口、零 UI 消费。这里只补薄封装出口、不动生产主链路，
+    #   消费侧（报告/UI 呈现）留待产品拍板。
+    def _behavior_db_path(self) -> str:
+        """行为层所需的 DB 路径：优先 DB 对象属性，退回 data/loveai.db。"""
+        db_path = getattr(self._db(), "db_path", None) or getattr(self._db(), "_path", None)
+        if not db_path:
+            try:
+                db_path = os.path.join(self._root(), "data", "loveai.db")
+            except Exception:
+                db_path = "data/loveai.db"
+        return db_path
+
+    def get_behavior_summary(self, person_id: str = "", days: int = 30) -> dict:
+        """G15 行为层：最近 N 天客观行为汇总 + 前后半段趋势。薄封装 BehaviorLayer。"""
+        try:
+            if not person_id:
+                person_id = self._get_active_person_id() or ""
+            if not person_id:
+                return {"ok": True, "data": None}
+            from services.behavior_layer import BehaviorLayer
+            bl = BehaviorLayer(db_path=self._behavior_db_path())
+            summary = bl.get_summary(person_id, days=days)
+            trend = bl.get_trend(person_id, days=days * 2)
+            if "error" in summary:
+                return {"ok": True, "data": None}
+            return {"ok": True, "data": {"summary": summary, "trend": trend}}
+        except Exception as e:
+            logger.exception("get_behavior_summary 失败")
+            return {"ok": False, "error": str(e)}
+
+    def get_behavior_calibration(self, person_id: str = "") -> dict:
+        """G15 意义层：语言层好感度 vs 行为层交叉验证（校准系数+矛盾点+证据链）。"""
+        try:
+            if not person_id:
+                person_id = self._get_active_person_id() or ""
+            if not person_id:
+                return {"ok": True, "data": None}
+            score = None
+            if self._affection_engine:
+                try:
+                    scores = self._affection_engine.get_current(person_id)
+                    score = self._affection_engine.get_total(scores)
+                except Exception:
+                    score = None
+            if score is None:
+                return {"ok": True, "data": None}
+            from services.behavior_calibrator import BehaviorCalibrator
+            bc = BehaviorCalibrator(db_path=self._behavior_db_path())
+            result = bc.calibrate(person_id, affection_score=float(score))
+            return {"ok": True, "data": result}
+        except Exception as e:
+            logger.exception("get_behavior_calibration 失败")
+            return {"ok": False, "error": str(e)}
+
     def rebuild_rag_index(self, knowledge_dir: str) -> dict:
         """重建知识库向量索引。"""
         try:
