@@ -223,3 +223,10 @@ work_logs/_r*_backup_*.csv
 .workbuddy-ai/
 # 2026-11-09 游离清理：PyInstaller 构建日志属构建证据，归档进 work_logs，根目录同类文件不跟踪
 build_log_pyinstaller_*.txt
+
+# ---------- 2026-11-09 仓库瘦身：编译产物 / 第三方 CLI 可执行文件不入库 ----------
+# 背景：services/loveai_gpt/c 下 C 编译测试/CLI exe，以及 python/vendor、vendor_lightrag
+# 下第三方入口 exe 共 97 个，已 git rm --cached 移出跟踪（磁盘文件保留）；此规则防止再次误提交。
+*.exe
+# 根目录历史临时件归档目录（2026-11-09 移入）：仅本地留档，不随仓库分发，归档副本不再纳入跟踪。
+docs/archive_root_temp_20261109/
