@@ -303,7 +303,9 @@ class SafetyFilter:
         # "抱抱" 前面跟 "爱我你就" → 歌名《爱我你就抱抱我》，不算亲密
         if "抱抱" in hits and "爱我你就抱抱" in text:
             hits.remove("抱抱")
-        if "抱我" in hits and "爱我你就抱我" in text:
+        # 歌名全句「爱我你就抱抱我」里 "抱我" 是 "抱抱我" 的子串，
+        # 原规则只匹配 "爱我你就抱我"（少一个"抱"字）→ 漏网误报（2026-11-09 修）
+        if "抱我" in hits and "爱我你就抱" in text:
             hits.remove("抱我")
 
         # "床上去" 前面跟 "躺/洗洗睡" → 日常睡觉，不算亲密

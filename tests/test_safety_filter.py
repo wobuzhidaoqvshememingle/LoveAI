@@ -278,5 +278,35 @@ class TestDecodeNoMisfire(unittest.TestCase):
                 self.assertEqual(sf.decode(t), t)
 
 
+class TestIntimacyStage(unittest.TestCase):
+    """detect_intimacy_stage：情侣亲密表达识别 + 上下文排除（2026-11-09 补测）。"""
+
+    def _sf(self) -> SafetyFilter:
+        sf = SafetyFilter()
+        sf._db_path = None  # 隔离：测试不写真实 data/loveai.db
+        return sf
+
+    def test_detects_intimacy(self):
+        sf = self._sf()
+        r = sf.detect_intimacy_stage("宝贝贴贴")
+        self.assertTrue(r["is_intimacy"])
+        self.assertIn("贴贴", r["matched_words"])
+        self.assertEqual(r["stage"], "intimacy")
+
+    def test_context_exclusions(self):
+        sf = self._sf()
+        self.assertFalse(sf.detect_intimacy_stage("你摸摸良心说话")["is_intimacy"])
+        self.assertFalse(sf.detect_intimacy_stage("爱我你就抱抱我")["is_intimacy"])
+        self.assertFalse(sf.detect_intimacy_stage("我躺床上去睡了")["is_intimacy"])
+
+    def test_empty_and_normal(self):
+        sf = self._sf()
+        self.assertFalse(sf.detect_intimacy_stage("")["is_intimacy"])
+        r = sf.detect_intimacy_stage("今天天气不错")
+        self.assertFalse(r["is_intimacy"])
+        self.assertEqual(r["matched_words"], [])
+        self.assertEqual(r["stage"], "normal")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
