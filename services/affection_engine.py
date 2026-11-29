@@ -1,6 +1,10 @@
 """
 LoveAI v3.0 - 好感度引擎（游戏化重构版）
 
+本模块是维度分层中的**状态层** owner（snapshot 六轴：Trust/Attraction/Comfort/
+Investment/Respect/Emotional，计算引擎 services/relationship_axes.py），
+本层维度命名空间见 person_state_snapshot.py 的 DimensionLayerRegistry。
+
 v3.0 核心变化：
   1. 10 个分数区间（每区间 10 分），每个区间有明确的名称/含义/关系状态/
      解锁内容/对方典型表现/用户该做什么/区间风险。

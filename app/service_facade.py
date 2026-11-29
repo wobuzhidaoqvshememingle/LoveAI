@@ -1896,10 +1896,21 @@ class ServiceFacade:
                 logger.warning("LLM分析失败: %s", e)
 
         # 4.5 统一分析编排器：场景识别 + 按需调用6个孤岛模块 + 串联执行
+        # v3.2.0 (P0-1)：注入真实 digital_twin 实例（M2-1/M2-2 预测闭环）。
+        # 修复前此处未传 digital_twin → 编排器 3l 步恒跳过，UI 看到的
+        # confidence=0.5 是 facade 层常量回填。现在按 person_id 取真实 twin。
+        # PredictionLoop 状态机（PREDICTING→AWAITING_REACTION→OBSERVING→
+        # ASSIMILATING）只更新 snapshot 先验，不改 twin prompt。
         orchestration_result = None
+        twin_instance = None
+        pred_loop_status = None
         try:
             from services.analysis_orchestrator import AnalysisOrchestrator
-            orch = AnalysisOrchestrator(db=self._db, config=self._config)
+            from services.prediction_loop import get_loop
+            twin_instance = self._get_or_create_twin(person_id)
+            orch = AnalysisOrchestrator(
+                db=self._db, config=self._config, digital_twin=twin_instance,
+            )
             orchestration_result = orch.orchestrate(
                 person_id=person_id,
                 chat_text=chat_text,
@@ -1909,9 +1920,18 @@ class ServiceFacade:
                     "relation": llm_structured.get("situation", {}),
                 },
             )
-            logger.info("编排器执行完成 scene=%s modules=%s",
+            # 把 PredictionLoop 的库存偏移挂进编排结果（只读视图，不改 twin）
+            try:
+                loop = get_loop(person_id)
+                pred_loop_status = loop.status()
+                if isinstance(orchestration_result, dict):
+                    orchestration_result["prediction_loop"] = pred_loop_status
+            except Exception as _ple:
+                logger.debug("PredictionLoop 状态挂载失败（忽略）: %s", _ple)
+            logger.info("编排器执行完成 scene=%s modules=%s twin_injected=%s",
                         orchestration_result.get("scene", {}).get("name", "?"),
-                        orchestration_result.get("modules_called", {}))
+                        orchestration_result.get("modules_called", {}),
+                        bool(twin_instance))
         except Exception as e:
             logger.warning("编排器执行失败: %s", e)
 
